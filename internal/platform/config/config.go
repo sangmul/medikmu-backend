@@ -56,7 +56,7 @@ func Load() (Config, error) {
 		if o = strings.TrimRight(strings.TrimSpace(o), "/"); o == "" {
 			continue
 		}
-		if o == "*" || !(strings.HasPrefix(o, "http://") || strings.HasPrefix(o, "https://")) {
+		if o == "*" || (!strings.HasPrefix(o, "http://") && !strings.HasPrefix(o, "https://")) {
 			return Config{}, fmt.Errorf("invalid CORS_ALLOWED_ORIGINS entry %q: use exact origins like https://app.example.com", o)
 		}
 		cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, o)
