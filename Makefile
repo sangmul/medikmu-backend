@@ -31,7 +31,7 @@ run: ## Run the API on the host (needs a reachable Postgres)
 	go run ./cmd/api
 
 test: ## Run tests with the race detector
-	go test -race ./...
+	go test -race -p 1 ./...
 
 lint: ## Run golangci-lint
 	golangci-lint run
