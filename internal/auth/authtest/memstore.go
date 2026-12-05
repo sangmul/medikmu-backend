@@ -86,7 +86,7 @@ func (m *MemStore) CreateUser(_ context.Context, u domain.User) (domain.User, er
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, e := range m.users {
-		if e.Email == u.Email {
+		if u.Email != "" && e.Email == u.Email {
 			return domain.User{}, domain.ErrEmailTaken
 		}
 		if u.Phone != "" && e.Phone == u.Phone {
@@ -95,6 +95,9 @@ func (m *MemStore) CreateUser(_ context.Context, u domain.User) (domain.User, er
 	}
 	u.ID = m.nextID()
 	u.CreatedAt = time.Now()
+	if u.Locale == "" {
+		u.Locale = "id"
+	}
 	m.users[u.ID] = u
 	return u, nil
 }
@@ -103,7 +106,7 @@ func (m *MemStore) UserByEmail(_ context.Context, email string) (domain.User, er
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, u := range m.users {
-		if u.Email == email {
+		if email != "" && u.Email == email {
 			return u, nil
 		}
 	}

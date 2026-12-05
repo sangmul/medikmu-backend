@@ -140,3 +140,41 @@ func TestRequestErrors(t *testing.T) {
 		})
 	}
 }
+
+// The read-only fields the mobile app models are always present (null/0 until their features exist), and a client can
+// send back what it received without a 400.
+func TestReadOnlyFieldsAreStableAndAccepted(t *testing.T) {
+	srv := newServer()
+	rec := do(srv, "POST", "/api/v1/family-members", "tok:ana", airaBody)
+	var got map[string]any
+	decode(t, rec, &got)
+	for _, k := range []string{"avatar_file_id", "avatar_url"} {
+		if v, ok := got[k]; !ok || v != nil {
+			t.Fatalf("%s should be present and null: %s", k, rec.Body)
+		}
+	}
+	if got["patient_links_count"] != float64(0) {
+		t.Fatalf("patient_links_count: %s", rec.Body)
+	}
+	bpjs, _ := got["bpjs"].(map[string]any)
+	if v, ok := bpjs["active"]; !ok || v != nil {
+		t.Fatalf("bpjs.active should be present and null: %s", rec.Body)
+	}
+	if v, ok := bpjs["checked_at"]; !ok || v != nil {
+		t.Fatalf("bpjs.checked_at should be present and null: %s", rec.Body)
+	}
+	// Echo the whole response back as an update.
+	delete(got, "id")
+	delete(got, "created_at")
+	delete(got, "updated_at")
+	delete(got, "has_nik")
+	delete(got, "nik_masked")
+	body, _ := json.Marshal(got)
+	id := ""
+	var created struct{ ID string }
+	decode(t, rec, &created)
+	id = created.ID
+	if rec := do(srv, "PUT", "/api/v1/family-members/"+id, "tok:ana", string(body)); rec.Code != http.StatusOK {
+		t.Fatalf("echoed update: %d %s", rec.Code, rec.Body)
+	}
+}

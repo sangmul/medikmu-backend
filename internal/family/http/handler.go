@@ -51,6 +51,10 @@ type bpjsBody struct {
 	Number       string `json:"number"`
 	HolderName   string `json:"holder_name"`
 	ServiceClass int    `json:"service_class"`
+	// Read-only: always null until the BPJS integration exists. Accepted (and ignored) in requests so a client can send
+	// back what it received.
+	Active    *bool   `json:"active"`
+	CheckedAt *string `json:"checked_at"`
 }
 
 type memberRequest struct {
@@ -61,6 +65,10 @@ type memberRequest struct {
 	NIK        string    `json:"nik"`
 	AvatarTone string    `json:"avatar_tone"`
 	BPJS       *bpjsBody `json:"bpjs"`
+	// Read-only response fields, accepted and ignored so a client can send back what it received.
+	AvatarFileID      *string `json:"avatar_file_id"`
+	AvatarURL         *string `json:"avatar_url"`
+	PatientLinksCount *int    `json:"patient_links_count"`
 }
 
 type memberResponse struct {
@@ -76,6 +84,10 @@ type memberResponse struct {
 	BPJS       *bpjsBody `json:"bpjs"`
 	CreatedAt  string    `json:"created_at"`
 	UpdatedAt  string    `json:"updated_at"`
+	// Read-only placeholders until member avatars and facility patient linking ship (see api/openapi.yaml).
+	AvatarFileID      *string `json:"avatar_file_id"`
+	AvatarURL         *string `json:"avatar_url"`
+	PatientLinksCount int     `json:"patient_links_count"`
 }
 
 type nikRequest struct {

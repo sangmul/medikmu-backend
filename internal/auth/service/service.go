@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
+	"github.com/sangmul/medikmu-backend/internal/platform/sms"
 )
 
 // Config configures token issuing. JWTSecret must be at least 32 bytes.
@@ -37,6 +40,10 @@ type Config struct {
 	TOTPKey []byte
 	// Notifier sends a security notification when two-step verification changes. Nil: none.
 	Notifier Notifier
+	// SMS delivers phone codes. Nil: phone OTP answers sms_unavailable (production has no provider yet).
+	SMS sms.Sender
+	// Avatars links and serves profile pictures. Nil: avatars are refused.
+	Avatars domain.AvatarFiles
 }
 
 // Service holds the auth use cases.
@@ -44,6 +51,7 @@ type Service struct {
 	store domain.Store
 	sec   domain.SecurityStore  // sessions, activity, settings, signing PIN; nil when the store has none
 	tf    domain.TwoFactorStore // two-step verification; nil when the store has none
+	ph    domain.PhoneStore     // phone sign-in and verification; nil when the store has none
 	cfg   Config
 	now   func() time.Time
 	// dummyHash is verified against when the user does not exist, so login timing
@@ -86,7 +94,8 @@ func New(store domain.Store, cfg Config) (*Service, error) {
 	}
 	sec, _ := store.(domain.SecurityStore)
 	tf, _ := store.(domain.TwoFactorStore)
-	return &Service{store: store, sec: sec, tf: tf, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:], totpKey: totpKey}, nil
+	ph, _ := store.(domain.PhoneStore)
+	return &Service{store: store, sec: sec, tf: tf, ph: ph, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:], totpKey: totpKey}, nil
 }
 
 // RegisterInput is the data needed to create an account.
@@ -285,7 +294,15 @@ func (s *Service) Me(ctx context.Context, userID string) (domain.Me, error) {
 	if err != nil {
 		return domain.Me{}, err
 	}
-	return domain.Me{User: user, Memberships: memberships}, nil
+	me := domain.Me{User: user, Memberships: memberships}
+	if user.AvatarFileID != "" && s.cfg.Avatars != nil {
+		if url, err := s.cfg.Avatars.URL(ctx, userID, user.AvatarFileID); err == nil {
+			me.AvatarURL = url
+		} else {
+			slog.Warn("avatar url failed", "user_id", userID, "error", err)
+		}
+	}
+	return me, nil
 }
 
 // UpdateProfile changes the caller's display name and phone. An empty phone clears it; changing the phone
@@ -395,6 +412,15 @@ func (s *Service) roleIn(ctx context.Context, userID, facilityID string) (string
 		}
 	}
 	return "", false, nil
+}
+
+// accountKey keys login throttling and auth events: the e-mail hash, or an ID-based hash for an account with no e-mail.
+func accountKey(u domain.User) string {
+	if u.Email != "" {
+		return emailHash(u.Email)
+	}
+	sum := sha256.Sum256([]byte("uid:" + u.ID))
+	return hex.EncodeToString(sum[:])
 }
 
 func normalizeEmail(e string) string { return strings.ToLower(strings.TrimSpace(e)) }

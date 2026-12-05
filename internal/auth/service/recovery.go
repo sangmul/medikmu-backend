@@ -71,6 +71,9 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) (OTPSent, er
 	if n >= otpHourlyMax {
 		return OTPSent{}, &domain.RateLimitError{Code: "too_many_requests", RetryAfter: OTPTTL}
 	}
+	if err := s.ipLimit(ctx, now); err != nil {
+		return OTPSent{}, err
+	}
 	if last, err := s.store.LastOTPAt(ctx, domain.PurposePasswordReset, email); err != nil {
 		return OTPSent{}, err
 	} else if now.Sub(last) < ResendCooldown {
@@ -157,15 +160,8 @@ func (s *Service) VerifyOTP(ctx context.Context, in VerifyInput) (VerifyResult, 
 		if o.UserID == "" {
 			return VerifyResult{}, domain.ErrOTPInvalid // code row for an unregistered e-mail
 		}
-		token, err := randomHex(32)
+		token, err := s.issueResetToken(ctx, o.UserID, now)
 		if err != nil {
-			return VerifyResult{}, err
-		}
-		token = resetPrefix + token
-		if _, err := s.store.CreateOTP(ctx, domain.OTP{
-			UserID: o.UserID, Purpose: domain.PurposeResetToken, Target: hashToken(token),
-			CodeHash: "-", ExpiresAt: now.Add(ResetTokenTTL),
-		}, now); err != nil {
 			return VerifyResult{}, err
 		}
 		return VerifyResult{Purpose: o.Purpose, ResetToken: token, ExpiresIn: int(ResetTokenTTL.Seconds())}, nil
@@ -190,6 +186,22 @@ func (s *Service) VerifyOTP(ctx context.Context, in VerifyInput) (VerifyResult, 
 		s.event(ctx, o.UserID, emailHash(o.Target), domain.EventEmailChanged)
 		return VerifyResult{Purpose: o.Purpose, EmailVerified: true, Email: o.Target}, nil
 	}
+}
+
+// issueResetToken stores a single-use reset token for the user and returns it (shown once).
+func (s *Service) issueResetToken(ctx context.Context, userID string, now time.Time) (string, error) {
+	token, err := randomHex(32)
+	if err != nil {
+		return "", err
+	}
+	token = resetPrefix + token
+	if _, err := s.store.CreateOTP(ctx, domain.OTP{
+		UserID: userID, Purpose: domain.PurposeResetToken, Target: hashToken(token),
+		CodeHash: "-", ExpiresAt: now.Add(ResetTokenTTL),
+	}, now); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
 // ResetPassword sets a new password using the token from VerifyOTP, and revokes every session.
@@ -227,19 +239,24 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string) 
 	if err := s.store.RevokeUserSessions(ctx, user.ID, "", now); err != nil {
 		return err
 	}
-	if err := s.store.ResetThrottle(ctx, emailHash(user.Email)); err != nil {
+	if err := s.store.ResetThrottle(ctx, accountKey(user)); err != nil {
 		return err
 	}
-	s.event(ctx, user.ID, emailHash(user.Email), domain.EventPasswordReset)
+	s.event(ctx, user.ID, accountKey(user), domain.EventPasswordReset)
 	return nil
 }
 
 // ChangePassword replaces the password. Every session except sessionID (the caller's own) is revoked.
 // A wrong current password counts toward login throttling.
 func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current, newPassword string) error {
-	user, err := s.recheckPassword(ctx, userID, current)
+	user, err := s.store.UserByID(ctx, userID)
 	if err != nil {
 		return err
+	}
+	if user.PasswordHash != "" { // an account created by phone has no password to re-check yet
+		if user, err = s.recheckPassword(ctx, userID, current); err != nil {
+			return err
+		}
 	}
 	if ve := checkNewPassword(newPassword, user.Email, current); ve != nil {
 		return ve
@@ -255,7 +272,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 	if err := s.store.RevokeUserSessions(ctx, userID, sessionID, now); err != nil {
 		return err
 	}
-	s.event(ctx, userID, emailHash(user.Email), domain.EventPasswordChange)
+	s.event(ctx, userID, accountKey(user), domain.EventPasswordChange)
 	return nil
 }
 
@@ -319,7 +336,7 @@ func (s *Service) recheckPassword(ctx context.Context, userID, password string) 
 	if err != nil {
 		return domain.User{}, err
 	}
-	key := emailHash(user.Email)
+	key := accountKey(user)
 	now := s.now()
 	if until, err := s.store.Throttle(ctx, key); err != nil {
 		return domain.User{}, err
@@ -358,17 +375,28 @@ func (s *Service) guardResend(ctx context.Context, purpose, target string) error
 
 // createOTP stores a fresh 6-digit code (keyed hash only) and returns the plaintext for the e-mail.
 func (s *Service) createOTP(ctx context.Context, o domain.OTP, ttl time.Duration) (string, error) {
+	code, _, err := s.createOTPRow(ctx, o, ttl)
+	return code, err
+}
+
+// createOTPRow is createOTP that also returns the stored row (its ID is the otp_id of phone codes). The requester's
+// IP is recorded for the per-IP hourly limit.
+func (s *Service) createOTPRow(ctx context.Context, o domain.OTP, ttl time.Duration) (string, domain.OTP, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
-		return "", fmt.Errorf("generate otp: %w", err)
+		return "", domain.OTP{}, fmt.Errorf("generate otp: %w", err)
 	}
 	code := fmt.Sprintf("%06d", n.Int64())
 	now := s.now()
 	o.CodeHash, o.ExpiresAt = s.otpHash(o.Purpose, o.Target, code), now.Add(ttl)
-	if _, err := s.store.CreateOTP(ctx, o, now); err != nil {
-		return "", err
+	if o.IP == "" {
+		o.IP = domain.ClientFrom(ctx).IP
 	}
-	return code, nil
+	row, err := s.store.CreateOTP(ctx, o, now)
+	if err != nil {
+		return "", domain.OTP{}, err
+	}
+	return code, row, nil
 }
 
 func (s *Service) otpHash(purpose, target, code string) string {

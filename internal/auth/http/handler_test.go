@@ -103,7 +103,8 @@ func TestFullFlow(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"email":"budi@example.com"`) {
 		t.Fatalf("me: %d %s", rec.Code, rec.Body)
 	}
-	if strings.Contains(rec.Body.String(), "password") {
+	// has_password is a boolean flag; the hash itself must never leave the server.
+	if strings.Contains(strings.ReplaceAll(rec.Body.String(), "has_password", ""), "password") || !strings.Contains(rec.Body.String(), `"has_password":true`) {
 		t.Fatalf("me must not expose password data: %s", rec.Body)
 	}
 

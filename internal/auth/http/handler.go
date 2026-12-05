@@ -3,6 +3,7 @@ package authhttp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,7 +27,7 @@ type Auth interface {
 	Logout(ctx context.Context, refreshToken string) error
 	SwitchFacility(ctx context.Context, userID, refreshToken, facilityID string) (domain.TokenPair, error)
 	Me(ctx context.Context, userID string) (domain.Me, error)
-	UpdateProfile(ctx context.Context, userID, fullName, phone string) (domain.User, error)
+	UpdateAccount(ctx context.Context, userID string, in service.AccountUpdate) (domain.Me, error)
 	VerifyAccessToken(token string) (authctx.Principal, error)
 
 	ForgotPassword(ctx context.Context, email string) (service.OTPSent, error)
@@ -35,6 +36,10 @@ type Auth interface {
 	ChangePassword(ctx context.Context, userID, sessionID, current, newPassword string) error
 	SendEmailVerification(ctx context.Context, userID string) (service.OTPSent, error)
 	RequestEmailChange(ctx context.Context, userID, newEmail, password string) (service.OTPSent, error)
+
+	RequestPhoneOTP(ctx context.Context, phone, purpose, userID string) (service.PhoneOTPSent, error)
+	VerifyPhoneOTP(ctx context.Context, otpID, code, userID string) (service.PhoneVerifyResult, error)
+	RegisterPhone(ctx context.Context, in service.RegisterPhoneInput) (domain.TokenPair, error)
 }
 
 // Handler serves the auth endpoints.
@@ -93,6 +98,12 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	}
 	mux.Handle("POST /api/v1/auth/forgot-password", codeLimited(h.forgotPassword))
 	mux.Handle("POST /api/v1/auth/reset-password", limited(h.resetPassword))
+	mux.Handle("POST /api/v1/auth/otp/request", codeLimited(h.requestPhoneOTP))
+	mux.Handle("POST /api/v1/auth/otp/verify", limited(h.verifyPhoneOTP))
+	mux.Handle("POST /api/v1/auth/register-phone", limited(h.registerPhone))
+	mux.HandleFunc("POST /api/v1/auth/bpjs", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.Error(w, http.StatusNotImplemented, "not_implemented", "Masuk dengan BPJS belum tersedia.")
+	})
 
 	protected := httpx.RequireAuth(h.auth.VerifyAccessToken)
 	mux.Handle("POST /api/v1/auth/switch-facility", protected(http.HandlerFunc(h.switchFacility)))
@@ -102,6 +113,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/me/email/change-request", protected(http.HandlerFunc(h.requestEmailChange)))
 	mux.Handle("GET /api/v1/me", protected(http.HandlerFunc(h.me)))
 	mux.Handle("PUT /api/v1/me/profile", protected(http.HandlerFunc(h.updateProfile)))
+	mux.Handle("POST /api/v1/me/phone/verify", protected(http.HandlerFunc(h.startPhoneVerification)))
 	h.mountSecurity(mux, protected)
 }
 
@@ -153,17 +165,24 @@ type membershipResponse struct {
 
 type meResponse struct {
 	ID            string               `json:"id"`
-	Email         string               `json:"email"`
+	Email         *string              `json:"email"` // null for an account created by phone without an e-mail
 	Phone         string               `json:"phone,omitempty"`
 	PhoneVerified bool                 `json:"phone_verified"`
 	EmailVerified bool                 `json:"email_verified"`
+	HasPassword   bool                 `json:"has_password"`
 	FullName      string               `json:"full_name"`
+	Locale        string               `json:"locale"`
+	AvatarFileID  *string              `json:"avatar_file_id"`
+	AvatarURL     *string              `json:"avatar_url"`
+	CreatedAt     string               `json:"created_at"`
 	Memberships   []membershipResponse `json:"memberships"`
 }
 
 type profileRequest struct {
-	FullName string `json:"full_name"`
-	Phone    string `json:"phone"` // empty clears it
+	FullName     string          `json:"full_name"`
+	Phone        string          `json:"phone"`          // empty clears it
+	AvatarFileID json.RawMessage `json:"avatar_file_id"` // absent keeps, null removes, a uuid sets
+	Locale       string          `json:"locale"`
 }
 
 // --- handlers ---
@@ -275,11 +294,18 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if _, err := h.auth.UpdateProfile(r.Context(), p.UserID, req.FullName, req.Phone); err != nil {
-		writeError(w, r, err)
-		return
+	in := service.AccountUpdate{FullName: req.FullName, Phone: req.Phone, Locale: req.Locale}
+	if req.AvatarFileID != nil {
+		in.AvatarSet = true
+		if string(req.AvatarFileID) != "null" {
+			if err := json.Unmarshal(req.AvatarFileID, &in.AvatarFileID); err != nil || in.AvatarFileID == "" {
+				httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.",
+					map[string]string{"avatar_file_id": "id berkas tidak valid"})
+				return
+			}
+		}
 	}
-	me, err := h.auth.Me(r.Context(), p.UserID)
+	me, err := h.auth.UpdateAccount(h.withClient(r), p.UserID, in)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -289,9 +315,22 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 
 func writeMe(w http.ResponseWriter, me domain.Me) {
 	resp := meResponse{
-		ID: me.User.ID, Email: me.User.Email, Phone: me.User.Phone, PhoneVerified: me.User.PhoneVerified, EmailVerified: me.User.EmailVerified,
-		FullName:    me.User.FullName,
+		ID: me.User.ID, Phone: me.User.Phone, PhoneVerified: me.User.PhoneVerified, EmailVerified: me.User.EmailVerified,
+		HasPassword: me.User.PasswordHash != "", FullName: me.User.FullName, Locale: me.User.Locale,
+		CreatedAt:   me.User.CreatedAt.UTC().Format(time.RFC3339),
 		Memberships: make([]membershipResponse, 0, len(me.Memberships)),
+	}
+	if resp.Locale == "" {
+		resp.Locale = "id"
+	}
+	if me.User.Email != "" {
+		resp.Email = &me.User.Email
+	}
+	if me.User.AvatarFileID != "" {
+		resp.AvatarFileID = &me.User.AvatarFileID
+	}
+	if me.AvatarURL != "" {
+		resp.AvatarURL = &me.AvatarURL
 	}
 	for _, m := range me.Memberships {
 		resp.Memberships = append(resp.Memberships, toMembership(m))
@@ -302,6 +341,7 @@ func writeMe(w http.ResponseWriter, me domain.Me) {
 
 type forgotPasswordRequest struct {
 	Email string `json:"email"`
+	Phone string `json:"phone"`
 }
 
 type verifyOTPRequest struct {
@@ -326,6 +366,7 @@ type emailChangeRequest struct {
 }
 
 type otpSentResponse struct {
+	Sent               bool   `json:"sent"`
 	Message            string `json:"message"`
 	ResendAfterSeconds int    `json:"resend_after_seconds"`
 }
@@ -335,8 +376,122 @@ func (h *Handler) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	if (req.Email == "") == (req.Phone == "") {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.",
+			map[string]string{"email": "isi salah satu: email atau phone"})
+		return
+	}
+	if req.Phone != "" {
+		sent, err := h.auth.RequestPhoneOTP(h.withClient(r), req.Phone, service.PhoneResetPwd, "")
+		writePhoneSent(w, r, sent, err)
+		return
+	}
 	sent, err := h.auth.ForgotPassword(h.withClient(r), req.Email)
 	writeSent(w, r, sent, err)
+}
+
+type phoneOTPRequest struct {
+	Phone   string `json:"phone"`
+	Purpose string `json:"purpose"`
+}
+
+type phoneVerifyRequest struct {
+	OTPID string `json:"otp_id"`
+	Code  string `json:"code"`
+}
+
+type registerPhoneRequest struct {
+	RegistrationToken string `json:"registration_token"`
+	FullName          string `json:"full_name"`
+	Email             string `json:"email"`
+	Consent           bool   `json:"consent"`
+}
+
+func (h *Handler) requestPhoneOTP(w http.ResponseWriter, r *http.Request) {
+	var req phoneOTPRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	userID := ""
+	if req.Purpose == service.PhoneVerifyNumber {
+		p, err := httpx.PrincipalFromRequest(r, h.auth.VerifyAccessToken)
+		if err != nil {
+			httpx.Error(w, http.StatusUnauthorized, "unauthorized", "Silakan masuk terlebih dahulu.")
+			return
+		}
+		userID = p.UserID
+	}
+	sent, err := h.auth.RequestPhoneOTP(h.withClient(r), req.Phone, req.Purpose, userID)
+	writePhoneSent(w, r, sent, err)
+}
+
+func (h *Handler) startPhoneVerification(w http.ResponseWriter, r *http.Request) {
+	var req struct{}
+	if !decode(w, r, &req) {
+		return
+	}
+	p, _ := authctx.From(r.Context())
+	sent, err := h.auth.RequestPhoneOTP(h.withClient(r), "", service.PhoneVerifyNumber, p.UserID)
+	writePhoneSent(w, r, sent, err)
+}
+
+func (h *Handler) verifyPhoneOTP(w http.ResponseWriter, r *http.Request) {
+	var req phoneVerifyRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	userID := "" // only verify_phone codes need the bearer; a bad token there is a 401 from the service
+	if p, err := httpx.PrincipalFromRequest(r, h.auth.VerifyAccessToken); err == nil {
+		userID = p.UserID
+	}
+	res, err := h.auth.VerifyPhoneOTP(h.withClient(r), req.OTPID, req.Code, userID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	switch res.Kind {
+	case service.PhoneKindSignedIn:
+		httpx.JSON(w, http.StatusOK, map[string]any{"access_token": res.Pair.AccessToken, "refresh_token": res.Pair.RefreshToken,
+			"expires_in": res.Pair.ExpiresIn, "is_new_account": false})
+	case service.PhoneKindChallenge:
+		httpx.JSON(w, http.StatusOK, map[string]any{"two_factor_required": true, "challenge_token": res.Challenge.Token,
+			"expires_in": res.Challenge.ExpiresIn, "methods": res.Challenge.Methods})
+	case service.PhoneKindRegistration:
+		httpx.JSON(w, http.StatusOK, map[string]any{"is_new_account": true, "registration_token": res.RegistrationToken,
+			"expires_in": res.ExpiresIn, "phone": res.Phone})
+	case service.PhoneKindReset:
+		httpx.JSON(w, http.StatusOK, map[string]any{"reset_token": res.ResetToken, "expires_in": res.ExpiresIn})
+	default:
+		httpx.JSON(w, http.StatusOK, map[string]any{"phone_verified": true})
+	}
+}
+
+func (h *Handler) registerPhone(w http.ResponseWriter, r *http.Request) {
+	var req registerPhoneRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	pair, err := h.auth.RegisterPhone(h.withClient(r), service.RegisterPhoneInput{
+		Token: req.RegistrationToken, FullName: req.FullName, Email: req.Email, Consent: req.Consent,
+	})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusCreated, map[string]any{"access_token": pair.AccessToken, "refresh_token": pair.RefreshToken,
+		"expires_in": pair.ExpiresIn, "is_new_account": true})
+}
+
+func writePhoneSent(w http.ResponseWriter, r *http.Request, sent service.PhoneOTPSent, err error) {
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusAccepted, map[string]any{"sent": true, "otp_id": sent.OTPID, "expires_in": sent.ExpiresIn,
+		"resend_after": sent.ResendAfter, "channel": "sms"})
 }
 
 func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
@@ -433,7 +588,7 @@ func writeSent(w http.ResponseWriter, r *http.Request, sent service.OTPSent, err
 		return
 	}
 	noStore(w)
-	httpx.JSON(w, http.StatusAccepted, otpSentResponse{Message: sent.Message, ResendAfterSeconds: sent.ResendAfterSeconds})
+	httpx.JSON(w, http.StatusAccepted, otpSentResponse{Sent: true, Message: sent.Message, ResendAfterSeconds: sent.ResendAfterSeconds})
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -493,6 +648,16 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusTooManyRequests, "otp_attempts_exceeded", "Terlalu banyak kode salah. Minta kode baru.")
 	case errors.Is(err, domain.ErrResetTokenInvalid):
 		httpx.Error(w, http.StatusBadRequest, "reset_token_invalid", "Tautan atau token reset tidak valid atau sudah dipakai.")
+	case errors.Is(err, domain.ErrRegistrationTokenInvalid):
+		httpx.Error(w, http.StatusBadRequest, "registration_token_invalid", "Token pendaftaran tidak valid atau sudah dipakai. Minta kode baru.")
+	case errors.Is(err, domain.ErrPhoneMissing):
+		httpx.Error(w, http.StatusConflict, "phone_missing", "Akun belum memiliki nomor telepon.")
+	case errors.Is(err, domain.ErrPhoneAlreadyVerified):
+		httpx.Error(w, http.StatusConflict, "phone_already_verified", "Nomor telepon sudah terverifikasi.")
+	case errors.Is(err, domain.ErrSMSUnavailable):
+		httpx.Error(w, http.StatusServiceUnavailable, "sms_unavailable", "Pengiriman SMS belum tersedia. Gunakan email.")
+	case errors.Is(err, domain.ErrFileNotFound):
+		httpx.Error(w, http.StatusNotFound, "file_not_found", "Berkas tidak ditemukan.")
 	case errors.Is(err, domain.ErrEmailAlreadyVerified):
 		httpx.Error(w, http.StatusConflict, "email_already_verified", "Email sudah terverifikasi.")
 	case errors.Is(err, domain.ErrEmailTaken):

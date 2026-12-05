@@ -286,7 +286,7 @@ func (s *Service) SetSigningPin(ctx context.Context, who authctx.Principal, newP
 	if err := s.sec.SetSigningPin(ctx, who.UserID, hash, s.now()); err != nil {
 		return err
 	}
-	s.event(ctx, who.UserID, emailHash(user.Email), domain.EventSigningPinChanged)
+	s.event(ctx, who.UserID, accountKey(user), domain.EventSigningPinChanged)
 	return s.record(ctx, who, "signing_pin.change", "user", who.UserID, nil)
 }
 

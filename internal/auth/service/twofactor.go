@@ -164,7 +164,7 @@ func (s *Service) EnableTwoFactor(ctx context.Context, who authctx.Principal, co
 	if err != nil {
 		return nil, err
 	}
-	key := emailHash(user.Email)
+	key := accountKey(user)
 	if err := s.throttled(ctx, key); err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (s *Service) DisableTwoFactor(ctx context.Context, who authctx.Principal, p
 	if err != nil {
 		return err
 	}
-	key := emailHash(user.Email)
+	key := accountKey(user)
 	ok, err := s.checkSecondFactor(ctx, who.UserID, rec, code)
 	if err != nil {
 		return err
@@ -344,7 +344,7 @@ func (s *Service) LoginTwoFactor(ctx context.Context, in LoginTwoFactorInput) (d
 	if err != nil {
 		return domain.TokenPair{}, "", err
 	}
-	key := emailHash(user.Email)
+	key := accountKey(user)
 	if err := s.throttled(ctx, key); err != nil {
 		return domain.TokenPair{}, "", err
 	}
