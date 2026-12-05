@@ -49,6 +49,10 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
+	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
+	settingshttp "github.com/sangmul/medikmu-backend/internal/settings/http"
+	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
+	settingsstore "github.com/sangmul/medikmu-backend/internal/settings/store"
 )
 
 func main() {
@@ -122,13 +126,14 @@ func run() error {
 
 	go purgeSecurity(ctx, authSvc)
 	go purgeNotifications(ctx, notifSvc)
+	facilitiesSvc := facilitiesservice.New(facilitiesstore.New(pool), auditor, facilitiesservice.WithMailer(mail, cfg.WebBaseURL), facilitiesservice.WithFiles(facilityFiles{filesSvc}))
+	settingsSvc := settingsservice.New(settingsstore.New(pool), auditor,
+		settingsservice.WithFiles(settingsFiles{filesSvc}), settingsservice.WithDirectory(userDirectory{authSvc}),
+		settingsservice.WithNotifier(licenceNotices{facilities: facilitiesSvc, notifications: notifSvc}))
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
 		familyhttp.New(familySvc, authSvc.VerifyAccessToken).Mount,
-		facilitieshttp.New(
-			facilitiesservice.New(facilitiesstore.New(pool), auditor, facilitiesservice.WithMailer(mail, cfg.WebBaseURL), facilitiesservice.WithFiles(facilityFiles{filesSvc})),
-			authSvc.VerifyAccessToken,
-		).Mount,
+		facilitieshttp.New(facilitiesSvc, authSvc.VerifyAccessToken).Mount,
 		authhttp.New(authSvc,
 			authhttp.WithRateLimit(authLimiter.Middleware(cfg.TrustProxy)),
 			authhttp.WithCodeRateLimit(codeLimiter.Middleware(cfg.TrustProxy)),
@@ -140,6 +145,7 @@ func run() error {
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
+	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
 		auditloghttp.WithEventLimiter(httpx.NewLimiter(60, 30))).Mount)
@@ -234,6 +240,64 @@ func mapFileErr(err error) error {
 		return facilitiesdomain.ErrFileNotFound
 	}
 	return err
+}
+
+// settingsFiles adapts the files service to the port the settings module declares (the practitioner photo).
+type settingsFiles struct{ svc *filesservice.Service }
+
+func (f settingsFiles) CheckAttachable(ctx context.Context, owner, facilityID, purpose string, ids []string) error {
+	return mapSettingsFileErr(f.svc.CheckAttachable(ctx, owner, facilityID, purpose, ids))
+}
+
+func (f settingsFiles) AttachToFacility(ctx context.Context, owner, facilityID, purpose string, ids []string) error {
+	return mapSettingsFileErr(f.svc.AttachToFacility(ctx, owner, facilityID, purpose, ids))
+}
+
+func (f settingsFiles) DownloadURL(ctx context.Context, who authctx.Principal, fileID string) (string, error) {
+	return f.svc.DownloadURL(ctx, who, fileID)
+}
+
+func mapSettingsFileErr(err error) error {
+	if errors.Is(err, filesdomain.ErrNotFound) {
+		return settingsdomain.ErrFileNotFound
+	}
+	return err
+}
+
+// userDirectory adapts the auth service to the settings module's Directory port.
+type userDirectory struct{ svc *authservice.Service }
+
+func (d userDirectory) FullName(ctx context.Context, userID string) (string, error) {
+	me, err := d.svc.Me(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return me.User.FullName, nil
+}
+
+// licenceNotices tells a facility's admins that a practitioner changed a licence number.
+type licenceNotices struct {
+	facilities    *facilitiesservice.Service
+	notifications *notificationsservice.Service
+}
+
+func (n licenceNotices) LicenceChanged(ctx context.Context, facilityID, practitionerID string) error {
+	admins, err := n.facilities.AdminIDs(ctx, facilityID)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, id := range admins {
+		if id == practitionerID {
+			continue // an admin who edits their own licence does not need telling
+		}
+		err := n.notifications.Notify(ctx, notificationsdomain.Event{UserID: id, FacilityID: facilityID, Kind: notificationsdomain.KindSystem,
+			Data: map[string]any{"reason": "licence_changed", "practitioner_id": practitionerID}, DedupeKey: "licence:" + practitionerID})
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // newPushSender returns the FCM sender, or a no-op when no credentials are configured.

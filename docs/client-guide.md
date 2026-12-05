@@ -116,6 +116,20 @@ One set of endpoints for both apps; the **shape follows the token context** (fac
   Wrong codes count toward the same lock as wrong passwords (429 `too_many_attempts`).
 - A client that ignores `two_factor_required` would treat the response as a failed login: check for it before reading `access_token`.
 
+## Settings: practitioner profile, call settings, connected apps
+- `GET|PUT /me/practitioner` (doctor, nurse, pharmacist, admin; 403 `forbidden` for others). PUT needs `specialty` (free text; the server does not
+  enforce the shared specialty list yet), takes `title`, `bio` (max 500) and a partial `credentials` object: an omitted key is kept, `null` or `""`
+  clears it. `photo_file_id`: omit = keep, `null` = remove, otherwise a ready `practitioner_photo` upload of yours (404 `file_not_found`). Upload it
+  with `POST /files` first. `photo_url` is a short-lived signed URL: do not store it. `str_number` is 16 digits, `stra_number` 10+ digits, expiries
+  `YYYY-MM-DD` up to 15 years ahead. Changing a licence **number** resets `licence_verified` and notifies the facility admins (no endpoint verifies a
+  licence yet, so it stays `false`). SIP and SIPA are stored per person, not per facility, in this version.
+- `GET|PUT|DELETE /me/call-settings` (doctor, nurse, admin, staff), per user and per facility. `DELETE` resets and returns the defaults. Only
+  `{nama}`, `{dokter}`, `{ruang}` are allowed in `speech` and `screen` (422 `unknown_placeholder`); `repeat` 1-5 (integer), `rate` 0.5-1.5.
+- `GET /integrations` (any staff role) returns the catalogue with `connected`, `connected_at`, `status` (`active|available`) and `launched`.
+  `PUT /integrations/{key} {"connected": bool}`: facility-scope apps need the admin, `google_calendar` (scope `user`) is the caller's own. 409
+  `integration_unavailable` when connecting an app with `launched: false`. For now this only flips a flag (and is audited); no OAuth or credentials.
+- Unknown JSON fields are rejected with 400 `invalid_request`; validation failures are 422 `validation_failed` (or the code named above).
+
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:
 ```json

@@ -18,7 +18,7 @@ Mirror the `features/` of the web and mobile apps.
 
 | Phase | Modules |
 |---|---|
-| 1 Foundation | `auth`, `facilities` (tenants, team, invites), `files`, `notifications` |
+| 1 Foundation | `auth`, `facilities` (tenants, team, invites), `files`, `notifications`, `settings` (practitioner profile, call settings, connected apps) |
 | 2 Core care | `patients`, `doctors`, `appointments` (+ booking), `visits`, `records`, `prescriptions`, `labs` |
 | 3 Patient app | `family`, `kia` (growth, immunization, antenatal), `messages` (chat), `medicines` |
 | 4 Business | `billing`, `documents`, `dashboard` |

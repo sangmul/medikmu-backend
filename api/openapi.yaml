@@ -25,6 +25,7 @@ tags:
   - name: files
   - name: audit
   - name: notifications
+  - name: settings
 paths:
   /auth/register:
     post:
@@ -1364,6 +1365,206 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /me/practitioner:
+    get:
+      tags: [settings]
+      operationId: getPractitioner
+      summary: Professional profile of the caller in the active facility
+      description: |
+        Roles: doctor, nurse, pharmacist, admin. STR and STRA belong to the person. SIP and SIPA are stored per person in this version
+        (not per facility yet); `facility_id` is the active facility. `photo_url` is a short-lived signed URL.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Profile (empty strings and nulls until filled in)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Practitioner"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [settings]
+      operationId: updatePractitioner
+      summary: Update the professional profile
+      description: |
+        `specialty` is required (free text up to 80 characters; the shared specialty list is not enforced by the server yet). `title` up to
+        80, `bio` up to 500 characters. `photo_file_id`: omit to keep the photo, `null` to remove it, otherwise a ready `practitioner_photo`
+        upload of the caller (404 `file_not_found` for anything else). `credentials` is partial: a key that is omitted is kept, `null` or ""
+        clears it. `str_number` is 16 digits, `stra_number` at least 10 digits, expiries are `YYYY-MM-DD` and at most 15 years ahead.
+        Changing a licence number clears `licence_verified` and notifies the facility admins. Unknown fields are rejected.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PractitionerUpdate"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Practitioner"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`file_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Error"
+  /me/call-settings:
+    get:
+      tags: [settings]
+      operationId: getCallSettings
+      summary: Waiting-room call settings of the caller in the active facility
+      description: "Roles: doctor, nurse, admin, staff. Server defaults until saved."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallSettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [settings]
+      operationId: updateCallSettings
+      summary: Save call settings (full replace)
+      description: |
+        `speech` is required (max 300). `screen` max 300, `room` max 100, `voice` max 100 (a browser TTS voice name or empty).
+        Placeholders are limited to `{nama}`, `{dokter}` and `{ruang}` (422 `unknown_placeholder`). `repeat` is an integer 1-5, `rate` 0.5-1.5.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CallSettings"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallSettings"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [settings]
+      operationId: resetCallSettings
+      summary: Reset call settings to the server defaults
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The defaults
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallSettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /integrations:
+    get:
+      tags: [settings]
+      operationId: listIntegrations
+      summary: Connected apps catalogue with the caller's connection state
+      description: |
+        Any staff role. The catalogue (names, descriptions, `can` text) is a static server table. `connected` for `scope: facility` comes
+        from the facility, for `scope: user` from the caller. `launched: false` means it cannot be connected yet.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Catalogue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Integration" }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /integrations/{key}:
+    put:
+      tags: [settings]
+      operationId: setIntegration
+      summary: Connect or disconnect an app
+      description: |
+        Facility-scope apps: admin only. User-scope apps (`google_calendar`): the caller, any staff role. This version only flips the flag and
+        writes an audit entry (`integration.connect` / `integration.disconnect`); credential handshakes are follow-ups. Disconnecting an app
+        that is not connected is a no-op.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [connected]
+              additionalProperties: false
+              properties:
+                connected: { type: boolean }
+      responses:
+        "200":
+          description: The integration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Integration"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`integration_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`integration_unavailable` (not launched yet)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /me/security/2fa:
     get:
       tags: [me]
@@ -2148,6 +2349,66 @@ components:
               type: object
               additionalProperties: { type: string }
               description: Present on validation errors (field name to reason)
+    Practitioner:
+      type: object
+      required: [user_id, facility_id, full_name, specialty, title, bio, photo_file_id, photo_url, credentials, licence_verified, licence_verified_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        facility_id: { type: string, format: uuid }
+        full_name: { type: string }
+        specialty: { type: string }
+        title: { type: string }
+        bio: { type: string }
+        photo_file_id: { type: string, format: uuid, nullable: true }
+        photo_url: { type: string, nullable: true }
+        credentials: { $ref: "#/components/schemas/PractitionerCredentials" }
+        licence_verified: { type: boolean }
+        licence_verified_at: { type: string, format: date-time, nullable: true }
+    PractitionerCredentials:
+      type: object
+      properties:
+        str_number: { type: string, nullable: true, example: "1234567890123456" }
+        str_expiry: { type: string, format: date, nullable: true }
+        sip_number: { type: string, nullable: true }
+        sip_expiry: { type: string, format: date, nullable: true }
+        stra_number: { type: string, nullable: true }
+        stra_expiry: { type: string, format: date, nullable: true }
+        sipa_number: { type: string, nullable: true }
+        sipa_expiry: { type: string, format: date, nullable: true }
+    PractitionerUpdate:
+      type: object
+      additionalProperties: false
+      required: [specialty]
+      properties:
+        specialty: { type: string, maxLength: 80 }
+        title: { type: string, maxLength: 80 }
+        bio: { type: string, maxLength: 500 }
+        photo_file_id: { type: string, format: uuid, nullable: true }
+        credentials: { $ref: "#/components/schemas/PractitionerCredentials" }
+    CallSettings:
+      type: object
+      additionalProperties: false
+      required: [speech, repeat, rate]
+      properties:
+        speech: { type: string, maxLength: 300, example: "Pasien atas nama {nama}, silakan masuk ke {ruang}, {dokter}." }
+        screen: { type: string, maxLength: 300, example: "Silakan masuk ke {ruang}, {dokter}" }
+        room: { type: string, maxLength: 100, example: "Ruang 2, Poli Anak" }
+        repeat: { type: integer, minimum: 1, maximum: 5 }
+        rate: { type: number, minimum: 0.5, maximum: 1.5 }
+        voice: { type: string, maxLength: 100 }
+    Integration:
+      type: object
+      required: [key, name, description, scope, can, launched, connected, connected_at, status]
+      properties:
+        key: { type: string, enum: [satusehat, bpjs_pcare, google_calendar, whatsapp_reminders, medikmu_lab, apotek_network, accounting_export] }
+        name: { type: string }
+        description: { type: string }
+        scope: { type: string, enum: [facility, user] }
+        can: { type: string }
+        launched: { type: boolean }
+        connected: { type: boolean }
+        connected_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [active, available] }
     LoginRequest:
       type: object
       required: [email, password]
