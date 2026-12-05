@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,7 +84,7 @@ func (p *Postgres) Attach(ctx context.Context, id, ownerUserID, attachedType, at
 	return nil
 }
 
-func (p *Postgres) AttachToFacility(ctx context.Context, ownerUserID, facilityID string, fileIDs []string) error {
+func (p *Postgres) AttachToFacility(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
 	for _, id := range fileIDs {
 		if !uuidRe.MatchString(id) {
 			return domain.ErrNotFound
@@ -96,24 +97,49 @@ func (p *Postgres) AttachToFacility(ctx context.Context, ownerUserID, facilityID
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `
 		UPDATE files SET facility_id = $2
-		WHERE id = ANY($3::uuid[]) AND owner_user_id = $1 AND facility_id IS NULL AND attached_to_type IS NULL
-		  AND status IN ('pending', 'ready')`,
-		ownerUserID, facilityID, fileIDs)
+		WHERE id = ANY($4::uuid[]) AND owner_user_id = $1 AND purpose = $3 AND status = 'ready'
+		  AND attached_to_type IS NULL AND (facility_id IS NULL OR facility_id = $2)`,
+		ownerUserID, facilityID, purpose, fileIDs)
 	if err != nil {
 		return fmt.Errorf("attach to facility: %w", err)
 	}
-	// Distinct ids: a repeated id in the request would otherwise make the count look short.
-	distinct := map[string]bool{}
-	for _, id := range fileIDs {
-		distinct[id] = true
-	}
-	if int(tag.RowsAffected()) != len(distinct) {
-		return domain.ErrNotFound // some file is not the owner's, already attached, or gone: nothing changes
+	if int(tag.RowsAffected()) != distinct(fileIDs) {
+		return domain.ErrNotFound // some file is not the owner's, not ready, of another purpose or facility: nothing changes
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+func (p *Postgres) CheckAttachable(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
+	for _, id := range fileIDs {
+		if !uuidRe.MatchString(id) {
+			return domain.ErrNotFound
+		}
+	}
+	var n int
+	err := p.pool.QueryRow(ctx, `
+		SELECT count(*) FROM files
+		WHERE id = ANY($4::uuid[]) AND owner_user_id = $1 AND purpose = $3 AND status = 'ready'
+		  AND attached_to_type IS NULL AND (facility_id IS NULL OR facility_id::text = $2)`,
+		ownerUserID, facilityID, purpose, fileIDs).Scan(&n)
+	if err != nil {
+		return fmt.Errorf("check attachable: %w", err)
+	}
+	if n != distinct(fileIDs) {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// distinct counts unique ids: a repeated id in a request must not make the count look short.
+func distinct(ids []string) int {
+	seen := map[string]bool{}
+	for _, id := range ids {
+		seen[strings.ToLower(id)] = true
+	}
+	return len(seen)
 }
 
 func (p *Postgres) Stale(ctx context.Context, pendingBefore, readyBefore time.Time, limit int) ([]domain.File, error) {

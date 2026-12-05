@@ -140,28 +140,50 @@ func TestAttachToFacilityAllOrNothing(t *testing.T) {
 	st, pool := newStore(t)
 	ctx := context.Background()
 	alice, bob := addUser(t, pool, "a@example.com"), addUser(t, pool, "b@example.com")
-	fac := addFacility(t, pool)
-	mine1, _ := st.Insert(ctx, newFile(alice, domain.PurposePermitDocument, "f/m1"))
-	mine2, _ := st.Insert(ctx, newFile(alice, domain.PurposePermitDocument, "f/m2"))
-	theirs, _ := st.Insert(ctx, newFile(bob, domain.PurposePermitDocument, "f/t1"))
+	fac, other := addFacility(t, pool), addFacility(t, pool)
+	ready := func(owner, purpose, key string) domain.File {
+		f, _ := st.Insert(ctx, newFile(owner, purpose, key))
+		_, _ = st.MarkReady(ctx, f.ID)
+		return f
+	}
+	mine1 := ready(alice, domain.PurposePermitDocument, "f/m1")
+	mine2 := ready(alice, domain.PurposePermitDocument, "f/m2")
+	theirs := ready(bob, domain.PurposePermitDocument, "f/t1")
+	logo := ready(alice, domain.PurposeFacilityLogo, "f/l1")
+	pending, _ := st.Insert(ctx, newFile(alice, domain.PurposePermitDocument, "f/p1"))
+	permit := domain.PurposePermitDocument
 
-	if err := st.AttachToFacility(ctx, alice, fac, []string{mine1.ID, theirs.ID}); !errors.Is(err, domain.ErrNotFound) {
+	if err := st.AttachToFacility(ctx, alice, fac, permit, []string{mine1.ID, theirs.ID}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("foreign file: %v", err)
 	}
 	if got, _ := st.ByID(ctx, mine1.ID); got.FacilityID != "" {
 		t.Fatal("transaction must roll back")
 	}
-	if err := st.AttachToFacility(ctx, alice, fac, []string{mine1.ID, mine2.ID, mine1.ID}); err != nil {
+	for name, ids := range map[string][]string{"wrong purpose": {logo.ID}, "pending": {pending.ID}, "bad id": {"nope"}} {
+		if err := st.AttachToFacility(ctx, alice, fac, permit, ids); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := st.CheckAttachable(ctx, alice, fac, permit, []string{mine1.ID, mine2.ID}); err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if got, _ := st.ByID(ctx, mine1.ID); got.FacilityID != "" {
+		t.Fatal("check must not write")
+	}
+	if err := st.AttachToFacility(ctx, alice, fac, permit, []string{mine1.ID, mine2.ID, mine1.ID}); err != nil {
 		t.Fatalf("duplicate ids are fine: %v", err)
 	}
 	if got, _ := st.ByID(ctx, mine2.ID); got.FacilityID != fac {
 		t.Fatalf("attached: %+v", got)
 	}
-	if err := st.AttachToFacility(ctx, alice, fac, []string{mine1.ID}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("already attached: %v", err)
+	if err := st.AttachToFacility(ctx, alice, fac, permit, []string{mine1.ID}); err != nil {
+		t.Fatalf("same facility again must be accepted: %v", err)
 	}
-	if err := st.AttachToFacility(ctx, alice, fac, []string{"nope"}); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("bad id: %v", err)
+	if err := st.AttachToFacility(ctx, alice, other, permit, []string{mine1.ID}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another facility's file: %v", err)
+	}
+	if err := st.CheckAttachable(ctx, alice, other, permit, []string{mine1.ID}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("check another facility: %v", err)
 	}
 }
 
@@ -187,7 +209,7 @@ func TestStale(t *testing.T) {
 	attached := mk(domain.PurposeChatAttachment, "f/c1", "ready", 30*time.Hour)
 	_ = st.Attach(ctx, attached.ID, alice, "chat_message", "m")
 	inFacility := mk(domain.PurposePermitDocument, "f/f1", "ready", 30*time.Hour)
-	_ = st.AttachToFacility(ctx, alice, fac, []string{inFacility.ID})
+	_ = st.AttachToFacility(ctx, alice, fac, domain.PurposePermitDocument, []string{inFacility.ID})
 	_ = mk(domain.PurposeMedicalDocument, "f/d1", "deleted", 30*time.Hour)
 
 	got, err := st.Stale(ctx, time.Now().Add(-time.Hour), time.Now().Add(-24*time.Hour), 10)

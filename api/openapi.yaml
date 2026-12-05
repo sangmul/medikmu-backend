@@ -712,7 +712,7 @@ paths:
     put:
       tags: [facilities]
       operationId: updateCurrentFacility
-      summary: Edit the facility profile (admin only; kind cannot change)
+      summary: Edit the facility profile (admin only; kind and clinic_class cannot change)
       security:
         - bearerAuth: []
       requestBody:
@@ -728,6 +728,49 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Facility"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /facilities/current/settings:
+    get:
+      tags: [facilities]
+      operationId: getFacilitySettings
+      summary: Facility settings (any staff role)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Settings (defaults when never saved)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FacilitySettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [facilities]
+      operationId: updateFacilitySettings
+      summary: Change facility settings (admin only; audited as `facility.settings.update`)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FacilitySettings"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FacilitySettings"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -1028,10 +1071,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [token]
-              properties:
-                token: { type: string }
+              $ref: "#/components/schemas/InviteAcceptRequest"
       responses:
         "200":
           description: Joined
@@ -1151,6 +1191,11 @@ components:
       required: [facility_id, role]
       properties:
         facility_id: { type: string, format: uuid }
+        facility_name: { type: string }
+        facility_kind: { $ref: "#/components/schemas/FacilityKind" }
+        clinic_class: { type: string, nullable: true, enum: [bersama, pratama, utama, null] }
+        verification_status: { $ref: "#/components/schemas/VerificationStatus" }
+        joined_at: { type: string, format: date-time }
         role:
           type: string
           enum: [admin, doctor, nurse, pharmacist, finance, staff]
@@ -1293,31 +1338,142 @@ components:
           description: Whether the card is active needs BPJS integration and is not returned yet
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    FacilityKind:
+      type: string
+      enum: [solo_doctor, clinic, hospital, pharmacy]
+    VerificationStatus:
+      type: string
+      enum: [pending, verified, rejected]
+      description: Set by platform staff (no endpoint here); new facilities start as pending
+    PersonInCharge:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        sip_number: { type: string, maxLength: 80 }
+    AdminContact:
+      type: object
+      properties:
+        name: { type: string, maxLength: 120 }
+        email: { type: string, format: email }
+    FacilityDocumentInput:
+      type: object
+      required: [kind, file_id]
+      properties:
+        kind: { type: string, enum: [operating_permit, sia, str, sip, stra, sipa, other] }
+        file_id: { type: string, format: uuid, description: A ready file the caller uploaded (see /files) }
     FacilityUpdateRequest:
       type: object
       required: [name]
+      description: |
+        Full editable set. `kind` and `clinic_class` may be sent but cannot change (422 `immutable_field`).
+        `logo_file_id` must be a ready facility_logo file the caller uploaded or the facility already owns (404 `file_not_found`);
+        null removes the logo.
       properties:
         name: { type: string, minLength: 3, maxLength: 120 }
+        kind: { $ref: "#/components/schemas/FacilityKind" }
+        clinic_class: { type: string, enum: [bersama, pratama, utama] }
         phone: { type: string }
+        email: { type: string, format: email }
         address: { type: string, maxLength: 300 }
+        city: { type: string, maxLength: 100 }
+        postal_code: { type: string, pattern: "^[0-9]{5}$" }
+        operating_permit_number: { type: string, maxLength: 80 }
+        person_in_charge: { $ref: "#/components/schemas/PersonInCharge" }
+        services: { type: array, maxItems: 30, items: { type: string, maxLength: 80 } }
+        logo_file_id: { type: string, format: uuid, nullable: true }
     FacilityCreateRequest:
       allOf:
         - $ref: "#/components/schemas/FacilityUpdateRequest"
         - type: object
           required: [kind]
+          description: |
+            Rules (422 with field details): `clinic_class` required for clinics (and only for clinics); clinics need
+            `operating_permit_number` unless `clinic_class=bersama`; `specialties` only for `utama`; pharmacies need `sia_number`;
+            `hospital_class` is A|B|C|D; each document `file_id` must be a ready file owned by the caller (404 `file_not_found`).
           properties:
-            kind: { type: string, enum: [solo_doctor, clinic, hospital] }
+            specialties: { type: array, maxItems: 30, items: { type: string, maxLength: 80 } }
+            facility_code: { type: string, pattern: "^[0-9]{3,20}$", description: Hospital (Kemenkes) code }
+            hospital_class: { type: string, enum: [A, B, C, D] }
+            beds: { type: integer, minimum: 0, maximum: 10000 }
+            departments: { type: array, maxItems: 50, items: { type: string, maxLength: 80 } }
+            admin_contact: { $ref: "#/components/schemas/AdminContact" }
+            sia_number: { type: string, maxLength: 80 }
+            apj_name: { type: string, maxLength: 120 }
+            documents:
+              type: array
+              maxItems: 10
+              items: { $ref: "#/components/schemas/FacilityDocumentInput" }
     Facility:
       type: object
-      required: [id, name, kind, created_at, updated_at]
+      required: [id, name, kind, verification_status, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        kind: { type: string, enum: [solo_doctor, clinic, hospital] }
+        kind: { $ref: "#/components/schemas/FacilityKind" }
+        clinic_class: { type: string, nullable: true, enum: [bersama, pratama, utama, null] }
         phone: { type: string }
+        email: { type: string }
         address: { type: string }
+        city: { type: string }
+        postal_code: { type: string }
+        operating_permit_number: { type: string }
+        person_in_charge: { $ref: "#/components/schemas/PersonInCharge" }
+        services: { type: array, items: { type: string } }
+        specialties: { type: array, items: { type: string } }
+        facility_code: { type: string }
+        hospital_class: { type: string }
+        beds: { type: integer }
+        departments: { type: array, items: { type: string } }
+        admin_contact: { $ref: "#/components/schemas/AdminContact" }
+        sia_number: { type: string }
+        apj_name: { type: string }
+        logo_file_id: { type: string, format: uuid, nullable: true }
+        logo_url: { type: string, nullable: true, description: Short-lived signed URL }
+        verification_status: { $ref: "#/components/schemas/VerificationStatus" }
+        documents:
+          type: array
+          items: { $ref: "#/components/schemas/FacilityDocumentInput" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PaymentMethods:
+      type: object
+      required: [cash, qris, card, bpjs, insurance]
+      properties:
+        cash: { type: boolean }
+        qris: { type: boolean }
+        card: { type: boolean }
+        bpjs: { type: boolean }
+        insurance: { type: boolean }
+    FacilitySettings:
+      type: object
+      required: [pharmacy_billing, pharmacist_required, accepted_payments]
+      description: |
+        Defaults: `separate`, `false`, cash/qris/card/bpjs on, insurance off. `pharmacy_billing` other than `separate` is only
+        valid for clinics with an in-house pharmacy (`clinic_class` not `bersama`), else 422 `not_applicable`; changing it never
+        alters bills already created. At least one payment method must stay on (422 `no_payment_method`).
+      properties:
+        pharmacy_billing: { type: string, enum: [separate, combined] }
+        pharmacist_required: { type: boolean }
+        accepted_payments: { $ref: "#/components/schemas/PaymentMethods" }
+        updated_at: { type: string, format: date-time }
+    InviteAcceptRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+        credentials:
+          type: object
+          description: |
+            Optional practitioner credentials asked when joining as doctor (`str_number` 16 digits) or pharmacist
+            (`stra_number` at least 10 digits). 422 when they do not fit the invite's role.
+          properties:
+            str_number: { type: string }
+            str_expiry: { type: string, format: date }
+            sip_number: { type: string }
+            sip_expiry: { type: string, format: date }
+            stra_number: { type: string }
+            sipa_number: { type: string }
+            sipa_expiry: { type: string, format: date }
     Member:
       type: object
       required: [user_id, full_name, email, role, joined_at]

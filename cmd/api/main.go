@@ -16,12 +16,14 @@ import (
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
+	facilitiesdomain "github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	facilitieshttp "github.com/sangmul/medikmu-backend/internal/facilities/http"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
 	facilitiesstore "github.com/sangmul/medikmu-backend/internal/facilities/store"
 	familyhttp "github.com/sangmul/medikmu-backend/internal/family/http"
 	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
 	familystore "github.com/sangmul/medikmu-backend/internal/family/store"
+	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
 	fileshttp "github.com/sangmul/medikmu-backend/internal/files/http"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
@@ -29,6 +31,7 @@ import (
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
 	"github.com/sangmul/medikmu-backend/internal/platform/db"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
@@ -94,7 +97,7 @@ func run() error {
 		httpx.Readyz(pool.Ping),
 		familyhttp.New(familyservice.New(familystore.New(pool)), authSvc.VerifyAccessToken).Mount,
 		facilitieshttp.New(
-			facilitiesservice.New(facilitiesstore.New(pool), auditor, facilitiesservice.WithMailer(mail, cfg.WebBaseURL)),
+			facilitiesservice.New(facilitiesstore.New(pool), auditor, facilitiesservice.WithMailer(mail, cfg.WebBaseURL), facilitiesservice.WithFiles(facilityFiles{filesSvc})),
 			authSvc.VerifyAccessToken,
 		).Mount,
 		authhttp.New(authSvc,
@@ -176,4 +179,26 @@ func sweepFiles(ctx context.Context, svc *filesservice.Service) {
 			}
 		}
 	}
+}
+
+// facilityFiles adapts the files service to the port the facilities module declares, so neither imports the other.
+type facilityFiles struct{ svc *filesservice.Service }
+
+func (f facilityFiles) CheckAttachable(ctx context.Context, owner, facilityID, purpose string, ids []string) error {
+	return mapFileErr(f.svc.CheckAttachable(ctx, owner, facilityID, purpose, ids))
+}
+
+func (f facilityFiles) AttachToFacility(ctx context.Context, owner, facilityID, purpose string, ids []string) error {
+	return mapFileErr(f.svc.AttachToFacility(ctx, owner, facilityID, purpose, ids))
+}
+
+func (f facilityFiles) DownloadURL(ctx context.Context, who authctx.Principal, fileID string) (string, error) {
+	return f.svc.DownloadURL(ctx, who, fileID)
+}
+
+func mapFileErr(err error) error {
+	if errors.Is(err, filesdomain.ErrNotFound) {
+		return facilitiesdomain.ErrFileNotFound
+	}
+	return err
 }

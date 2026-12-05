@@ -228,7 +228,10 @@ func TestFacilityAccessByPurpose(t *testing.T) {
 	owner := user("owner")
 	logo := e.upload(t, owner, domain.PurposeFacilityLogo, "image/png", pngBytes)
 	permit := e.upload(t, owner, domain.PurposePermitDocument, "application/pdf", pdfBytes)
-	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", []string{logo.ID, permit.ID}); err != nil {
+	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", domain.PurposeFacilityLogo, []string{logo.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", domain.PurposePermitDocument, []string{permit.ID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -273,13 +276,13 @@ func TestAttachToFacilityIsAllOrNothing(t *testing.T) {
 	e := newEnv()
 	mine := e.upload(t, user("owner"), domain.PurposePermitDocument, "application/pdf", pdfBytes)
 	theirs := e.upload(t, user("someone"), domain.PurposePermitDocument, "application/pdf", pdfBytes)
-	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", []string{mine.ID, theirs.ID}); !errors.Is(err, domain.ErrNotFound) {
+	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", domain.PurposePermitDocument, []string{mine.ID, theirs.ID}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("someone else's file: %v", err)
 	}
 	if got, _ := e.store.ByID(ctx, mine.ID); got.FacilityID != "" {
 		t.Fatal("nothing may be attached when one id is refused")
 	}
-	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", nil); err != nil {
+	if err := e.svc.AttachToFacility(ctx, "owner", "fac-1", domain.PurposePermitDocument, nil); err != nil {
 		t.Fatal(err)
 	}
 }

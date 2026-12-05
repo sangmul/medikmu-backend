@@ -77,14 +77,22 @@ func (m *MemStore) Attach(_ context.Context, id, ownerUserID, attachedType, atta
 	return nil
 }
 
-func (m *MemStore) AttachToFacility(_ context.Context, ownerUserID, facilityID string, fileIDs []string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *MemStore) attachable(ownerUserID, facilityID, purpose string, fileIDs []string) error {
 	for _, id := range fileIDs {
 		f, ok := m.files[id]
-		if !ok || f.OwnerUserID != ownerUserID || f.Attached() || (f.Status != domain.StatusPending && f.Status != domain.StatusReady) {
+		sameFacility := f.FacilityID == "" || f.FacilityID == facilityID
+		if !ok || f.OwnerUserID != ownerUserID || f.Purpose != purpose || f.Status != domain.StatusReady || f.AttachedToType != "" || !sameFacility {
 			return domain.ErrNotFound
 		}
+	}
+	return nil
+}
+
+func (m *MemStore) AttachToFacility(_ context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.attachable(ownerUserID, facilityID, purpose, fileIDs); err != nil {
+		return err
 	}
 	for _, id := range fileIDs {
 		f := m.files[id]
@@ -92,6 +100,12 @@ func (m *MemStore) AttachToFacility(_ context.Context, ownerUserID, facilityID s
 		m.files[id] = f
 	}
 	return nil
+}
+
+func (m *MemStore) CheckAttachable(_ context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.attachable(ownerUserID, facilityID, purpose, fileIDs)
 }
 
 func (m *MemStore) Stale(_ context.Context, pendingBefore, readyBefore time.Time, limit int) ([]domain.File, error) {

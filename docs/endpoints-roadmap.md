@@ -9,7 +9,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Files (implemented: `internal/files`, ADR 0006): `POST /files`, `POST /files/{id}/complete`, `GET|DELETE /files/{id}`
 - ☐ `POST /devices` (FCM token), `GET /notifications`
 - ☑ Facilities and team (implemented: `internal/facilities`): `POST /facilities`, `GET|PUT /facilities/current`, `GET /team`, `DELETE /team/{userId}`, `GET|POST /invites`, `DELETE /invites/{id}`, `POST /invites/accept`
-- ☐ Team later: change a member's role, leave a facility, resend/expire invites by email (needs an email provider), facility logo/settings
+- ☑ Facility profile (clinic class, pharmacy/hospital fields, documents, logo), `GET|PUT /facilities/current/settings`, invite-accept credentials, richer `GET /me` memberships
+- ☐ Team later: change a member's role, leave a facility
 
 ## Phase 2 — Core care
 - ☑ Patients (implemented: `internal/patients`): `GET|POST /patients`, `GET|PUT|DELETE /patients/{id}` (DELETE archives, admin only)

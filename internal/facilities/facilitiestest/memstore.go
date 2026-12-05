@@ -28,6 +28,9 @@ type MemStore struct {
 	facilities map[string]domain.Facility
 	members    map[string]map[string]domain.Member // facility -> user -> member
 	invites    map[string]*invite
+	settings   map[string]domain.Settings
+	docs       map[string][]domain.Document
+	creds      map[string]domain.Credentials
 }
 
 // NewMemStore returns an empty store.
@@ -35,6 +38,7 @@ func NewMemStore() *MemStore {
 	return &MemStore{
 		users: map[string]user{}, facilities: map[string]domain.Facility{},
 		members: map[string]map[string]domain.Member{}, invites: map[string]*invite{},
+		settings: map[string]domain.Settings{}, docs: map[string][]domain.Document{}, creds: map[string]domain.Credentials{},
 	}
 }
 
@@ -72,6 +76,7 @@ func (m *MemStore) CreateFacility(_ context.Context, f domain.Facility) (domain.
 		return domain.Facility{}, domain.ErrLimitReached
 	}
 	f.ID = m.id("b")
+	f.VerificationStatus = domain.VerificationPending
 	f.CreatedAt = time.Unix(1_700_000_000, 0).UTC()
 	f.UpdatedAt = f.CreatedAt
 	m.facilities[f.ID] = f
@@ -86,6 +91,7 @@ func (m *MemStore) FacilityByID(_ context.Context, id string) (domain.Facility, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if f, ok := m.facilities[id]; ok {
+		f.Documents = append([]domain.Document(nil), m.docs[id]...)
 		return f, nil
 	}
 	return domain.Facility{}, domain.ErrNotFound
@@ -98,10 +104,73 @@ func (m *MemStore) UpdateFacility(_ context.Context, f domain.Facility) (domain.
 	if !ok {
 		return domain.Facility{}, domain.ErrNotFound
 	}
-	cur.Name, cur.Phone, cur.Address = f.Name, f.Phone, f.Address // kind and creator are immutable
+	// Kind, class, creator and verification status are immutable here; hospital and pharmacy fields are not edited.
+	cur.Name, cur.Phone, cur.Address, cur.Email, cur.City, cur.PostalCode = f.Name, f.Phone, f.Address, f.Email, f.City, f.PostalCode
+	cur.OperatingPermitNumber, cur.PICName, cur.PICSIPNumber = f.OperatingPermitNumber, f.PICName, f.PICSIPNumber
+	cur.Services, cur.LogoFileID = f.Services, f.LogoFileID
 	cur.UpdatedAt = cur.UpdatedAt.Add(time.Second)
 	m.facilities[f.ID] = cur
+	cur.Documents = append([]domain.Document(nil), m.docs[f.ID]...)
 	return cur, nil
+}
+
+func (m *MemStore) AddDocuments(_ context.Context, facilityID string, docs []domain.Document) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range docs {
+		replaced := false
+		for i, e := range m.docs[facilityID] {
+			if e.FileID == d.FileID {
+				m.docs[facilityID][i], replaced = d, true
+			}
+		}
+		if !replaced {
+			m.docs[facilityID] = append(m.docs[facilityID], d)
+		}
+	}
+	return nil
+}
+
+func (m *MemStore) Settings(_ context.Context, facilityID string) (domain.Settings, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.settings[facilityID]
+	return s, ok, nil
+}
+
+func (m *MemStore) SaveSettings(_ context.Context, facilityID, _ string, s domain.Settings) (domain.Settings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.UpdatedAt = time.Unix(1_700_000_100, 0).UTC()
+	m.settings[facilityID] = s
+	return s, nil
+}
+
+func (m *MemStore) SaveCredentials(_ context.Context, userID string, c domain.Credentials) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.creds[userID]
+	set := func(dst *string, v string) {
+		if v != "" {
+			*dst = v
+		}
+	}
+	set(&cur.STRNumber, c.STRNumber)
+	set(&cur.STRExpiry, c.STRExpiry)
+	set(&cur.SIPNumber, c.SIPNumber)
+	set(&cur.SIPExpiry, c.SIPExpiry)
+	set(&cur.STRANumber, c.STRANumber)
+	set(&cur.SIPANumber, c.SIPANumber)
+	set(&cur.SIPAExpiry, c.SIPAExpiry)
+	m.creds[userID] = cur
+	return nil
+}
+
+// Credentials returns what SaveCredentials stored for the user (test helper).
+func (m *MemStore) Credentials(userID string) domain.Credentials {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.creds[userID]
 }
 
 func (m *MemStore) Members(_ context.Context, facilityID string) ([]domain.Member, error) {

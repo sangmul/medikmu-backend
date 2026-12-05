@@ -13,6 +13,21 @@ const (
 	KindSoloDoctor = "solo_doctor"
 	KindClinic     = "clinic"
 	KindHospital   = "hospital"
+	KindPharmacy   = "pharmacy"
+)
+
+// Clinic classes. A "bersama" (shared practice) clinic has no in-house pharmacy or operating permit.
+const (
+	ClassBersama = "bersama"
+	ClassPratama = "pratama"
+	ClassUtama   = "utama"
+)
+
+// Verification statuses, set by platform staff.
+const (
+	VerificationPending  = "pending"
+	VerificationVerified = "verified"
+	VerificationRejected = "rejected"
 )
 
 // Roles are the strings carried in the access token. Kept local so this module does not import auth.
@@ -37,7 +52,7 @@ func ValidRole(r string) bool {
 // MaxFacilitiesPerUser caps how many facilities one account may create (abuse guard).
 const MaxFacilitiesPerUser = 5
 
-// Facility is a tenant: a solo doctor, clinic or hospital.
+// Facility is a tenant: a solo doctor, clinic, hospital or pharmacy.
 type Facility struct {
 	ID        string
 	Name      string
@@ -47,6 +62,66 @@ type Facility struct {
 	CreatedBy string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+
+	ClinicClass           string // clinics only
+	Email                 string
+	City                  string
+	PostalCode            string
+	OperatingPermitNumber string
+	PICName               string
+	PICSIPNumber          string
+	Services              []string
+	Specialties           []string // utama clinics only
+	FacilityCode          string   // hospitals
+	HospitalClass         string
+	Beds                  int
+	Departments           []string
+	AdminContactName      string
+	AdminContactEmail     string
+	SIANumber             string // pharmacies
+	APJName               string
+	LogoFileID            string
+	VerificationStatus    string
+	Documents             []Document
+	LogoURL               string // short-lived signed URL, filled by the service; never stored
+}
+
+// Document links an uploaded file to a facility (permit, SIA...).
+type Document struct {
+	Kind   string
+	FileID string
+}
+
+// Settings are per-facility switches. Zero value is not the default: use DefaultSettings.
+type Settings struct {
+	PharmacyBilling    string // separate | combined
+	PharmacistRequired bool
+	AcceptedPayments   PaymentMethods
+	UpdatedAt          time.Time
+}
+
+// PaymentMethods says which payment methods the facility accepts.
+type PaymentMethods struct {
+	Cash, QRIS, Card, BPJS, Insurance bool
+}
+
+// Any reports whether at least one method is on.
+func (p PaymentMethods) Any() bool { return p.Cash || p.QRIS || p.Card || p.BPJS || p.Insurance }
+
+// DefaultSettings are used until an admin saves settings.
+func DefaultSettings() Settings {
+	return Settings{PharmacyBilling: "separate", AcceptedPayments: PaymentMethods{Cash: true, QRIS: true, Card: true, BPJS: true}}
+}
+
+// Credentials are a practitioner's professional registrations (all optional).
+type Credentials struct {
+	STRNumber  string
+	STRExpiry  string // YYYY-MM-DD or empty
+	SIPNumber  string
+	SIPExpiry  string
+	STRANumber string
+	SIPANumber string
+	SIPAExpiry string
 }
 
 // Member is a staff member of a facility.
@@ -82,6 +157,8 @@ var (
 	// so a token cannot be probed.
 	ErrInviteInvalid = errors.New("invite invalid")
 	// ErrInviteNotFound / ErrInviteNotPending are for resend: unknown (or another facility's) vs accepted/revoked.
+	ErrFileNotFound     = errors.New("file not found") // a file id that is not a ready file of the caller
+	ErrNotApplicable    = errors.New("setting not applicable to this facility")
 	ErrInviteNotFound   = errors.New("invite not found")
 	ErrInviteNotPending = errors.New("invite is not pending")
 	ErrResendLimit      = errors.New("too many resends")
@@ -93,8 +170,12 @@ const (
 	ResendWindow     = 24 * time.Hour
 )
 
-// ValidationError lists invalid fields (field name -> reason).
-type ValidationError struct{ Fields map[string]string }
+// ValidationError lists invalid fields (field name -> reason). Code overrides the API error code
+// (default validation_failed), e.g. immutable_field, not_applicable, no_payment_method.
+type ValidationError struct {
+	Fields map[string]string
+	Code   string
+}
 
 func (e *ValidationError) Error() string { return "validation failed" }
 
@@ -104,7 +185,18 @@ type Store interface {
 	// creator already owns MaxFacilitiesPerUser facilities.
 	CreateFacility(ctx context.Context, f Facility) (Facility, error)
 	FacilityByID(ctx context.Context, id string) (Facility, error)
+	// UpdateFacility writes the editable profile fields of f (see the service for which). Kind, class, creator
+	// and verification status are never changed here.
 	UpdateFacility(ctx context.Context, f Facility) (Facility, error)
+	// AddDocuments links documents to a facility (idempotent per file).
+	AddDocuments(ctx context.Context, facilityID string, docs []Document) error
+
+	// Settings returns the saved settings, or ok=false when never saved.
+	Settings(ctx context.Context, facilityID string) (s Settings, ok bool, err error)
+	SaveSettings(ctx context.Context, facilityID, updatedBy string, s Settings) (Settings, error)
+
+	// SaveCredentials upserts the user's credentials; empty fields keep their stored value.
+	SaveCredentials(ctx context.Context, userID string, c Credentials) error
 
 	Members(ctx context.Context, facilityID string) ([]Member, error)
 	// RemoveMember deletes the membership. ErrNotFound, or ErrLastAdmin if it would leave no admin.

@@ -261,13 +261,32 @@ func (s *Service) Attach(ctx context.Context, ownerUserID, fileID, attachedType,
 	return s.store.Attach(ctx, fileID, ownerUserID, attachedType, attachedID)
 }
 
-// AttachToFacility moves the owner's uploads (registration documents, logo) to a facility, all or nothing.
-// Called by the facilities service right after it created the facility.
-func (s *Service) AttachToFacility(ctx context.Context, ownerUserID, facilityID string, fileIDs []string) error {
+// AttachToFacility moves the owner's ready uploads of one purpose (permit documents, the logo) to a facility, all or
+// nothing. Files already belonging to that facility are accepted again. Called by the facilities service.
+// Anything else (someone else's file, another purpose, not ready, another facility's) is ErrNotFound.
+func (s *Service) AttachToFacility(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
 	if len(fileIDs) == 0 {
 		return nil
 	}
-	return s.store.AttachToFacility(ctx, ownerUserID, facilityID, fileIDs)
+	return s.store.AttachToFacility(ctx, ownerUserID, facilityID, purpose, fileIDs)
+}
+
+// CheckAttachable reports whether AttachToFacility would accept the files, without changing anything. The facilities
+// service validates a whole request with it before creating a facility. facilityID is "" for a facility not yet created.
+func (s *Service) CheckAttachable(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error {
+	if len(fileIDs) == 0 {
+		return nil
+	}
+	return s.store.CheckAttachable(ctx, ownerUserID, facilityID, purpose, fileIDs)
+}
+
+// DownloadURL returns a short-lived URL for a file the caller may read (for example a facility logo).
+func (s *Service) DownloadURL(ctx context.Context, who authctx.Principal, fileID string) (string, error) {
+	d, err := s.Get(ctx, who, fileID, "inline")
+	if err != nil {
+		return "", err
+	}
+	return d.URL, nil
 }
 
 // Sweep deletes abandoned uploads: pending ones past PendingMaxAge and unattached ready ones past UnattachedMaxAge.

@@ -31,7 +31,7 @@ func inFacility(userID, facility, role string) authctx.Principal {
 }
 
 func clinic() service.FacilityInput {
-	return service.FacilityInput{Name: "Klinik Sehat Bersama", Kind: "clinic", Phone: "+62 21 555 0100", Address: "Jl. Merdeka 1"}
+	return service.FacilityInput{Name: "Klinik Sehat Bersama", Kind: "clinic", ClinicClass: "bersama", Phone: "+62 21 555 0100", Address: "Jl. Merdeka 1"}
 }
 
 // setup creates an owner (admin) of a new clinic and returns the owner's principal inside it.
@@ -70,7 +70,7 @@ func TestCreateFacility_Validation(t *testing.T) {
 		field  string
 	}{
 		{"short name", func(i *service.FacilityInput) { i.Name = "ab" }, "name"},
-		{"bad kind", func(i *service.FacilityInput) { i.Kind = "pharmacy" }, "kind"},
+		{"bad kind", func(i *service.FacilityInput) { i.Kind = "spa" }, "kind"},
 		{"bad phone", func(i *service.FacilityInput) { i.Phone = "call me maybe" }, "phone"},
 		{"short phone", func(i *service.FacilityInput) { i.Phone = "123" }, "phone"},
 	}
@@ -114,7 +114,7 @@ func TestCurrentAndUpdate_Permissions(t *testing.T) {
 	// Invite a nurse who accepts: she may read but not edit.
 	res, _ := e.svc.Invite(ctx, admin, "nurse@example.com", domain.RoleNurse)
 	nurseID := e.store.AddUser("Suster", "nurse@example.com")
-	if _, err := e.svc.AcceptInvite(ctx, personal(nurseID), res.Token); err != nil {
+	if _, err := e.svc.AcceptInvite(ctx, personal(nurseID), res.Token, nil); err != nil {
 		t.Fatal(err)
 	}
 	nurse := inFacility(nurseID, fid, domain.RoleNurse)
@@ -125,7 +125,11 @@ func TestCurrentAndUpdate_Permissions(t *testing.T) {
 	if _, err := e.svc.UpdateCurrent(ctx, nurse, service.FacilityInput{Name: "Diubah Perawat"}); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("nurse update: want ErrForbidden, got %v", err)
 	}
-	f, err := e.svc.UpdateCurrent(ctx, admin, service.FacilityInput{Name: "Klinik Baru", Kind: "hospital", Phone: "0215550199"})
+	var ve *domain.ValidationError
+	if _, err := e.svc.UpdateCurrent(ctx, admin, service.FacilityInput{Name: "Klinik Baru", Kind: "hospital"}); !errors.As(err, &ve) || ve.Code != "immutable_field" {
+		t.Fatalf("kind change: want immutable_field, got %v", err)
+	}
+	f, err := e.svc.UpdateCurrent(ctx, admin, service.FacilityInput{Name: "Klinik Baru", Kind: "clinic", Phone: "0215550199"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +161,7 @@ func TestInviteAndAcceptFlow(t *testing.T) {
 	}
 
 	docID := e.store.AddUser("Dr. Budi", "dokter@example.com")
-	inv, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token)
+	inv, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token, nil)
 	if err != nil {
 		t.Fatalf("accept: %v", err)
 	}
@@ -172,7 +176,7 @@ func TestInviteAndAcceptFlow(t *testing.T) {
 		t.Fatalf("team size = %d, want 2", len(team))
 	}
 	// Single use.
-	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token); !errors.Is(err, domain.ErrInviteInvalid) {
+	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token, nil); !errors.Is(err, domain.ErrInviteInvalid) {
 		t.Fatalf("reuse: want ErrInviteInvalid, got %v", err)
 	}
 }
@@ -185,16 +189,16 @@ func TestAccept_IsAllOrNothingAndNeverRevealsWhy(t *testing.T) {
 
 	stranger := e.store.AddUser("Orang Lain", "stranger@example.com")
 	for name, tok := range map[string]string{"wrong email": res.Token, "unknown token": "nope", "empty": ""} {
-		if _, err := e.svc.AcceptInvite(ctx, personal(stranger), tok); !errors.Is(err, domain.ErrInviteInvalid) {
+		if _, err := e.svc.AcceptInvite(ctx, personal(stranger), tok, nil); !errors.Is(err, domain.ErrInviteInvalid) {
 			t.Errorf("%s: want ErrInviteInvalid (indistinguishable), got %v", name, err)
 		}
 	}
 	// A stranger's failed attempt must not burn the invite.
 	docID := e.store.AddUser("Dr. Budi", "dokter@example.com")
-	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token); err != nil {
+	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token, nil); err != nil {
 		t.Fatalf("legit accept after failed attempts: %v", err)
 	}
-	if _, err := e.svc.AcceptInvite(ctx, authctx.Principal{}, res.Token); !errors.Is(err, domain.ErrForbidden) {
+	if _, err := e.svc.AcceptInvite(ctx, authctx.Principal{}, res.Token, nil); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("anonymous: want ErrForbidden, got %v", err)
 	}
 }
@@ -232,7 +236,7 @@ func TestRevokeInvite(t *testing.T) {
 		t.Fatal(err)
 	}
 	docID := e.store.AddUser("Dr. Budi", "dokter@example.com")
-	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token); !errors.Is(err, domain.ErrInviteInvalid) {
+	if _, err := e.svc.AcceptInvite(ctx, personal(docID), res.Token, nil); !errors.Is(err, domain.ErrInviteInvalid) {
 		t.Fatalf("revoked invite must not be acceptable, got %v", err)
 	}
 	if err := e.svc.RevokeInvite(ctx, admin, res.Invite.ID); !errors.Is(err, domain.ErrNotFound) {
@@ -250,7 +254,7 @@ func TestAdminOnlyOperations(t *testing.T) {
 	ctx := context.Background()
 	res, _ := e.svc.Invite(ctx, admin, "doc@example.com", domain.RoleDoctor)
 	docID := e.store.AddUser("Dr", "doc@example.com")
-	_, _ = e.svc.AcceptInvite(ctx, personal(docID), res.Token)
+	_, _ = e.svc.AcceptInvite(ctx, personal(docID), res.Token, nil)
 	doctor := inFacility(docID, fid, domain.RoleDoctor)
 
 	checks := map[string]error{}
@@ -277,7 +281,7 @@ func TestRemoveMember_LastAdminGuard(t *testing.T) {
 	// Add a second admin; now one of them can leave.
 	res, _ := e.svc.Invite(ctx, admin, "second@example.com", domain.RoleAdmin)
 	secondID := e.store.AddUser("Admin Dua", "second@example.com")
-	if _, err := e.svc.AcceptInvite(ctx, personal(secondID), res.Token); err != nil {
+	if _, err := e.svc.AcceptInvite(ctx, personal(secondID), res.Token, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.RemoveMember(ctx, admin, secondID); err != nil {

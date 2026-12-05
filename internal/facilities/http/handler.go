@@ -25,7 +25,9 @@ type Facilities interface {
 	Invites(ctx context.Context, who authctx.Principal) ([]domain.Invite, error)
 	RevokeInvite(ctx context.Context, who authctx.Principal, id string) error
 	ResendInvite(ctx context.Context, who authctx.Principal, id string) (service.InviteResult, error)
-	AcceptInvite(ctx context.Context, who authctx.Principal, token string) (domain.Invite, error)
+	AcceptInvite(ctx context.Context, who authctx.Principal, token string, creds *domain.Credentials) (domain.Invite, error)
+	Settings(ctx context.Context, who authctx.Principal) (domain.Settings, error)
+	UpdateSettings(ctx context.Context, who authctx.Principal, in domain.Settings) (domain.Settings, error)
 }
 
 // Handler serves the facilities endpoints.
@@ -47,6 +49,8 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/facilities", h.createFacility)
 	route("GET /api/v1/facilities/current", h.current)
 	route("PUT /api/v1/facilities/current", h.updateCurrent)
+	route("GET /api/v1/facilities/current/settings", h.settings)
+	route("PUT /api/v1/facilities/current/settings", h.updateSettings)
 	route("GET /api/v1/team", h.team)
 	route("DELETE /api/v1/team/{userId}", h.removeMember)
 	route("POST /api/v1/invites", h.createInvite)
@@ -58,27 +62,107 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 
 // --- bodies (mirror api/openapi.yaml) ---
 
-type facilityRequest struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind"` // create only
-	Phone   string `json:"phone"`
-	Address string `json:"address"`
+type personInCharge struct {
+	Name      string `json:"name"`
+	SIPNumber string `json:"sip_number"`
 }
 
-type updateRequest struct {
-	Name    string `json:"name"`
-	Phone   string `json:"phone"`
-	Address string `json:"address"`
+type adminContact struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type documentBody struct {
+	Kind   string `json:"kind"`
+	FileID string `json:"file_id"`
+}
+
+// facilityRequest serves both create and update; fields that do not apply to the operation are ignored by the service
+// only where the spec says so (kind and clinic_class are checked, not changed, on update).
+type facilityRequest struct {
+	Name                  string         `json:"name"`
+	Kind                  string         `json:"kind"`
+	ClinicClass           string         `json:"clinic_class"`
+	Phone                 string         `json:"phone"`
+	Email                 string         `json:"email"`
+	Address               string         `json:"address"`
+	City                  string         `json:"city"`
+	PostalCode            string         `json:"postal_code"`
+	OperatingPermitNumber string         `json:"operating_permit_number"`
+	PersonInCharge        personInCharge `json:"person_in_charge"`
+	Services              []string       `json:"services"`
+	LogoFileID            *string        `json:"logo_file_id"`
+	Specialties           []string       `json:"specialties"`
+	FacilityCode          string         `json:"facility_code"`
+	HospitalClass         string         `json:"hospital_class"`
+	Beds                  int            `json:"beds"`
+	Departments           []string       `json:"departments"`
+	AdminContact          adminContact   `json:"admin_contact"`
+	SIANumber             string         `json:"sia_number"`
+	APJName               string         `json:"apj_name"`
+	Documents             []documentBody `json:"documents"`
+}
+
+func (r facilityRequest) input() service.FacilityInput {
+	in := service.FacilityInput{
+		Name: r.Name, Kind: r.Kind, ClinicClass: r.ClinicClass, Phone: r.Phone, Email: r.Email, Address: r.Address,
+		City: r.City, PostalCode: r.PostalCode, OperatingPermitNumber: r.OperatingPermitNumber,
+		PICName: r.PersonInCharge.Name, PICSIPNumber: r.PersonInCharge.SIPNumber, Services: r.Services,
+		Specialties: r.Specialties, FacilityCode: r.FacilityCode, HospitalClass: r.HospitalClass, Beds: r.Beds,
+		Departments: r.Departments, AdminContactName: r.AdminContact.Name, AdminContactEmail: r.AdminContact.Email,
+		SIANumber: r.SIANumber, APJName: r.APJName,
+	}
+	if r.LogoFileID != nil {
+		in.LogoFileID = *r.LogoFileID
+	}
+	for _, d := range r.Documents {
+		in.Documents = append(in.Documents, domain.Document{Kind: d.Kind, FileID: d.FileID})
+	}
+	return in
 }
 
 type facilityResponse struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	Phone     string `json:"phone"`
-	Address   string `json:"address"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID                    string         `json:"id"`
+	Name                  string         `json:"name"`
+	Kind                  string         `json:"kind"`
+	ClinicClass           *string        `json:"clinic_class"`
+	Phone                 string         `json:"phone"`
+	Email                 string         `json:"email"`
+	Address               string         `json:"address"`
+	City                  string         `json:"city"`
+	PostalCode            string         `json:"postal_code"`
+	OperatingPermitNumber string         `json:"operating_permit_number"`
+	PersonInCharge        personInCharge `json:"person_in_charge"`
+	Services              []string       `json:"services"`
+	Specialties           []string       `json:"specialties"`
+	FacilityCode          string         `json:"facility_code"`
+	HospitalClass         string         `json:"hospital_class"`
+	Beds                  int            `json:"beds"`
+	Departments           []string       `json:"departments"`
+	AdminContact          adminContact   `json:"admin_contact"`
+	SIANumber             string         `json:"sia_number"`
+	APJName               string         `json:"apj_name"`
+	LogoFileID            *string        `json:"logo_file_id"`
+	LogoURL               *string        `json:"logo_url"`
+	VerificationStatus    string         `json:"verification_status"`
+	Documents             []documentBody `json:"documents"`
+	CreatedAt             string         `json:"created_at"`
+	UpdatedAt             string         `json:"updated_at"`
+}
+
+type paymentBody struct {
+	Cash      bool `json:"cash"`
+	QRIS      bool `json:"qris"`
+	Card      bool `json:"card"`
+	BPJS      bool `json:"bpjs"`
+	Insurance bool `json:"insurance"`
+}
+
+type settingsBody struct {
+	PharmacyBilling    string      `json:"pharmacy_billing"`
+	PharmacistRequired bool        `json:"pharmacist_required"`
+	AcceptedPayments   paymentBody `json:"accepted_payments"`
+	UpdatedAt          string      `json:"updated_at,omitempty"`
 }
 
 type memberResponse struct {
@@ -110,7 +194,16 @@ type createdInviteResponse struct {
 }
 
 type acceptRequest struct {
-	Token string `json:"token"`
+	Token       string `json:"token"`
+	Credentials *struct {
+		STRNumber  string `json:"str_number"`
+		STRExpiry  string `json:"str_expiry"`
+		SIPNumber  string `json:"sip_number"`
+		SIPExpiry  string `json:"sip_expiry"`
+		STRANumber string `json:"stra_number"`
+		SIPANumber string `json:"sipa_number"`
+		SIPAExpiry string `json:"sipa_expiry"`
+	} `json:"credentials"`
 }
 
 type acceptResponse struct {
@@ -120,9 +213,44 @@ type acceptResponse struct {
 
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+func nilIfEmpty(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+func orEmptyList(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
 func toFacility(f domain.Facility) facilityResponse {
-	return facilityResponse{ID: f.ID, Name: f.Name, Kind: f.Kind, Phone: f.Phone, Address: f.Address,
+	docs := make([]documentBody, 0, len(f.Documents))
+	for _, d := range f.Documents {
+		docs = append(docs, documentBody{Kind: d.Kind, FileID: d.FileID})
+	}
+	return facilityResponse{ID: f.ID, Name: f.Name, Kind: f.Kind, ClinicClass: nilIfEmpty(f.ClinicClass), Phone: f.Phone,
+		Email: f.Email, Address: f.Address, City: f.City, PostalCode: f.PostalCode, OperatingPermitNumber: f.OperatingPermitNumber,
+		PersonInCharge: personInCharge{Name: f.PICName, SIPNumber: f.PICSIPNumber},
+		Services:       orEmptyList(f.Services), Specialties: orEmptyList(f.Specialties), FacilityCode: f.FacilityCode,
+		HospitalClass: f.HospitalClass, Beds: f.Beds, Departments: orEmptyList(f.Departments),
+		AdminContact: adminContact{Name: f.AdminContactName, Email: f.AdminContactEmail},
+		SIANumber:    f.SIANumber, APJName: f.APJName, LogoFileID: nilIfEmpty(f.LogoFileID), LogoURL: nilIfEmpty(f.LogoURL),
+		VerificationStatus: f.VerificationStatus, Documents: docs,
 		CreatedAt: rfc3339(f.CreatedAt), UpdatedAt: rfc3339(f.UpdatedAt)}
+}
+
+func toSettings(s domain.Settings) settingsBody {
+	p := s.AcceptedPayments
+	b := settingsBody{PharmacyBilling: s.PharmacyBilling, PharmacistRequired: s.PharmacistRequired,
+		AcceptedPayments: paymentBody{Cash: p.Cash, QRIS: p.QRIS, Card: p.Card, BPJS: p.BPJS, Insurance: p.Insurance}}
+	if !s.UpdatedAt.IsZero() {
+		b.UpdatedAt = rfc3339(s.UpdatedAt)
+	}
+	return b
 }
 
 func toInvite(i domain.Invite) inviteResponse {
@@ -137,7 +265,7 @@ func (h *Handler) createFacility(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	f, err := h.svc.CreateFacility(r.Context(), who, service.FacilityInput{Name: req.Name, Kind: req.Kind, Phone: req.Phone, Address: req.Address})
+	f, err := h.svc.CreateFacility(r.Context(), who, req.input())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -158,16 +286,43 @@ func (h *Handler) current(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) updateCurrent(w http.ResponseWriter, r *http.Request) {
 	who, _ := authctx.From(r.Context())
-	var req updateRequest
+	var req facilityRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	f, err := h.svc.UpdateCurrent(r.Context(), who, service.FacilityInput{Name: req.Name, Phone: req.Phone, Address: req.Address})
+	f, err := h.svc.UpdateCurrent(r.Context(), who, req.input())
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	write(w, http.StatusOK, toFacility(f))
+}
+
+func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	st, err := h.svc.Settings(r.Context(), who)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, toSettings(st))
+}
+
+func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	var req settingsBody
+	if !decode(w, r, &req) {
+		return
+	}
+	p := req.AcceptedPayments
+	st, err := h.svc.UpdateSettings(r.Context(), who, domain.Settings{PharmacyBilling: req.PharmacyBilling,
+		PharmacistRequired: req.PharmacistRequired,
+		AcceptedPayments:   domain.PaymentMethods{Cash: p.Cash, QRIS: p.QRIS, Card: p.Card, BPJS: p.BPJS, Insurance: p.Insurance}})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, toSettings(st))
 }
 
 func (h *Handler) team(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +401,12 @@ func (h *Handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	inv, err := h.svc.AcceptInvite(r.Context(), who, req.Token)
+	var creds *domain.Credentials
+	if c := req.Credentials; c != nil {
+		creds = &domain.Credentials{STRNumber: c.STRNumber, STRExpiry: c.STRExpiry, SIPNumber: c.SIPNumber, SIPExpiry: c.SIPExpiry,
+			STRANumber: c.STRANumber, SIPANumber: c.SIPANumber, SIPAExpiry: c.SIPAExpiry}
+	}
+	inv, err := h.svc.AcceptInvite(r.Context(), who, req.Token, creds)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -274,7 +434,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
 	switch {
 	case errors.As(err, &ve):
-		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
+		code := ve.Code
+		if code == "" {
+			code = "validation_failed"
+		}
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, code, "Data tidak valid.", ve.Fields)
+	case errors.Is(err, domain.ErrFileNotFound):
+		httpx.Error(w, http.StatusNotFound, "file_not_found", "Berkas tidak ditemukan atau belum siap.")
 	case errors.Is(err, domain.ErrLimitReached):
 		httpx.Error(w, http.StatusConflict, "facility_limit", "Batas jumlah fasilitas per akun tercapai.")
 	case errors.Is(err, domain.ErrLastAdmin):
