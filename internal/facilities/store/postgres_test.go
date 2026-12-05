@@ -301,3 +301,41 @@ func TestUserEmailAndMembershipUniqueness(t *testing.T) {
 		t.Fatal("a second role for the same user in the same facility must be rejected")
 	}
 }
+
+func TestRotateInvite(t *testing.T) {
+	st, pool := newStore(t)
+	ctx := context.Background()
+	owner := addUser(t, pool, "Owner", "owner@example.com")
+	f := newFacility(t, st, owner)
+	other := newFacility(t, st, addUser(t, pool, "Other", "other@example.com"))
+	inv, err := st.CreateInvite(ctx, invite("a@example.com", "nurse", "hash-old", time.Hour, f.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+
+	if _, err := st.RotateInvite(ctx, other.ID, inv.ID, "x", at.Add(time.Hour), at); !errors.Is(err, domain.ErrInviteNotFound) {
+		t.Fatalf("other facility: %v", err)
+	}
+	for i := range domain.MaxInviteResends {
+		got, err := st.RotateInvite(ctx, f.ID, inv.ID, fmt.Sprintf("hash-%d", i), at.Add(7*24*time.Hour), at)
+		if err != nil || got.TokenHash != fmt.Sprintf("hash-%d", i) {
+			t.Fatalf("rotate %d: %v %+v", i, err, got)
+		}
+	}
+	if _, err := st.InviteByHash(ctx, "hash-old"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("old hash must be gone: %v", err)
+	}
+	if _, err := st.RotateInvite(ctx, f.ID, inv.ID, "over", at.Add(time.Hour), at); !errors.Is(err, domain.ErrResendLimit) {
+		t.Fatalf("limit: %v", err)
+	}
+	if _, err := st.RotateInvite(ctx, f.ID, inv.ID, "later", at.Add(25*time.Hour+time.Hour), at.Add(25*time.Hour)); err != nil {
+		t.Fatalf("after the window: %v", err)
+	}
+	if err := st.RevokeInvite(ctx, f.ID, inv.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RotateInvite(ctx, f.ID, inv.ID, "z", at.Add(time.Hour), at.Add(48*time.Hour)); !errors.Is(err, domain.ErrInviteNotPending) {
+		t.Fatalf("revoked: %v", err)
+	}
+}

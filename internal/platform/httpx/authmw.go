@@ -30,6 +30,16 @@ func RequireAuth(verify TokenVerifier) func(http.Handler) http.Handler {
 	}
 }
 
+// PrincipalFromRequest verifies the Bearer token of a request on a route that is otherwise public
+// (for example one endpoint whose behaviour depends on the purpose in the body).
+func PrincipalFromRequest(r *http.Request, verify TokenVerifier) (authctx.Principal, error) {
+	token, ok := bearerToken(r)
+	if !ok {
+		return authctx.Principal{}, http.ErrNoCookie // any error: the caller answers 401
+	}
+	return verify(token)
+}
+
 // RequireFacility additionally requires an active facility, optionally restricted to the given roles.
 // Use it after RequireAuth on staff-only routes. Services still re-check authorization themselves.
 func RequireFacility(roles ...string) func(http.Handler) http.Handler {

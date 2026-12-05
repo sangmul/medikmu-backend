@@ -24,6 +24,7 @@ type Facilities interface {
 	Invite(ctx context.Context, who authctx.Principal, email, role string) (service.InviteResult, error)
 	Invites(ctx context.Context, who authctx.Principal) ([]domain.Invite, error)
 	RevokeInvite(ctx context.Context, who authctx.Principal, id string) error
+	ResendInvite(ctx context.Context, who authctx.Principal, id string) (service.InviteResult, error)
 	AcceptInvite(ctx context.Context, who authctx.Principal, token string) (domain.Invite, error)
 }
 
@@ -51,6 +52,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/invites", h.createInvite)
 	route("GET /api/v1/invites", h.listInvites)
 	route("DELETE /api/v1/invites/{id}", h.revokeInvite)
+	route("POST /api/v1/invites/{id}/resend", h.resendInvite)
 	route("POST /api/v1/invites/accept", h.acceptInvite)
 }
 
@@ -103,7 +105,8 @@ type inviteResponse struct {
 type createdInviteResponse struct {
 	inviteResponse
 	// Token is shown once. Share it with the invitee; only its hash is stored.
-	Token string `json:"token"`
+	Token     string `json:"token"`
+	EmailSent bool   `json:"email_sent"`
 }
 
 type acceptRequest struct {
@@ -201,7 +204,17 @@ func (h *Handler) createInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	write(w, http.StatusCreated, createdInviteResponse{inviteResponse: toInvite(res.Invite), Token: res.Token})
+	write(w, http.StatusCreated, createdInviteResponse{inviteResponse: toInvite(res.Invite), Token: res.Token, EmailSent: res.EmailSent})
+}
+
+func (h *Handler) resendInvite(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	res, err := h.svc.ResendInvite(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, createdInviteResponse{inviteResponse: toInvite(res.Invite), Token: res.Token, EmailSent: res.EmailSent})
 }
 
 func (h *Handler) listInvites(w http.ResponseWriter, r *http.Request) {
@@ -270,6 +283,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusConflict, "already_member", "Sudah menjadi anggota fasilitas ini.")
 	case errors.Is(err, domain.ErrInvitePending):
 		httpx.Error(w, http.StatusConflict, "invite_pending", "Undangan untuk email ini masih aktif.")
+	case errors.Is(err, domain.ErrInviteNotFound):
+		httpx.Error(w, http.StatusNotFound, "invite_not_found", "Undangan tidak ditemukan.")
+	case errors.Is(err, domain.ErrInviteNotPending):
+		httpx.Error(w, http.StatusConflict, "invite_not_pending", "Undangan sudah dipakai atau dibatalkan.")
+	case errors.Is(err, domain.ErrResendLimit):
+		w.Header().Set("Retry-After", "3600")
+		httpx.Error(w, http.StatusTooManyRequests, "too_many_requests", "Undangan sudah dikirim ulang 3 kali hari ini. Coba lagi besok.")
 	case errors.Is(err, domain.ErrInviteInvalid):
 		httpx.Error(w, http.StatusBadRequest, "invite_invalid", "Undangan tidak valid, sudah dipakai, atau kedaluwarsa.")
 	case errors.Is(err, domain.ErrNotFound):

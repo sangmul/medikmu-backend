@@ -81,6 +81,16 @@ var (
 	// ErrInviteInvalid is deliberately vague (unknown, used, revoked, expired, or for another email)
 	// so a token cannot be probed.
 	ErrInviteInvalid = errors.New("invite invalid")
+	// ErrInviteNotFound / ErrInviteNotPending are for resend: unknown (or another facility's) vs accepted/revoked.
+	ErrInviteNotFound   = errors.New("invite not found")
+	ErrInviteNotPending = errors.New("invite is not pending")
+	ErrResendLimit      = errors.New("too many resends")
+)
+
+// MaxInviteResends is how many times an invite can be re-sent per ResendWindow.
+const (
+	MaxInviteResends = 3
+	ResendWindow     = 24 * time.Hour
 )
 
 // ValidationError lists invalid fields (field name -> reason).
@@ -106,6 +116,10 @@ type Store interface {
 	// PendingInvites returns invites that are not accepted, revoked or expired at now.
 	PendingInvites(ctx context.Context, facilityID string, now time.Time) ([]Invite, error)
 	RevokeInvite(ctx context.Context, facilityID, id string, at time.Time) error
+	// RotateInvite replaces the token hash and expiry of an invite that is not accepted or revoked, and records
+	// the resend, atomically. ErrInviteNotFound, ErrInviteNotPending, or ErrResendLimit when MaxInviteResends
+	// resends already happened within ResendWindow before `at`.
+	RotateInvite(ctx context.Context, facilityID, id, newTokenHash string, expiresAt, at time.Time) (Invite, error)
 	InviteByHash(ctx context.Context, tokenHash string) (Invite, error)
 	// AcceptInvite atomically consumes the invite (ErrInviteInvalid if it is no longer pending at `at`)
 	// and adds the membership (ErrAlreadyMember).

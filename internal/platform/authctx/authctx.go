@@ -9,6 +9,7 @@ type Principal struct {
 	UserID     string
 	FacilityID string // empty when no facility is active (e.g. a patient on mobile)
 	Role       string // role within FacilityID; empty when FacilityID is empty
+	SessionID  string // refresh-token family of the sign-in; empty for tokens issued before it existed
 }
 
 // HasFacility reports whether a facility context is active.

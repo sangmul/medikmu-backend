@@ -209,3 +209,41 @@ func TestFacilityLimitMapsTo409(t *testing.T) {
 		t.Fatalf("over the cap: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestResendInviteEndpoint(t *testing.T) {
+	e := newEnv(t)
+	tok, uid := e.user("owner", "owner@example.com")
+	rec := e.do("POST", "/api/v1/facilities", tok, `{"name":"Klinik Sehat","kind":"clinic"}`)
+	var f struct {
+		ID string `json:"id"`
+	}
+	decode(t, rec, &f)
+	admin := e.switchTo("owner", uid, f.ID, "admin")
+
+	rec = e.do("POST", "/api/v1/invites", admin, `{"email":"nurse@example.com","role":"nurse"}`)
+	var created struct {
+		ID, Token string
+		EmailSent bool `json:"email_sent"`
+	}
+	decode(t, rec, &created)
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"email_sent":false`) { // no mailer in this env
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("POST", "/api/v1/invites/"+created.ID+"/resend", admin, "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"token"`) || strings.Contains(rec.Body.String(), created.Token) {
+		t.Fatalf("resend: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/api/v1/invites/"+created.ID+"/resend", tok, ""); rec.Code != 403 {
+		t.Fatalf("personal context: %d", rec.Code)
+	}
+	if rec := e.do("POST", "/api/v1/invites/00000000-0000-4000-8000-000000000000/resend", admin, ""); rec.Code != 404 || !strings.Contains(rec.Body.String(), "invite_not_found") {
+		t.Fatalf("unknown: %d %s", rec.Code, rec.Body)
+	}
+	for range 2 {
+		e.do("POST", "/api/v1/invites/"+created.ID+"/resend", admin, "")
+	}
+	rec = e.do("POST", "/api/v1/invites/"+created.ID+"/resend", admin, "")
+	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("4th resend: %d", rec.Code)
+	}
+}

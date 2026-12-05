@@ -17,6 +17,7 @@ type user struct{ name, email string }
 type invite struct {
 	domain.Invite
 	acceptedAt, revokedAt *time.Time
+	resends               []time.Time
 }
 
 // MemStore is a goroutine-safe in-memory domain.Store with the same rules as Postgres.
@@ -213,4 +214,28 @@ func (m *MemStore) UserEmail(_ context.Context, userID string) (string, error) {
 		return u.email, nil
 	}
 	return "", domain.ErrNotFound
+}
+
+func (m *MemStore) RotateInvite(_ context.Context, facilityID, id, newTokenHash string, expiresAt, at time.Time) (domain.Invite, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.invites[id]
+	if !ok || e.FacilityID != facilityID {
+		return domain.Invite{}, domain.ErrInviteNotFound
+	}
+	if e.acceptedAt != nil || e.revokedAt != nil {
+		return domain.Invite{}, domain.ErrInviteNotPending
+	}
+	recent := 0
+	for _, r := range e.resends {
+		if r.After(at.Add(-domain.ResendWindow)) {
+			recent++
+		}
+	}
+	if recent >= domain.MaxInviteResends {
+		return domain.Invite{}, domain.ErrResendLimit
+	}
+	e.resends = append(e.resends, at)
+	e.TokenHash, e.ExpiresAt = newTokenHash, expiresAt
+	return e.Invite, nil
 }

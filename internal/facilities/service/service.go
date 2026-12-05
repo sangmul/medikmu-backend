@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 )
 
 // InviteTTL is how long an invite stays valid.
@@ -32,14 +34,31 @@ var (
 
 // Service holds the facilities use cases.
 type Service struct {
-	store domain.Store
-	audit audit.Recorder
-	now   func() time.Time
+	store      domain.Store
+	audit      audit.Recorder
+	now        func() time.Time
+	mail       mailer.Mailer // nil: invites are not e-mailed
+	webBaseURL string
 }
 
+// Option customizes a Service.
+type Option func(*Service)
+
+// WithMailer e-mails invites, linking to {webBaseURL}/join?token=...
+func WithMailer(m mailer.Mailer, webBaseURL string) Option {
+	return func(s *Service) { s.mail, s.webBaseURL = m, strings.TrimRight(webBaseURL, "/") }
+}
+
+// WithClock overrides the clock (tests).
+func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
 // New builds a Service.
-func New(store domain.Store, rec audit.Recorder) *Service {
-	return &Service{store: store, audit: rec, now: time.Now}
+func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {
+	s := &Service{store: store, audit: rec, now: time.Now}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // FacilityInput is the writable part of a facility.
@@ -123,11 +142,13 @@ func (s *Service) RemoveMember(ctx context.Context, who authctx.Principal, userI
 
 // InviteResult is a created invite plus its one-time token.
 type InviteResult struct {
-	Invite domain.Invite
-	Token  string // shown once; only its hash is stored
+	Invite    domain.Invite
+	Token     string // shown once; only its hash is stored
+	EmailSent bool   // the mailer accepted the invite e-mail
 }
 
-// Invite creates an invite for email with role. Admin only. No email is sent: the admin shares the token.
+// Invite creates an invite for email with role and e-mails it. Admin only. The token is also returned once,
+// so the admin can share it if the e-mail does not arrive.
 func (s *Service) Invite(ctx context.Context, who authctx.Principal, email, role string) (InviteResult, error) {
 	if !s.isAdmin(who) {
 		return InviteResult{}, domain.ErrForbidden
@@ -159,7 +180,55 @@ func (s *Service) Invite(ctx context.Context, who authctx.Principal, email, role
 	if err := s.record(ctx, audit.Entry{FacilityID: who.FacilityID, ActorID: who.UserID, Action: "invite.create", Resource: "invite", ResourceID: inv.ID}); err != nil {
 		return InviteResult{}, err
 	}
-	return InviteResult{Invite: inv, Token: token}, nil
+	return InviteResult{Invite: inv, Token: token, EmailSent: s.sendInvite(ctx, who.FacilityID, inv, token)}, nil
+}
+
+// ResendInvite rotates the token of a pending invite (the old one stops working), resets its 7-day expiry and
+// e-mails it again. Admin only; 3 resends per invite per day.
+func (s *Service) ResendInvite(ctx context.Context, who authctx.Principal, id string) (InviteResult, error) {
+	if !s.isAdmin(who) {
+		return InviteResult{}, domain.ErrForbidden
+	}
+	if !uuidRe.MatchString(id) {
+		return InviteResult{}, domain.ErrInviteNotFound
+	}
+	token, hash, err := newToken()
+	if err != nil {
+		return InviteResult{}, err
+	}
+	now := s.now()
+	inv, err := s.store.RotateInvite(ctx, who.FacilityID, id, hash, now.Add(InviteTTL), now)
+	if err != nil {
+		return InviteResult{}, err
+	}
+	if err := s.record(ctx, audit.Entry{FacilityID: who.FacilityID, ActorID: who.UserID, Action: "invite.resend", Resource: "invite", ResourceID: inv.ID}); err != nil {
+		return InviteResult{}, err
+	}
+	return InviteResult{Invite: inv, Token: token, EmailSent: s.sendInvite(ctx, who.FacilityID, inv, token)}, nil
+}
+
+// sendInvite e-mails the invite link. The token and address are never logged.
+func (s *Service) sendInvite(ctx context.Context, facilityID string, inv domain.Invite, token string) bool {
+	if s.mail == nil {
+		return false
+	}
+	name := "fasilitas kesehatan"
+	if f, err := s.store.FacilityByID(ctx, facilityID); err == nil {
+		name = f.Name
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err := s.mail.Send(ctx, mailer.Message{
+		To:      inv.Email,
+		Subject: "Undangan bergabung di " + name,
+		Body: fmt.Sprintf("Anda diundang bergabung di %s sebagai %s.\n\nBuka tautan ini untuk menerima undangan (berlaku 7 hari):\n%s/join?token=%s\n\nJika Anda tidak mengenal undangan ini, abaikan email ini.",
+			name, inv.Role, s.webBaseURL, token),
+	})
+	if err != nil {
+		slog.Warn("send invite e-mail failed", "invite_id", inv.ID, "error", err)
+		return false
+	}
+	return true
 }
 
 // Invites lists pending invites. Admin only.
