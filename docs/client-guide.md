@@ -65,6 +65,14 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 - `GET /me` memberships now carry `facility_name`, `facility_kind`, `clinic_class`, `verification_status`, `joined_at`.
 - A file id that is not your ready upload of the right purpose is 404 `file_not_found`.
 
+## Audit log (admin only)
+- `GET /audit-logs` filters: `from`, `to` (Asia/Jakarta days, `to` inclusive, max 366 days), `actor_id`, `role`, `action` (exact, or a prefix when it ends with `.`),
+  `patient_id`, `resource_type`, `q` (action code and actor name only), `limit`, `cursor`. Newest first; sign-ins of current staff are included
+  (`auth.sign_in`, `auth.sign_in_failed`). A removed member's name is `Mantan anggota`. Other roles get 403.
+- `GET /audit-logs/export` returns CSV (UTF-8 with BOM) for the same filters; more than 100,000 rows is 422 `range_too_large`; the export is audited.
+- `POST /audit-logs/events` (any staff role) records browser-only actions: `report.export`, `document.print`, `receipt.print`, `record.print`,
+  `bill.receipt.print`, `audit.export`. Only the metadata keys listed in the spec are accepted (scalars, no spaces in text). Actor, role, facility and IP come from the token.
+
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:
 ```json

@@ -23,6 +23,7 @@ tags:
   - name: team
   - name: family
   - name: files
+  - name: audit
 paths:
   /auth/register:
     post:
@@ -827,6 +828,134 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /audit-logs:
+    get:
+      tags: [audit]
+      operationId: listAuditLogs
+      summary: Audit feed of the active facility (admin only, newest first)
+      description: |
+        Entries are append-only and hold IDs only; actor names are resolved at read time (a removed member shows as
+        "Mantan anggota"). `auth.sign_in` and `auth.sign_in_failed` of the facility's current staff are part of the feed.
+        Dates are Asia/Jakarta calendar days (`to` inclusive). Keyset pagination on (time, id) is stable under inserts.
+        There are no PUT/PATCH/DELETE routes (405).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: role, in: query, schema: { type: string, enum: [admin, doctor, nurse, pharmacist, finance, staff] } }
+        - name: action
+          in: query
+          description: Exact action code, or a prefix when it ends with a dot (`bill.`)
+          schema: { type: string }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, schema: { type: string } }
+        - { name: q, in: query, description: Matches action code and actor name only, schema: { type: string, maxLength: 80 } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditEntry" }
+                  next_cursor: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          description: "`invalid_request` with `details` (for example `from` when from > to or the range exceeds 366 days)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /audit-logs/export:
+    get:
+      tags: [audit]
+      operationId: exportAuditLogs
+      summary: Export the filtered audit feed as CSV (admin only)
+      description: |
+        Same filters as the list, without `limit`/`cursor`. UTF-8 with BOM, header
+        `When,Who,Role,Action,Resource,Resource ID,Patient ID,IP`. Cells starting with `= + - @` are prefixed with `'`.
+        More than 100,000 rows is 422 `range_too_large`. The export is itself audited as `audit.export`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [csv], default: csv } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: role, in: query, schema: { type: string, enum: [admin, doctor, nurse, pharmacist, finance, staff] } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: resource_type, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+      responses:
+        "200":
+          description: CSV file
+          content:
+            text/csv:
+              schema: { type: string }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          description: "`invalid_request` or `range_too_large`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /audit-logs/events:
+    post:
+      tags: [audit]
+      operationId: recordAuditEvent
+      summary: Record an action that only happens in the browser (any staff role)
+      description: |
+        `action` must be one of `report.export`, `document.print`, `receipt.print`, `record.print`, `bill.receipt.print`,
+        `audit.export` (422 `invalid_action`). `metadata` is at most 1 KB, scalar values only, and only the keys allowed for
+        that action (`report.export`/`audit.export`: from, to, rows, format; `document.print`: kind, copies; other prints: copies).
+        Actor, role, facility, IP and time come from the token and request; the body cannot set them (unknown fields are 400).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuditEventRequest"
+      responses:
+        "202":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          description: "`invalid_action` or `invalid_request`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
   /files:
     post:
       tags: [files]
@@ -1137,6 +1266,37 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action, resource_type, resource_id, patient_id, metadata, ip]
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        actor:
+          type: object
+          required: [user_id, name, role]
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            name: { type: string, description: Resolved at read time; "Mantan anggota" for a removed member }
+            role: { type: string }
+        action: { type: string, example: bill.payment.create }
+        resource_type: { type: string }
+        resource_id: { type: string }
+        patient_id: { type: string, format: uuid, nullable: true }
+        metadata:
+          type: object
+          additionalProperties: true
+          description: IDs, enums and amounts only; never names, free text or diagnoses
+        ip: { type: string }
+    AuditEventRequest:
+      type: object
+      required: [action, resource_type]
+      properties:
+        action: { type: string, enum: [report.export, document.print, receipt.print, record.print, bill.receipt.print, audit.export] }
+        resource_type: { type: string, pattern: "^[a-z][a-z0-9_]{0,39}$" }
+        resource_id: { type: string, maxLength: 64 }
+        patient_id: { type: string, format: uuid, nullable: true }
+        metadata: { type: object, additionalProperties: true, description: "Scalar values only, at most 1 KB" }
     ErrorEnvelope:
       type: object
       required: [error]

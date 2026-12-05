@@ -16,7 +16,7 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - Authorization (role + facility, or account ownership) enforced in the service layer; tenant isolation tested at the service,
   HTTP and Postgres levels. Another tenant's data is a 404, never a 403.
 - Audit log for patient reads and writes and for facility/team/invite changes (`audit_logs`); reads of patient data are
-  fail-closed. Audit entries contain IDs only, never names, emails, search text or tokens.
+  fail-closed. Audit entries contain IDs only, never names, emails, search text or tokens. Admins read the feed at `GET /audit-logs` (names are resolved at read time); client-originated events accept only allowlisted actions and metadata keys.
 - Invite tokens: 256-bit, one-time, stored hashed, 7-day expiry, bound to the invited email, atomic single use, and every
   failure looks the same.
 - Rate limiting of login, register and refresh per client IP (in-memory; see limitations).
@@ -42,7 +42,7 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - **Malware scanning of uploads** (the `quarantined` status is only a hook) and image resizing/dimension checks.
 - **HTTPS and HSTS.** Production Caddy terminates TLS but HSTS is not configured; ngrok terminates TLS in development.
 - **Per-IP rate limiting is in memory** (one process). Per-account throttling is in Postgres and survives restarts; move the per-IP limiter to Redis before running several instances.
-- **Tamper-resistant audit log** (append-only enforced by the database) and retention rules.
+- **Tamper-resistant audit log**: append-only is enforced by a database trigger; retention rules are still to be decided.
 - **Encryption at rest** (disk encryption, encrypted backups) and **tested restores** (`deploy/backup.sh` is written but never run against a real backup target).
 - **Dependency and image scanning in CI** (`govulncheck`, Dependabot): CI currently runs vet, tests, lint, OpenAPI lint and a Docker build only.
 - Secret rotation process; error tracking that scrubs PII.
@@ -53,7 +53,7 @@ may need to integrate with **SatuSehat**. The web app already models these areas
   works until it expires (`ACCESS_TOKEN_TTL`, default 15m). If that window is too long for a customer, shorten the TTL
   or add a per-request membership check (one indexed query) or a token deny-list in Redis.
 - **Rate limiting is in-memory and per process** (`httpx.Limiter`). Fine for one instance; use Redis before running several.
-- **Audit log is append-only by convention**, not enforced by the database. Add a trigger or restricted DB role before launch.
+- **Audit log is append-only in the database** (trigger rejects UPDATE and DELETE; migration 000009). A superuser or a schema migration can still bypass it, and there is no purge, so retention is unbounded until a policy is set. Streaming the log to write-once storage is still open.
 - **Development runs through a public ngrok URL** ([ADR 0004](adr/0004-dev-via-ngrok.md)): fake data only.
 - **Admin actions are audited after the change is made**, not in the same transaction. If auditing fails the request
   returns an error although the change was applied. Reads of patient data are fail-closed (no audit, no data).

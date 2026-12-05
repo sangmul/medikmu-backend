@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/sangmul/medikmu-backend/api"
+	auditloghttp "github.com/sangmul/medikmu-backend/internal/auditlog/http"
+	auditlogservice "github.com/sangmul/medikmu-backend/internal/auditlog/service"
+	auditlogstore "github.com/sangmul/medikmu-backend/internal/auditlog/store"
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
@@ -110,6 +113,8 @@ func run() error {
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
+	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
+		auditloghttp.WithEventLimiter(httpx.NewLimiter(60, 30))).Mount)
 	mounts = append(mounts, fileshttp.New(filesSvc, authSvc.VerifyAccessToken).Mount)
 	if localObjects != nil {
 		mounts = append(mounts, localObjects.Mount) // signed PUT/GET URLs of the development store
