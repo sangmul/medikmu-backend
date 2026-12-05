@@ -4,8 +4,11 @@ package authhttp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
 	"github.com/sangmul/medikmu-backend/internal/auth/service"
@@ -23,12 +26,22 @@ type Auth interface {
 	Me(ctx context.Context, userID string) (domain.Me, error)
 	UpdateProfile(ctx context.Context, userID, fullName, phone string) (domain.User, error)
 	VerifyAccessToken(token string) (authctx.Principal, error)
+
+	ForgotPassword(ctx context.Context, email string) (service.OTPSent, error)
+	VerifyOTP(ctx context.Context, in service.VerifyInput) (service.VerifyResult, error)
+	ResetPassword(ctx context.Context, token, newPassword string) error
+	ChangePassword(ctx context.Context, userID, sessionID, current, newPassword string) error
+	SendEmailVerification(ctx context.Context, userID string) (service.OTPSent, error)
+	RequestEmailChange(ctx context.Context, userID, newEmail, password string) (service.OTPSent, error)
 }
 
 // Handler serves the auth endpoints.
 type Handler struct {
 	auth  Auth
 	limit func(http.Handler) http.Handler // applied to credential-guessing endpoints; nil = none
+	// codeLimit is a stricter per-IP limit for endpoints that send e-mail (forgot-password); nil = none.
+	codeLimit  func(http.Handler) http.Handler
+	trustProxy bool
 }
 
 // Option customizes a Handler.
@@ -38,6 +51,14 @@ type Option func(*Handler)
 func WithRateLimit(mw func(http.Handler) http.Handler) Option {
 	return func(h *Handler) { h.limit = mw }
 }
+
+// WithCodeRateLimit wraps forgot-password (which sends e-mail) in mw.
+func WithCodeRateLimit(mw func(http.Handler) http.Handler) Option {
+	return func(h *Handler) { h.codeLimit = mw }
+}
+
+// WithTrustProxy reads the client IP for auth events from X-Forwarded-For. See httpx.ClientIP.
+func WithTrustProxy(v bool) Option { return func(h *Handler) { h.trustProxy = v } }
 
 // New returns a Handler.
 func New(a Auth, opts ...Option) *Handler {
@@ -60,9 +81,21 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/auth/login", limited(h.login))
 	mux.Handle("POST /api/v1/auth/refresh", limited(h.refresh))
 	mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
+	codeLimited := func(f http.HandlerFunc) http.Handler {
+		if h.codeLimit == nil {
+			return limited(f)
+		}
+		return h.codeLimit(limited(f))
+	}
+	mux.Handle("POST /api/v1/auth/forgot-password", codeLimited(h.forgotPassword))
+	mux.Handle("POST /api/v1/auth/reset-password", limited(h.resetPassword))
 
 	protected := httpx.RequireAuth(h.auth.VerifyAccessToken)
 	mux.Handle("POST /api/v1/auth/switch-facility", protected(http.HandlerFunc(h.switchFacility)))
+	mux.Handle("POST /api/v1/auth/verify-otp", limited(h.verifyOTP))
+	mux.Handle("POST /api/v1/auth/change-password", protected(http.HandlerFunc(h.changePassword)))
+	mux.Handle("POST /api/v1/auth/email-verification/send", protected(http.HandlerFunc(h.sendEmailVerification)))
+	mux.Handle("POST /api/v1/me/email/change-request", protected(http.HandlerFunc(h.requestEmailChange)))
 	mux.Handle("GET /api/v1/me", protected(http.HandlerFunc(h.me)))
 	mux.Handle("PUT /api/v1/me/profile", protected(http.HandlerFunc(h.updateProfile)))
 }
@@ -106,6 +139,7 @@ type meResponse struct {
 	Email         string               `json:"email"`
 	Phone         string               `json:"phone,omitempty"`
 	PhoneVerified bool                 `json:"phone_verified"`
+	EmailVerified bool                 `json:"email_verified"`
 	FullName      string               `json:"full_name"`
 	Memberships   []membershipResponse `json:"memberships"`
 }
@@ -137,7 +171,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	pair, err := h.auth.Login(r.Context(), req.Email, req.Password)
+	pair, err := h.auth.Login(h.withClient(r), req.Email, req.Password)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -214,7 +248,7 @@ func (h *Handler) updateProfile(w http.ResponseWriter, r *http.Request) {
 
 func writeMe(w http.ResponseWriter, me domain.Me) {
 	resp := meResponse{
-		ID: me.User.ID, Email: me.User.Email, Phone: me.User.Phone, PhoneVerified: me.User.PhoneVerified,
+		ID: me.User.ID, Email: me.User.Email, Phone: me.User.Phone, PhoneVerified: me.User.PhoneVerified, EmailVerified: me.User.EmailVerified,
 		FullName:    me.User.FullName,
 		Memberships: make([]membershipResponse, 0, len(me.Memberships)),
 	}
@@ -225,7 +259,140 @@ func writeMe(w http.ResponseWriter, me domain.Me) {
 	httpx.JSON(w, http.StatusOK, resp)
 }
 
+type forgotPasswordRequest struct {
+	Email string `json:"email"`
+}
+
+type verifyOTPRequest struct {
+	Purpose string `json:"purpose"`
+	Email   string `json:"email"`
+	Code    string `json:"code"`
+}
+
+type resetPasswordRequest struct {
+	ResetToken  string `json:"reset_token"`
+	NewPassword string `json:"new_password"`
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+type emailChangeRequest struct {
+	NewEmail string `json:"new_email"`
+	Password string `json:"password"`
+}
+
+type otpSentResponse struct {
+	Message            string `json:"message"`
+	ResendAfterSeconds int    `json:"resend_after_seconds"`
+}
+
+func (h *Handler) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	var req forgotPasswordRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	sent, err := h.auth.ForgotPassword(h.withClient(r), req.Email)
+	writeSent(w, r, sent, err)
+}
+
+func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
+	var req verifyOTPRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	in := service.VerifyInput{Purpose: req.Purpose, Email: req.Email, Code: req.Code}
+	switch req.Purpose {
+	case domain.PurposePasswordReset:
+	case domain.PurposeEmailVerification, domain.PurposeEmailChange:
+		// The other purposes act on the caller's own account, so they need a valid access token.
+		p, err := httpx.PrincipalFromRequest(r, h.auth.VerifyAccessToken)
+		if err != nil {
+			httpx.Error(w, http.StatusUnauthorized, "unauthorized", "Silakan masuk terlebih dahulu.")
+			return
+		}
+		in.UserID = p.UserID
+	}
+	res, err := h.auth.VerifyOTP(h.withClient(r), in)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	switch res.Purpose {
+	case domain.PurposePasswordReset:
+		httpx.JSON(w, http.StatusOK, map[string]any{"purpose": res.Purpose, "reset_token": res.ResetToken, "expires_in": res.ExpiresIn})
+	case domain.PurposeEmailChange:
+		httpx.JSON(w, http.StatusOK, map[string]any{"purpose": res.Purpose, "email_verified": true, "email": res.Email})
+	default:
+		httpx.JSON(w, http.StatusOK, map[string]any{"purpose": res.Purpose, "email_verified": res.EmailVerified})
+	}
+}
+
+func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var req resetPasswordRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := h.auth.ResetPassword(h.withClient(r), req.ResetToken, req.NewPassword); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req changePasswordRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := h.auth.ChangePassword(h.withClient(r), p.UserID, p.SessionID, req.CurrentPassword, req.NewPassword); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) sendEmailVerification(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	sent, err := h.auth.SendEmailVerification(h.withClient(r), p.UserID)
+	writeSent(w, r, sent, err)
+}
+
+func (h *Handler) requestEmailChange(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req emailChangeRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	sent, err := h.auth.RequestEmailChange(h.withClient(r), p.UserID, req.NewEmail, req.Password)
+	writeSent(w, r, sent, err)
+}
+
 // --- helpers ---
+
+// withClient returns the request context carrying the caller's IP and user agent, for auth events.
+func (h *Handler) withClient(r *http.Request) context.Context {
+	ua := r.UserAgent()
+	if len(ua) > 255 {
+		ua = ua[:255]
+	}
+	return domain.WithClient(r.Context(), domain.ClientInfo{IP: httpx.ClientIP(r, h.trustProxy), UserAgent: ua})
+}
+
+func writeSent(w http.ResponseWriter, r *http.Request, sent service.OTPSent, err error) {
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusAccepted, otpSentResponse{Message: sent.Message, ResendAfterSeconds: sent.ResendAfterSeconds})
+}
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := httpx.DecodeJSON(w, r, dst); err != nil {
@@ -249,9 +416,40 @@ func noStore(w http.ResponseWriter) {
 // without detail.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var rl *domain.RateLimitError
 	switch {
 	case errors.As(err, &ve):
-		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
+		code, msg := "validation_failed", "Data tidak valid."
+		if ve.Code != "" {
+			code = ve.Code
+		}
+		if code == "weak_password" {
+			msg = "Kata sandi tidak memenuhi syarat."
+		}
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, code, msg, ve.Fields)
+	case errors.As(err, &rl):
+		secs := int(math.Ceil(rl.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		if rl.Code == "too_many_attempts" {
+			mins := max(1, int(math.Ceil(rl.RetryAfter.Minutes())))
+			httpx.ErrorDetails(w, http.StatusTooManyRequests, rl.Code,
+				fmt.Sprintf("Terlalu banyak percobaan. Coba lagi dalam %d menit.", mins),
+				map[string]string{"retry_after_seconds": strconv.Itoa(secs)})
+		} else {
+			httpx.Error(w, http.StatusTooManyRequests, rl.Code, "Terlalu banyak permintaan. Coba lagi nanti.")
+		}
+	case errors.Is(err, domain.ErrWrongPassword):
+		httpx.Error(w, http.StatusForbidden, "invalid_credentials", "Kata sandi saat ini salah.")
+	case errors.Is(err, domain.ErrOTPInvalid):
+		httpx.Error(w, http.StatusBadRequest, "otp_invalid", "Kode salah.")
+	case errors.Is(err, domain.ErrOTPExpired):
+		httpx.Error(w, http.StatusBadRequest, "otp_expired", "Kode sudah kedaluwarsa. Minta kode baru.")
+	case errors.Is(err, domain.ErrOTPAttemptsExceeded):
+		httpx.Error(w, http.StatusTooManyRequests, "otp_attempts_exceeded", "Terlalu banyak kode salah. Minta kode baru.")
+	case errors.Is(err, domain.ErrResetTokenInvalid):
+		httpx.Error(w, http.StatusBadRequest, "reset_token_invalid", "Tautan atau token reset tidak valid atau sudah dipakai.")
+	case errors.Is(err, domain.ErrEmailAlreadyVerified):
+		httpx.Error(w, http.StatusConflict, "email_already_verified", "Email sudah terverifikasi.")
 	case errors.Is(err, domain.ErrEmailTaken):
 		httpx.Error(w, http.StatusConflict, "email_taken", "Email sudah terdaftar.")
 	case errors.Is(err, domain.ErrPhoneTaken):

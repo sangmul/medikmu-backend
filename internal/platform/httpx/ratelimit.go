@@ -41,6 +41,13 @@ func NewLimiter(perMinute, burst int) *Limiter {
 	}
 }
 
+// NewHourlyLimiter allows perHour requests per key per hour on average (burst = perHour).
+func NewHourlyLimiter(perHour int) *Limiter {
+	l := NewLimiter(1, perHour)
+	l.rate = float64(perHour) / 3600
+	return l
+}
+
 // Allow consumes one token for key. When it returns false, retryAfter says when to try again.
 func (l *Limiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	l.mu.Lock()

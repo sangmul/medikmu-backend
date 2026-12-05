@@ -48,7 +48,7 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 1. `POST /auth/register`
 2. `POST /facilities` `{name, kind: solo_doctor|clinic|hospital}`: you become its admin (max 5 per account).
 3. `POST /auth/switch-facility` with the new facility `id`.
-4. `POST /invites` `{email, role}`: the response contains a one-time `token`. No email is sent yet: the admin shares the token.
+4. `POST /invites` `{email, role}`: the invite is e-mailed (link `{WEB_BASE_URL}/join?token=...`; `email_sent` tells whether it was accepted for delivery) and the response also contains the one-time `token`. `POST /invites/{id}/resend` rotates the token and re-sends (3 per day).
 
 **Staff joins:**
 1. The invitee registers (or logs in) with **the invited email address**.
@@ -66,13 +66,13 @@ Always this shape; branch on `code`, show `message` (Indonesian) to users:
 
 | Status | Meaning | Typical codes |
 |---|---|---|
-| 400 | malformed JSON or unknown field | `invalid_request`, `invite_invalid` |
+| 400 | malformed JSON or unknown field, bad codes | `invalid_request`, `invite_invalid`, `otp_invalid`, `otp_expired`, `reset_token_invalid` |
 | 401 | missing/invalid/expired token or bad credentials | `unauthorized`, `invalid_token`, `invalid_credentials` |
 | 403 | signed in but not allowed (wrong role, or no active facility) | `forbidden` |
 | 404 | not found, **or belongs to someone else** (never reveals which) | `not_found`, `patient_not_found` |
 | 409 | conflict | `email_taken`, `phone_taken`, `nik_taken`, `already_member`, `invite_pending`, `last_admin`, `facility_limit`, `family_limit` |
 | 422 | validation failed (see `details`) | `validation_failed` |
-| 429 | too many requests: wait `Retry-After` seconds | `rate_limited` |
+| 429 | too many requests: wait `Retry-After` seconds | `rate_limited`, `too_many_requests`, `too_many_attempts` (login; `details.retry_after_seconds`), `otp_attempts_exceeded` |
 | 500 | server error | `internal_error` |
 
 On 401 with a valid session: refresh once, then retry the request once.
@@ -97,5 +97,13 @@ Pass `next_cursor` back unchanged; stop when it is `null`. `limit` is 1–100 (d
 - Searching patients (`?q=`) matches name, MRN prefix and phone digits.
 
 ## Not built yet (do not depend on it)
-Password reset and OTP, email delivery of invites, file upload, push notifications, appointments and booking,
+File upload, push notifications, appointments and booking,
 `Idempotency-Key`, and BPJS card activity status. See [endpoints-roadmap.md](endpoints-roadmap.md).
+
+## Account recovery (all e-mail based)
+- Forgot password: `POST /auth/forgot-password {email}` (always 202) -> `POST /auth/verify-otp {purpose:"password_reset", email, code}` returns a
+  `reset_token` -> `POST /auth/reset-password {reset_token, new_password}` (204; all sessions are revoked, sign in again).
+- Signed in: `POST /auth/change-password` (other sessions are revoked, this one stays), `POST /auth/email-verification/send` then
+  `POST /auth/verify-otp {purpose:"email_verification", code}`, `POST /me/email/change-request` then `verify-otp {purpose:"email_change", code}`.
+- `GET /me` returns `email_verified`. An unverified e-mail does not block sign-in.
+- In development `MAIL_DRIVER=log` prints the mail (including the code) to the API log.

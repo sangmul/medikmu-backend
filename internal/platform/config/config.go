@@ -27,6 +27,16 @@ type Config struct {
 	// TrustProxy makes rate limiting read the client IP from X-Forwarded-For. Enable only behind
 	// a proxy you control (ngrok, Caddy); otherwise clients could spoof their IP.
 	TrustProxy bool
+
+	// WebBaseURL is where invite links point ({WebBaseURL}/join?token=...).
+	WebBaseURL string
+	// Mail: MailDriver is "log" (default; development) or "smtp".
+	MailDriver string
+	MailFrom   string
+	SMTPHost   string
+	SMTPPort   string
+	SMTPUser   string
+	SMTPPass   string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -63,6 +73,21 @@ func Load() (Config, error) {
 	}
 	cfg.TrustProxy = get("TRUST_PROXY", "false") == "true"
 
+	cfg.WebBaseURL = strings.TrimRight(get("WEB_BASE_URL", "http://localhost:5173"), "/")
+	cfg.MailDriver = get("MAIL_DRIVER", "log")
+	cfg.MailFrom = get("MAIL_FROM", "Medikmu <no-reply@medikmu.local>")
+	cfg.SMTPHost, cfg.SMTPPort = get("SMTP_HOST", ""), get("SMTP_PORT", "587")
+	cfg.SMTPUser, cfg.SMTPPass = get("SMTP_USER", ""), get("SMTP_PASS", "")
+	switch cfg.MailDriver {
+	case "log":
+	case "smtp":
+		if cfg.SMTPHost == "" {
+			return Config{}, fmt.Errorf("SMTP_HOST is required when MAIL_DRIVER=smtp")
+		}
+	default:
+		return Config{}, fmt.Errorf("invalid MAIL_DRIVER %q: use log or smtp", cfg.MailDriver)
+	}
+
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
@@ -73,6 +98,9 @@ func Load() (Config, error) {
 	// tunnel behind TRUST_PROXY) could forge tokens with it, so it is only accepted for plain local development.
 	if (cfg.Env != "development" || cfg.TrustProxy) && isPlaceholderSecret(cfg.JWTSecret) {
 		return Config{}, fmt.Errorf("JWT_SECRET is the public placeholder from .env.example; generate a real one: openssl rand -hex 32")
+	}
+	if cfg.Env == "production" && cfg.MailDriver == "log" {
+		return Config{}, fmt.Errorf("MAIL_DRIVER=log is not allowed in production: password reset codes would never be delivered")
 	}
 	return cfg, nil
 }

@@ -17,14 +17,16 @@ import (
 type accessClaims struct {
 	FacilityID string `json:"fid,omitempty"`
 	Role       string `json:"role,omitempty"`
+	SessionID  string `json:"sid,omitempty"` // refresh-token family, to tell the caller's own session apart
 	jwt.RegisteredClaims
 }
 
 // signAccess issues a signed HS256 access token.
-func (s *Service) signAccess(userID, facilityID, role string, now time.Time) (string, error) {
+func (s *Service) signAccess(userID, facilityID, role, sessionID string, now time.Time) (string, error) {
 	claims := accessClaims{
 		FacilityID: facilityID,
 		Role:       role,
+		SessionID:  sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.cfg.Issuer,
 			Subject:   userID,
@@ -51,7 +53,7 @@ func (s *Service) VerifyAccessToken(token string) (authctx.Principal, error) {
 	if err != nil || claims.Subject == "" {
 		return authctx.Principal{}, domain.ErrInvalidToken
 	}
-	return authctx.Principal{UserID: claims.Subject, FacilityID: claims.FacilityID, Role: claims.Role}, nil
+	return authctx.Principal{UserID: claims.Subject, FacilityID: claims.FacilityID, Role: claims.Role, SessionID: claims.SessionID}, nil
 }
 
 // newRefreshToken returns a random opaque token and its storage hash.

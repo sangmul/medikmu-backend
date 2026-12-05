@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 )
 
 // Config configures token issuing. JWTSecret must be at least 32 bytes.
@@ -20,6 +22,13 @@ type Config struct {
 	Issuer     string
 	AccessTTL  time.Duration
 	RefreshTTL time.Duration
+
+	// Mailer delivers OTP codes and notices. Defaults to a log-only mailer that never prints bodies.
+	Mailer mailer.Mailer
+	// MailSync delivers e-mail inside the request instead of in the background. Tests set it.
+	MailSync bool
+	// Now overrides the clock (tests). Defaults to time.Now.
+	Now func() time.Time
 }
 
 // Service holds the auth use cases.
@@ -30,6 +39,7 @@ type Service struct {
 	// dummyHash is verified against when the user does not exist, so login timing
 	// does not reveal whether an email is registered.
 	dummyHash string
+	otpKey    []byte // HMAC key for OTP hashes, derived from the JWT secret
 }
 
 // New builds a Service. It returns an error for an unusable configuration.
@@ -47,7 +57,15 @@ func New(store domain.Store, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, cfg: cfg, now: time.Now, dummyHash: dummy}, nil
+	if cfg.Mailer == nil {
+		cfg.Mailer = mailer.Log{}
+	}
+	key := sha256.Sum256(append([]byte("medikmu/otp/v1:"), cfg.JWTSecret...))
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{store: store, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:]}, nil
 }
 
 // RegisterInput is the data needed to create an account.
@@ -98,17 +116,38 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (domain.TokenP
 
 // Login verifies credentials and starts a session. If the user belongs to exactly one
 // facility it becomes the active facility; otherwise use SwitchFacility.
+//
+// After domain.LockoutAfter consecutive failures for an e-mail the account is throttled with exponential
+// backoff (*domain.RateLimitError, code too_many_attempts). The counter is keyed by the e-mail hash, so unknown
+// e-mails are throttled identically.
 func (s *Service) Login(ctx context.Context, email, password string) (domain.TokenPair, error) {
-	user, err := s.store.UserByEmail(ctx, normalizeEmail(email))
+	email = normalizeEmail(email)
+	key := emailHash(email)
+	now := s.now()
+	if until, err := s.store.Throttle(ctx, key); err != nil {
+		return domain.TokenPair{}, err
+	} else if until.After(now) {
+		return domain.TokenPair{}, &domain.RateLimitError{Code: "too_many_attempts", RetryAfter: until.Sub(now)}
+	}
+
+	user, err := s.store.UserByEmail(ctx, email)
+	known := err == nil
 	if errors.Is(err, domain.ErrNotFound) {
 		_, _ = verifyPassword(password, s.dummyHash) // equalize timing
-		return domain.TokenPair{}, domain.ErrInvalidCredentials
-	}
-	if err != nil {
+	} else if err != nil {
 		return domain.TokenPair{}, err
 	}
-	ok, err := verifyPassword(password, user.PasswordHash)
-	if err != nil || !ok {
+	ok := false
+	if known {
+		var verr error
+		ok, verr = verifyPassword(password, user.PasswordHash)
+		ok = ok && verr == nil
+	}
+	if !ok {
+		if _, err := s.store.RecordLoginFailure(ctx, key, now); err != nil {
+			return domain.TokenPair{}, err
+		}
+		s.event(ctx, user.ID, key, domain.EventSignInFailed)
 		return domain.TokenPair{}, domain.ErrInvalidCredentials
 	}
 
@@ -120,7 +159,15 @@ func (s *Service) Login(ctx context.Context, email, password string) (domain.Tok
 	if len(memberships) == 1 {
 		facilityID = memberships[0].FacilityID
 	}
-	return s.startSession(ctx, user.ID, facilityID)
+	pair, err := s.startSession(ctx, user.ID, facilityID)
+	if err != nil {
+		return domain.TokenPair{}, err
+	}
+	if err := s.store.ResetThrottle(ctx, key); err != nil {
+		return domain.TokenPair{}, err
+	}
+	s.event(ctx, user.ID, key, domain.EventSignIn)
+	return pair, nil
 }
 
 // Refresh rotates a refresh token. Presenting an already-used token is treated as theft:
@@ -247,7 +294,7 @@ func (s *Service) issue(ctx context.Context, userID, familyID, facilityID string
 		role = r
 	}
 
-	access, err := s.signAccess(userID, facilityID, role, now)
+	access, err := s.signAccess(userID, facilityID, role, familyID, now)
 	if err != nil {
 		return domain.TokenPair{}, fmt.Errorf("sign access token: %w", err)
 	}

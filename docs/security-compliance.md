@@ -24,11 +24,20 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - Responses with personal data or tokens are `Cache-Control: no-store`; NIK is masked in lists.
 - The public placeholder `JWT_SECRET` is refused outside plain local development; `make .env` generates a random one (not covered by a Go test).
 - Postgres and Redis ports bind to `127.0.0.1` in the dev stack (verified by reading `docker-compose.yml`, not by a test).
+- Per-account login throttling (Postgres `login_throttle`, keyed by `sha256(lower(email))`): from the 5th consecutive failure the account
+  is locked with exponential backoff (1 min doubling to 15 min), identically for unknown e-mails; success resets it. Changing the password
+  with a wrong current password counts too. Tested at service, handler and store level.
+- Password reset by e-mailed 6-digit code (HMAC-hashed at rest, 10 minutes, single use, burned after 5 wrong tries, a new code invalidates
+  the old one) followed by a single-use 10-minute reset token. `forgot-password` answers identically for unknown e-mails and its hourly cap
+  (5 per e-mail) applies equally to both. Reset and change-password revoke sessions (change-password keeps the caller's own session, via the
+  `sid` claim in the access token; access tokens already issued live up to 15 minutes). Password policy: 12-128 characters, not the e-mail local part.
+- Auth events (`auth_events`: sign in, failed sign in, password change/reset, e-mail change) store IP and user agent, and only a hash of the
+  e-mail for unknown users. E-mail bodies, codes and tokens are never logged; the dev `log` mailer prints bodies only when `APP_ENV=development`
+  and production refuses `MAIL_DRIVER=log`.
 
 ### Planned (not done yet; do not assume they exist)
-- **Per-account login lockout or backoff.** Only per-IP limiting exists, so credential stuffing across many IPs is not slowed down.
 - **HTTPS and HSTS.** Production Caddy terminates TLS but HSTS is not configured; ngrok terminates TLS in development.
-- **Revoke sessions on password change** (there is no password change or reset endpoint yet).
+- **Per-IP rate limiting is in memory** (one process). Per-account throttling is in Postgres and survives restarts; move the per-IP limiter to Redis before running several instances.
 - **Tamper-resistant audit log** (append-only enforced by the database) and retention rules.
 - **Encryption at rest** (disk encryption, encrypted backups) and **tested restores** (`deploy/backup.sh` is written but never run against a real backup target).
 - **Dependency and image scanning in CI** (`govulncheck`, Dependabot): CI currently runs vet, tests, lint, OpenAPI lint and a Docker build only.

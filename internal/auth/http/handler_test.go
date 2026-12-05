@@ -274,3 +274,94 @@ func TestRequireFacility(t *testing.T) {
 		t.Fatalf("foreign facility: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestRecoveryEndpoints(t *testing.T) {
+	e := newEnv(t)
+	reg := decodePair(t, e.do(t, "POST", "/api/v1/auth/register", "", registerBody))
+
+	// forgot-password answers 202 for known and unknown e-mails, with the same body
+	known := e.do(t, "POST", "/api/v1/auth/forgot-password", "", `{"email":"budi@example.com"}`)
+	unknown := e.do(t, "POST", "/api/v1/auth/forgot-password", "", `{"email":"ghost@example.com"}`)
+	if known.Code != 202 || unknown.Code != 202 || known.Body.String() != unknown.Body.String() {
+		t.Fatalf("forgot: %d %s / %d %s", known.Code, known.Body, unknown.Code, unknown.Body)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/forgot-password", "", `{"email":"nope"}`); rec.Code != 422 {
+		t.Fatalf("invalid e-mail: %d", rec.Code)
+	}
+
+	// wrong code, then a wrong purpose
+	rec := e.do(t, "POST", "/api/v1/auth/verify-otp", "", `{"purpose":"password_reset","email":"budi@example.com","code":"000000"}`)
+	if rec.Code != 400 || errCode(t, rec) != "otp_invalid" {
+		t.Fatalf("wrong code: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/verify-otp", "", `{"purpose":"email_verification","code":"123456"}`); rec.Code != 401 {
+		t.Fatalf("authenticated purpose without a token: %d", rec.Code)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/verify-otp", "", `{"purpose":"bogus","code":"123456"}`); rec.Code != 422 {
+		t.Fatalf("unknown purpose: %d", rec.Code)
+	}
+
+	rec = e.do(t, "POST", "/api/v1/auth/reset-password", "", `{"reset_token":"rst_nope","new_password":"Kopi-Susu-Tanpa-Gula-2026"}`)
+	if rec.Code != 400 || errCode(t, rec) != "reset_token_invalid" {
+		t.Fatalf("bad token: %d %s", rec.Code, rec.Body)
+	}
+
+	// change-password: auth required, wrong current -> 403, weak -> 422, ok -> 204
+	if rec := e.do(t, "POST", "/api/v1/auth/change-password", "", `{}`); rec.Code != 401 {
+		t.Fatalf("anonymous: %d", rec.Code)
+	}
+	rec = e.do(t, "POST", "/api/v1/auth/change-password", reg.AccessToken, `{"current_password":"nope","new_password":"Kopi-Susu-Tanpa-Gula-2026"}`)
+	if rec.Code != 403 || errCode(t, rec) != "invalid_credentials" {
+		t.Fatalf("wrong current: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(t, "POST", "/api/v1/auth/change-password", reg.AccessToken, `{"current_password":"correct-horse","new_password":"short"}`)
+	if rec.Code != 422 || errCode(t, rec) != "weak_password" || !strings.Contains(rec.Body.String(), "new_password") {
+		t.Fatalf("weak: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(t, "POST", "/api/v1/auth/change-password", reg.AccessToken, `{"current_password":"correct-horse","new_password":"Kopi-Susu-Tanpa-Gula-2026"}`)
+	if rec.Code != 204 {
+		t.Fatalf("change: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/refresh", "", `{"refresh_token":"`+reg.RefreshToken+`"}`); rec.Code != 200 {
+		t.Fatalf("the caller's own session must survive: %d", rec.Code)
+	}
+
+	// e-mail verification send + email on /me
+	rec = e.do(t, "POST", "/api/v1/auth/email-verification/send", reg.AccessToken, `{}`)
+	if rec.Code != 202 || !strings.Contains(rec.Body.String(), "bu***@example.com") {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/email-verification/send", reg.AccessToken, `{}`); rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("resend: %d retry-after=%q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if rec := e.do(t, "GET", "/api/v1/me", reg.AccessToken, ""); !strings.Contains(rec.Body.String(), `"email_verified":false`) {
+		t.Fatalf("me: %s", rec.Body)
+	}
+	rec = e.do(t, "POST", "/api/v1/me/email/change-request", reg.AccessToken, `{"new_email":"baru@example.com","password":"wrong"}`)
+	if rec.Code != 403 {
+		t.Fatalf("email change with wrong password: %d", rec.Code)
+	}
+}
+
+func TestLoginThrottleResponse(t *testing.T) {
+	e := newEnv(t)
+	e.do(t, "POST", "/api/v1/auth/register", "", registerBody)
+	for range 5 {
+		if rec := e.do(t, "POST", "/api/v1/auth/login", "", `{"email":"budi@example.com","password":"wrong-wrong"}`); rec.Code != 401 {
+			t.Fatalf("want 401, got %d", rec.Code)
+		}
+	}
+	for _, email := range []string{"budi@example.com", "ghost@example.com"} {
+		body := `{"email":"` + email + `","password":"correct-horse"}`
+		if email == "ghost@example.com" {
+			for range 5 {
+				e.do(t, "POST", "/api/v1/auth/login", "", body)
+			}
+		}
+		rec := e.do(t, "POST", "/api/v1/auth/login", "", body)
+		if rec.Code != 429 || errCode(t, rec) != "too_many_attempts" || rec.Header().Get("Retry-After") != "60" ||
+			!strings.Contains(rec.Body.String(), `"retry_after_seconds":"60"`) || !strings.Contains(rec.Body.String(), "1 menit") {
+			t.Fatalf("%s: %d %s retry-after=%q", email, rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		}
+	}
+}

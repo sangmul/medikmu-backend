@@ -25,6 +25,8 @@ type User struct {
 	Phone string // optional
 	// PhoneVerified is true once the phone was confirmed by OTP (not built yet, so always false for now).
 	PhoneVerified bool
+	// EmailVerified is true once the e-mail was confirmed by OTP. It does not block sign-in.
+	EmailVerified bool
 	PasswordHash  string
 	FullName      string
 	CreatedAt     time.Time
@@ -69,11 +71,88 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrInvalidToken       = errors.New("invalid token")
 	ErrForbidden          = errors.New("forbidden")
+
+	ErrWrongPassword        = errors.New("current password is wrong") // authenticated re-check failed (403)
+	ErrOTPInvalid           = errors.New("otp invalid")
+	ErrOTPExpired           = errors.New("otp expired")
+	ErrOTPAttemptsExceeded  = errors.New("otp attempts exceeded")
+	ErrResetTokenInvalid    = errors.New("reset token invalid")
+	ErrEmailAlreadyVerified = errors.New("email already verified")
 )
 
-// ValidationError lists invalid fields (field name -> reason).
+// RateLimitError means the caller must wait. Code is the stable API error code
+// (too_many_requests or too_many_attempts).
+type RateLimitError struct {
+	Code       string
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string { return "rate limited: " + e.Code }
+
+// OTP purposes.
+const (
+	PurposePasswordReset     = "password_reset"
+	PurposeEmailVerification = "email_verification"
+	PurposeEmailChange       = "email_change"
+	PurposeResetToken        = "reset_token" // single-use token issued after a password_reset OTP
+)
+
+// OTP is a stored one-time code (or reset token). Only keyed hashes are persisted.
+type OTP struct {
+	ID         string
+	UserID     string
+	Purpose    string
+	Target     string
+	CodeHash   string
+	Attempts   int
+	ExpiresAt  time.Time
+	ConsumedAt *time.Time
+	CreatedAt  time.Time
+}
+
+// Auth event kinds.
+const (
+	EventSignIn         = "sign_in"
+	EventSignInFailed   = "sign_in_failed"
+	EventPasswordChange = "password_changed"
+	EventPasswordReset  = "password_reset"
+	EventEmailChanged   = "email_changed"
+)
+
+// AuthEvent is a sign-in or credential event. EmailHash is the sha256 of the lowercased e-mail.
+type AuthEvent struct {
+	UserID    string
+	EmailHash string
+	Kind      string
+	IP        string
+	UserAgent string
+	At        time.Time
+}
+
+// ClientInfo describes the caller's network context, for auth events.
+type ClientInfo struct {
+	IP        string
+	UserAgent string
+}
+
+type clientKey struct{}
+
+// WithClient stores the caller's network info in ctx.
+func WithClient(ctx context.Context, c ClientInfo) context.Context {
+	return context.WithValue(ctx, clientKey{}, c)
+}
+
+// ClientFrom returns the caller's network info, or zero if none was set.
+func ClientFrom(ctx context.Context) ClientInfo {
+	c, _ := ctx.Value(clientKey{}).(ClientInfo)
+	return c
+}
+
+// ValidationError lists invalid fields (field name -> reason). Code overrides the API error code
+// (default validation_failed), e.g. weak_password.
 type ValidationError struct {
 	Fields map[string]string
+	Code   string
 }
 
 func (e *ValidationError) Error() string { return "validation failed" }
@@ -93,4 +172,50 @@ type Store interface {
 	// MarkRefreshTokenUsed atomically sets used_at if it was unset and reports whether it did.
 	MarkRefreshTokenUsed(ctx context.Context, id string, at time.Time) (bool, error)
 	RevokeFamily(ctx context.Context, familyID string, at time.Time) error
+	// RevokeUserSessions revokes every refresh-token family of the user except exceptFamily ("" = none).
+	RevokeUserSessions(ctx context.Context, userID, exceptFamily string, at time.Time) error
+
+	// SetPassword replaces the password hash.
+	SetPassword(ctx context.Context, userID, hash string) error
+	MarkEmailVerified(ctx context.Context, userID string, at time.Time) error
+	// ChangeEmail sets a new (already normalized) e-mail and marks it verified. ErrEmailTaken.
+	ChangeEmail(ctx context.Context, userID, email string, at time.Time) error
+
+	// CreateOTP invalidates any active code for the same (purpose, target) -- and, for user-bound purposes,
+	// the same user and purpose -- then stores o.
+	CreateOTP(ctx context.Context, o OTP, at time.Time) (OTP, error)
+	// ActiveOTPByTarget returns the unconsumed code for (purpose, target). ErrNotFound if none.
+	ActiveOTPByTarget(ctx context.Context, purpose, target string) (OTP, error)
+	// ActiveOTPByUser returns the unconsumed code for (user, purpose). ErrNotFound if none.
+	ActiveOTPByUser(ctx context.Context, userID, purpose string) (OTP, error)
+	// AddOTPAttempt atomically increments attempts and returns the new count.
+	AddOTPAttempt(ctx context.Context, id string) (int, error)
+	// ConsumeOTP atomically marks the code consumed and reports whether this call did it.
+	ConsumeOTP(ctx context.Context, id string, at time.Time) (bool, error)
+	// CountOTPsSince counts codes created for (purpose, target) since t, consumed or not.
+	CountOTPsSince(ctx context.Context, purpose, target string, since time.Time) (int, error)
+	// LastOTPAt returns when the latest code for (purpose, target) was created (zero if none).
+	LastOTPAt(ctx context.Context, purpose, target string) (time.Time, error)
+
+	// Throttle returns the lock expiry for keyHash (zero if not locked).
+	Throttle(ctx context.Context, keyHash string) (lockedUntil time.Time, err error)
+	// RecordLoginFailure increments the failure count and, from the 5th consecutive failure, locks the key
+	// with exponential backoff. It returns the lock expiry (zero if not locked).
+	RecordLoginFailure(ctx context.Context, keyHash string, now time.Time) (time.Time, error)
+	ResetThrottle(ctx context.Context, keyHash string) error
+
+	InsertAuthEvent(ctx context.Context, e AuthEvent) error
+}
+
+// Login throttling: from LockoutAfter consecutive failures the account is locked with exponential backoff.
+const LockoutAfter = 5
+
+// LockDuration is the lock for the given consecutive failure count: 1 minute at the 5th failure,
+// doubling each time, capped at 15 minutes. Zero below LockoutAfter.
+func LockDuration(failures int) time.Duration {
+	if failures < LockoutAfter {
+		return 0
+	}
+	exp := min(failures-LockoutAfter, 10)
+	return min(time.Minute<<exp, 15*time.Minute)
 }

@@ -206,3 +206,173 @@ func TestRefreshTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestOTPLifecycle(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	u, _ := st.CreateUser(ctx, domain.User{Email: "a@example.com", PasswordHash: "h", FullName: "A"})
+	now := time.Now().UTC()
+
+	first, err := st.CreateOTP(ctx, domain.OTP{UserID: u.ID, Purpose: domain.PurposePasswordReset, Target: "a@example.com", CodeHash: "h1", ExpiresAt: now.Add(10 * time.Minute)}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a new code for the same (purpose, target) invalidates the old one
+	second, err := st.CreateOTP(ctx, domain.OTP{UserID: u.ID, Purpose: domain.PurposePasswordReset, Target: "a@example.com", CodeHash: "h2", ExpiresAt: now.Add(10 * time.Minute)}, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ActiveOTPByTarget(ctx, domain.PurposePasswordReset, "a@example.com")
+	if err != nil || got.ID != second.ID || got.CodeHash != "h2" {
+		t.Fatalf("active: %v %+v", err, got)
+	}
+	if ok, _ := st.ConsumeOTP(ctx, first.ID, now); ok {
+		t.Fatal("the invalidated code must not be consumable")
+	}
+	n, err := st.CountOTPsSince(ctx, domain.PurposePasswordReset, "a@example.com", now.Add(-time.Hour))
+	if err != nil || n != 2 {
+		t.Fatalf("count includes consumed rows: %v %d", err, n)
+	}
+	if last, _ := st.LastOTPAt(ctx, domain.PurposePasswordReset, "a@example.com"); last.IsZero() {
+		t.Fatal("last otp time missing")
+	}
+
+	// attempts are atomic counters
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = st.AddOTPAttempt(ctx, second.ID) }()
+	}
+	wg.Wait()
+	if got, _ := st.ActiveOTPByTarget(ctx, domain.PurposePasswordReset, "a@example.com"); got.Attempts != 5 {
+		t.Fatalf("attempts: %d", got.Attempts)
+	}
+
+	// of concurrent consumes exactly one wins
+	var wins atomic.Int32
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, err := st.ConsumeOTP(ctx, second.ID, now); err == nil && ok {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Fatalf("want 1 winner, got %d", wins.Load())
+	}
+	if _, err := st.ActiveOTPByTarget(ctx, domain.PurposePasswordReset, "a@example.com"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("consumed code must not be active: %v", err)
+	}
+
+	// user-bound purposes: a new request replaces the old one even for a different target
+	if _, err := st.CreateOTP(ctx, domain.OTP{UserID: u.ID, Purpose: domain.PurposeEmailChange, Target: "x@example.com", CodeHash: "c1", ExpiresAt: now.Add(time.Hour)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateOTP(ctx, domain.OTP{UserID: u.ID, Purpose: domain.PurposeEmailChange, Target: "y@example.com", CodeHash: "c2", ExpiresAt: now.Add(time.Hour)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := st.ActiveOTPByUser(ctx, u.ID, domain.PurposeEmailChange); err != nil || o.Target != "y@example.com" {
+		t.Fatalf("by user: %v %+v", err, o)
+	}
+}
+
+func TestLoginThrottleBackoffMatchesDomain(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	for i := 1; i <= 8; i++ {
+		until, err := st.RecordLoginFailure(ctx, "key", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := domain.LockDuration(i)
+		if want == 0 {
+			if !until.IsZero() {
+				t.Fatalf("failure %d must not lock", i)
+			}
+			continue
+		}
+		if got := until.Sub(now); got != want {
+			t.Fatalf("failure %d: lock %v, want %v", i, got, want)
+		}
+	}
+	if until, _ := st.Throttle(ctx, "key"); until.IsZero() {
+		t.Fatal("throttle lost")
+	}
+	if until, _ := st.Throttle(ctx, "other"); !until.IsZero() {
+		t.Fatal("keys must be independent")
+	}
+	if err := st.ResetThrottle(ctx, "key"); err != nil {
+		t.Fatal(err)
+	}
+	if until, _ := st.Throttle(ctx, "key"); !until.IsZero() {
+		t.Fatal("reset failed")
+	}
+}
+
+func TestSessionsPasswordEmailAndEvents(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	u, _ := st.CreateUser(ctx, domain.User{Email: "a@example.com", PasswordHash: "h", FullName: "A"})
+	other, _ := st.CreateUser(ctx, domain.User{Email: "b@example.com", PasswordHash: "h", FullName: "B"})
+	famA, famB, famOther := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
+	for i, f := range []struct{ user, fam string }{{u.ID, famA}, {u.ID, famB}, {other.ID, famOther}} {
+		if err := st.InsertRefreshToken(ctx, domain.RefreshToken{UserID: f.user, FamilyID: f.fam, TokenHash: fmt.Sprintf("h%d", i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.RevokeUserSessions(ctx, u.ID, famA, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for hash, revoked := range map[string]bool{"h0": false, "h1": true, "h2": false} {
+		tok, _ := st.RefreshTokenByHash(ctx, hash)
+		if (tok.RevokedAt != nil) != revoked {
+			t.Errorf("%s revoked=%v, want %v", hash, tok.RevokedAt != nil, revoked)
+		}
+	}
+	if err := st.RevokeUserSessions(ctx, u.ID, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := st.RefreshTokenByHash(ctx, "h0"); tok.RevokedAt == nil {
+		t.Error("empty exception must revoke every session")
+	}
+
+	if err := st.SetPassword(ctx, u.ID, "new-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.UserByID(ctx, u.ID); got.PasswordHash != "new-hash" || got.EmailVerified {
+		t.Fatalf("password/verified: %+v", got)
+	}
+	if err := st.MarkEmailVerified(ctx, u.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.UserByID(ctx, u.ID); !got.EmailVerified {
+		t.Fatal("verified flag")
+	}
+	if err := st.ChangeEmail(ctx, u.ID, "b@example.com", time.Now()); !errors.Is(err, domain.ErrEmailTaken) {
+		t.Fatalf("taken: %v", err)
+	}
+	if err := st.ChangeEmail(ctx, u.ID, "new@example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.UserByEmail(ctx, "new@example.com"); got.ID != u.ID || !got.EmailVerified {
+		t.Fatalf("after change: %+v", got)
+	}
+	if err := st.SetPassword(ctx, "00000000-0000-0000-0000-000000000000", "x"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown user: %v", err)
+	}
+
+	// events: known user and unknown e-mail (no user id)
+	for _, e := range []domain.AuthEvent{
+		{UserID: u.ID, EmailHash: "eh", Kind: domain.EventSignIn, IP: "203.0.113.1", UserAgent: "ua", At: time.Now()},
+		{EmailHash: "unknown-hash", Kind: domain.EventSignInFailed, At: time.Now()},
+	} {
+		if err := st.InsertAuthEvent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

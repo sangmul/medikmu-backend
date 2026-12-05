@@ -273,3 +273,46 @@ func (s *Postgres) UserEmail(ctx context.Context, userID string) (string, error)
 	}
 	return email, nil
 }
+
+func (s *Postgres) RotateInvite(ctx context.Context, facilityID, id, newTokenHash string, expiresAt, at time.Time) (domain.Invite, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Invite{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var accepted, revoked *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT accepted_at, revoked_at FROM invites WHERE id = $2 AND facility_id = $1 FOR UPDATE`,
+		facilityID, id).Scan(&accepted, &revoked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Invite{}, domain.ErrInviteNotFound
+	}
+	if err != nil {
+		return domain.Invite{}, fmt.Errorf("lock invite: %w", err)
+	}
+	if accepted != nil || revoked != nil {
+		return domain.Invite{}, domain.ErrInviteNotPending
+	}
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM invite_resends WHERE invite_id = $1 AND created_at > $2`,
+		id, at.Add(-domain.ResendWindow)).Scan(&n); err != nil {
+		return domain.Invite{}, fmt.Errorf("count resends: %w", err)
+	}
+	if n >= domain.MaxInviteResends {
+		return domain.Invite{}, domain.ErrResendLimit
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO invite_resends (invite_id, created_at) VALUES ($1, $2)`, id, at); err != nil {
+		return domain.Invite{}, fmt.Errorf("record resend: %w", err)
+	}
+	inv, err := scanInvite(tx.QueryRow(ctx, `
+		UPDATE invites SET token_hash = $3, expires_at = $4 WHERE id = $2 AND facility_id = $1
+		RETURNING `+inviteCols, facilityID, id, newTokenHash, expiresAt))
+	if err != nil {
+		return domain.Invite{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Invite{}, fmt.Errorf("commit: %w", err)
+	}
+	return inv, nil
+}
