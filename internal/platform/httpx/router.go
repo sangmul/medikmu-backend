@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
 )
 
@@ -27,7 +28,7 @@ func NewRouter(cfg config.Config, mounts ...Mount) http.Handler {
 	}
 
 	// CORS sits next to the mux so it can answer preflight (OPTIONS) requests the mux would reject with 405.
-	return chain(mux, recoverer, securityHeaders, requestLogger, CORS(cfg.CORSAllowedOrigins))
+	return chain(mux, recoverer, securityHeaders, requestLogger, clientIPContext(cfg.TrustProxy), CORS(cfg.CORSAllowedOrigins))
 }
 
 // securityHeaders sets headers that are safe for every response of a JSON API: browsers must not sniff
@@ -133,4 +134,13 @@ func requestLogger(next http.Handler) http.Handler {
 			"method", r.Method, "path", r.URL.Path,
 			"status", sw.status, "duration_ms", time.Since(start).Milliseconds())
 	})
+}
+
+// clientIPContext stores the caller's IP in the request context so audit entries can record it.
+func clientIPContext(trustProxy bool) middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(authctx.WithClientIP(r.Context(), ClientIP(r, trustProxy))))
+		})
+	}
 }

@@ -10,6 +10,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☐ `POST /devices` (FCM token), `GET /notifications`
 - ☑ Facilities and team (implemented: `internal/facilities`): `POST /facilities`, `GET|PUT /facilities/current`, `GET /team`, `DELETE /team/{userId}`, `GET|POST /invites`, `DELETE /invites/{id}`, `POST /invites/accept`
 - ☑ Facility profile (clinic class, pharmacy/hospital fields, documents, logo), `GET|PUT /facilities/current/settings`, invite-accept credentials, richer `GET /me` memberships
+- ☑ Audit log: `GET /audit-logs`, `GET /audit-logs/export`, `POST /audit-logs/events` (`internal/auditlog`); append-only enforced in the database
 - ☐ Team later: change a member's role, leave a facility
 
 ## Phase 2 — Core care
