@@ -250,7 +250,7 @@ func decodePayments(raw []byte) (domain.PaymentMethods, error) {
 
 func (s *Postgres) Members(ctx context.Context, facilityID string) ([]domain.Member, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT m.user_id, u.full_name, u.email, m.role, m.created_at
+		SELECT m.user_id, u.full_name, COALESCE(u.email, ''), m.role, m.created_at
 		FROM memberships m JOIN users u ON u.id = m.user_id
 		WHERE m.facility_id = $1
 		ORDER BY m.created_at, m.user_id`, facilityID)
@@ -409,7 +409,7 @@ func (s *Postgres) AcceptInvite(ctx context.Context, inviteID, userID string, at
 
 func (s *Postgres) UserEmail(ctx context.Context, userID string) (string, error) {
 	var email string
-	err := s.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&email)
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(email, '') FROM users WHERE id = $1`, userID).Scan(&email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", domain.ErrNotFound
 	}

@@ -23,12 +23,14 @@ type User struct {
 	ID    string
 	Email string
 	Phone string // optional
-	// PhoneVerified is true once the phone was confirmed by OTP (not built yet, so always false for now).
+	// PhoneVerified is true once the phone was confirmed by OTP.
 	PhoneVerified bool
 	// EmailVerified is true once the e-mail was confirmed by OTP. It does not block sign-in.
 	EmailVerified bool
-	PasswordHash  string
+	PasswordHash  string // empty for a phone-only account that has not set a password
 	FullName      string
+	AvatarFileID  string // empty when none
+	Locale        string // "id" or "en"
 	CreatedAt     time.Time
 }
 
@@ -66,6 +68,7 @@ type TokenPair struct {
 type Me struct {
 	User        User
 	Memberships []Membership
+	AvatarURL   string // short-lived download URL; empty when there is no avatar
 }
 
 // Sentinel errors. Handlers map these to HTTP statuses; messages never reveal which check failed.
@@ -83,6 +86,12 @@ var (
 	ErrOTPAttemptsExceeded  = errors.New("otp attempts exceeded")
 	ErrResetTokenInvalid    = errors.New("reset token invalid")
 	ErrEmailAlreadyVerified = errors.New("email already verified")
+
+	ErrRegistrationTokenInvalid = errors.New("registration token invalid")
+	ErrPhoneMissing             = errors.New("account has no phone")
+	ErrPhoneAlreadyVerified     = errors.New("phone already verified")
+	ErrSMSUnavailable           = errors.New("sms unavailable")
+	ErrFileNotFound             = errors.New("file not found")
 )
 
 // RateLimitError means the caller must wait. Code is the stable API error code
@@ -100,6 +109,11 @@ const (
 	PurposeEmailVerification = "email_verification"
 	PurposeEmailChange       = "email_change"
 	PurposeResetToken        = "reset_token" // single-use token issued after a password_reset OTP
+
+	PurposePhoneSignIn       = "phone_sign_in"
+	PurposePhoneReset        = "phone_reset"
+	PurposePhoneVerification = "phone_verification"
+	PurposeRegistrationToken = "registration_token" // single-use token that lets a verified new phone create an account
 )
 
 // OTP is a stored one-time code (or reset token). Only keyed hashes are persisted.
@@ -113,6 +127,7 @@ type OTP struct {
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
 	CreatedAt  time.Time
+	IP         string // requester address, for the per-IP hourly limit
 }
 
 // Auth event kinds.
@@ -229,4 +244,34 @@ func LockDuration(failures int) time.Duration {
 	}
 	exp := min(failures-LockoutAfter, 10)
 	return min(time.Minute<<exp, 15*time.Minute)
+}
+
+// PhoneStore is the optional port for phone sign-in, registration and verification. The Postgres store and
+// authtest.MemStore implement it; the service refuses the phone features when the store does not.
+type PhoneStore interface {
+	// UserByPhone finds the account holding any of the candidate spellings of one number. ErrNotFound.
+	UserByPhone(ctx context.Context, candidates []string) (User, error)
+	// CreatePhoneUser creates an account with no e-mail and no password; the phone is stored verified.
+	// ErrPhoneTaken.
+	CreatePhoneUser(ctx context.Context, u User, at time.Time) (User, error)
+	// ReleasePhone clears the phone of an account that holds it unverified. It reports whether one was released.
+	ReleasePhone(ctx context.Context, candidates []string) (bool, error)
+	// MarkPhoneVerified sets phone_verified_at. ErrNotFound.
+	MarkPhoneVerified(ctx context.Context, userID string, at time.Time) error
+	// OTPByID returns an unconsumed code by ID. ErrNotFound.
+	OTPByID(ctx context.Context, id string) (OTP, error)
+	// CountOTPsByIPSince counts codes of the given purposes requested from ip since t.
+	CountOTPsByIPSince(ctx context.Context, purposes []string, ip string, since time.Time) (int, error)
+	// SetAvatar sets (fileID) or clears ("") the avatar.
+	SetAvatar(ctx context.Context, userID, fileID string) error
+	// SetLocale sets "id" or "en".
+	SetLocale(ctx context.Context, userID, locale string) error
+}
+
+// AvatarFiles checks and links an uploaded file as the avatar, and builds download URLs.
+type AvatarFiles interface {
+	// Attach links the file to the user as their avatar. ErrFileNotFound when the caller does not own it.
+	Attach(ctx context.Context, userID, fileID string) error
+	// URL returns a download URL for the avatar file.
+	URL(ctx context.Context, userID, fileID string) (string, error)
 }

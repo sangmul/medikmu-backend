@@ -5,7 +5,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 ## Phase 1 — Foundation
 - ☑ `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/switch-facility`, `GET /me` (implemented: `internal/auth`)
 - ☑ Account recovery (e-mail): `POST /auth/forgot-password`, `/auth/verify-otp`, `/auth/reset-password`, `/auth/change-password`, `/auth/email-verification/send`, `POST /me/email/change-request`, per-account login throttling (Postgres), `POST /invites/{id}/resend` and e-mailed invites (`internal/platform/mailer`)
-- ☐ SMS/WhatsApp OTP (phone sign-in; see the patient app auth issue), per-IP limiter on Redis
+- ☑ Phone auth (`internal/auth`): `POST /auth/otp/request`, `/auth/otp/verify`, `/auth/register-phone`, phone forgot-password, `POST /me/phone/verify`, per-phone and per-IP OTP limits in Postgres; `POST /auth/bpjs` reserved (501)
+- ☐ A real SMS/WhatsApp provider (`internal/platform/sms` has only the development console sender, so production answers 503 `sms_unavailable`), passkeys, per-IP limiter on Redis for the other endpoints
 - ☑ Files (implemented: `internal/files`, ADR 0006): `POST /files`, `POST /files/{id}/complete`, `GET|DELETE /files/{id}`
 - ☐ `POST /devices` (FCM token), `GET /notifications`
 - ☑ Facilities and team (implemented: `internal/facilities`): `POST /facilities`, `GET|PUT /facilities/current`, `GET /team`, `DELETE /team/{userId}`, `GET|POST /invites`, `DELETE /invites/{id}`, `POST /invites/accept`
@@ -31,7 +32,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☐ Labs: `GET|POST /lab-orders`, `GET /lab-results/{id}`, report PDF
 
 ## Phase 3 — Patient app
-- ☑ `PUT /me/profile` (name, phone; `phone_verified` stays false until OTP exists)
+- ☑ `PUT /me/profile` (name, phone, avatar, language; `phone_verified` resets when the phone changes and is set by `/me/phone/verify`)
 - ☑ Family members (implemented: `internal/family`): `GET|POST /family-members`, `GET|PUT|DELETE /family-members/{id}`, `PUT /family-members/{id}/nik`
 - ☐ `/me/records`, `/me/lab-results`, `/me/prescriptions`, `/me/vitals`, `/me/medications` (need the records, labs and prescriptions modules)
 - ☐ Link a family member to a facility's patient record (`patients.user_id` is ready), BPJS card active status (needs BPJS integration)

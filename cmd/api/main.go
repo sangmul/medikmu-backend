@@ -19,6 +19,7 @@ import (
 	auditloghttp "github.com/sangmul/medikmu-backend/internal/auditlog/http"
 	auditlogservice "github.com/sangmul/medikmu-backend/internal/auditlog/service"
 	auditlogstore "github.com/sangmul/medikmu-backend/internal/auditlog/store"
+	authdomain "github.com/sangmul/medikmu-backend/internal/auth/domain"
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
@@ -49,6 +50,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
+	"github.com/sangmul/medikmu-backend/internal/platform/sms"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
 	settingshttp "github.com/sangmul/medikmu-backend/internal/settings/http"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
@@ -119,6 +121,8 @@ func run() error {
 		Audit:      auditor,
 		TOTPKey:    totpKey,
 		Notifier:   securityNotices{notifSvc},
+		SMS:        smsSender(cfg),
+		Avatars:    avatarFiles{filesSvc},
 	})
 	if err != nil {
 		return err
@@ -240,6 +244,46 @@ func mapFileErr(err error) error {
 		return facilitiesdomain.ErrFileNotFound
 	}
 	return err
+}
+
+// smsSender returns the SMS provider. None is chosen yet: development prints codes to the console, every other
+// environment has no sender, so phone OTP answers 503 sms_unavailable instead of pretending to send.
+func smsSender(cfg config.Config) sms.Sender {
+	if cfg.Env == "development" {
+		return sms.Log{LogBody: true}
+	}
+	return nil
+}
+
+// avatarFiles adapts the files service to the auth module's AvatarFiles port.
+type avatarFiles struct{ svc *filesservice.Service }
+
+func (a avatarFiles) Attach(ctx context.Context, userID, fileID string) error {
+	who := authctx.Principal{UserID: userID}
+	d, err := a.svc.Get(ctx, who, fileID, "inline")
+	if err != nil {
+		if errors.Is(err, filesdomain.ErrNotFound) || errors.Is(err, filesdomain.ErrNotReady) {
+			return authdomain.ErrFileNotFound
+		}
+		return err
+	}
+	if d.File.OwnerUserID != userID || d.File.Purpose != filesdomain.PurposeAvatar {
+		return authdomain.ErrFileNotFound
+	}
+	if d.File.AttachedToType == "avatar" && d.File.AttachedToID == userID {
+		return nil // the same picture again
+	}
+	if err := a.svc.Attach(ctx, userID, fileID, "avatar", userID); err != nil {
+		if errors.Is(err, filesdomain.ErrNotFound) || errors.Is(err, filesdomain.ErrAlreadyAttached) || errors.Is(err, filesdomain.ErrNotAttachableNow) {
+			return authdomain.ErrFileNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (a avatarFiles) URL(ctx context.Context, userID, fileID string) (string, error) {
+	return a.svc.DownloadURL(ctx, authctx.Principal{UserID: userID}, fileID)
 }
 
 // settingsFiles adapts the files service to the port the settings module declares (the practitioner photo).

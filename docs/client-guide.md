@@ -22,6 +22,8 @@ and `switch-facility`.
 | `POST /auth/refresh` | Returns a **new pair**. The old refresh token stops working immediately. |
 | `POST /auth/logout` | Revokes the whole session. Idempotent. |
 | `POST /auth/switch-facility` | Moves the session into a facility you belong to (see below). |
+| `POST /auth/otp/request`, `/auth/otp/verify`, `/auth/register-phone` | Phone sign-in and sign-up (see "Phone sign-in" below). |
+| `POST /auth/bpjs` | Reserved: always 501 `not_implemented`. |
 
 ### Refresh without logging users out (read this)
 Refresh tokens rotate. If a refresh token that was **already used** is presented again, the server assumes it was
@@ -170,16 +172,39 @@ Pass `next_cursor` back unchanged; stop when it is `null`. `limit` is 1–100 (d
 - Searching patients (`?q=`) matches name, MRN prefix and phone digits.
 
 ## Not built yet (do not depend on it)
- push notifications, appointments and booking,
+ an SMS provider outside development, passkeys and BPJS sign-in, appointments and booking,
 `Idempotency-Key`, and BPJS card activity status. See [endpoints-roadmap.md](endpoints-roadmap.md).
 
-## Account recovery (all e-mail based)
+## Phone sign-in (patient app)
+SMS codes need a provider, and none is chosen yet. **Only development has the console fake** (`APP_ENV=development` prints the code to the API
+log); everywhere else `otp/request` answers 503 `sms_unavailable`, so keep e-mail sign-in as the fallback.
+1. `POST /auth/otp/request {phone, purpose:"sign_in"}` (always 202, same answer for a registered or unknown number) returns `{sent, otp_id, expires_in: 300,
+   resend_after: 60, channel:"sms"}`. Any spelling works (`0812...`, `62812...`, `+62812...`). Limits: 60 s per phone, 5/hour per phone, 20/hour per IP
+   (429 `rate_limited`, wait `Retry-After`).
+2. `POST /auth/otp/verify {otp_id, code}`:
+   - registered phone: tokens with `is_new_account:false` (or the 2FA challenge, if the account has two-step verification: finish with `/auth/login/2fa`);
+   - unknown phone: `{is_new_account:true, registration_token, expires_in: 900, phone}`, then `POST /auth/register-phone {registration_token, full_name,
+     consent:true, email?}` (201, tokens). The account has no password (`GET /me` shows `has_password:false`, `email:null`); the user can set one with
+     `POST /auth/change-password {new_password}` (no `current_password` needed while there is none).
+   - wrong, expired or used code: 400 `otp_invalid`; 5 wrong tries: 429 `otp_attempts_exceeded` (request a new code).
+3. Forgot password by phone: `POST /auth/forgot-password {phone}` (or `otp/request` with `purpose:"reset_password"`), then `otp/verify` returns a
+   `reset_token` for `POST /auth/reset-password`. Only an account whose phone is **verified** gets a code.
+4. Verify the profile phone: `POST /me/phone/verify` (bearer; 409 `phone_missing` / `phone_already_verified`), then `otp/verify` **with the bearer token**
+   returns `{phone_verified:true}`. Changing the phone in `PUT /me/profile` resets the verification.
+5. A number typed into a profile but never verified does not block sign-up: whoever verifies it by SMS owns it and the unverified claim is cleared.
+
+`PUT /me/profile` also takes `avatar_file_id` (omit keeps, `null` removes, otherwise an uploaded `avatar` file of yours; 404 `file_not_found`) and
+`locale` (`id` or `en`). `GET /me` returns `avatar_url` (a short-lived signed URL: do not store it), `locale`, `has_password` and `created_at`.
+Family members show `bpjs.active` and `bpjs.checked_at` (null until BPJS is integrated), `avatar_file_id`/`avatar_url` (null) and `patient_links_count` (0).
+
+## Account recovery (e-mail)
 - Forgot password: `POST /auth/forgot-password {email}` (always 202) -> `POST /auth/verify-otp {purpose:"password_reset", email, code}` returns a
   `reset_token` -> `POST /auth/reset-password {reset_token, new_password}` (204; all sessions are revoked, sign in again).
 - Signed in: `POST /auth/change-password` (other sessions are revoked, this one stays), `POST /auth/email-verification/send` then
   `POST /auth/verify-otp {purpose:"email_verification", code}`, `POST /me/email/change-request` then `verify-otp {purpose:"email_change", code}`.
 - `GET /me` returns `email_verified`. An unverified e-mail does not block sign-in.
 - In development `MAIL_DRIVER=log` prints the mail (including the code) to the API log.
+- Passwords stay at least 12 characters on every path (the mobile form must enforce 12, not 8).
 
 ## Files
 1. `POST /files` `{purpose, file_name, content_type, size_bytes, sha256}` returns `upload {method, url, headers}`.

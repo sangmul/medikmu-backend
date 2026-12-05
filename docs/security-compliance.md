@@ -59,6 +59,13 @@ may need to integrate with **SatuSehat**. The web app already models these areas
   user id) and never returned after setup. Backup codes and challenge / device tokens are stored hashed. Wrong second-factor codes share the login
   throttle. **Losing or changing `TOTP_ENC_KEY` makes every enrolled secret unreadable**; there is no key rotation yet, and recovering a locked-out
   user is a manual operation (delete their `user_totp` row after verifying their identity), never an API that bypasses 2FA.
+- **Phone OTP and sign-up by phone.** Codes are 6 digits, HMAC-hashed with a key derived from the JWT secret, valid 5 minutes, one active code per phone and
+  purpose, 5 wrong tries burn the code. Counters are kept in Postgres (`otp_codes`, no Redis): 60 s between codes and 5 per hour per phone and purpose,
+  20 per hour per IP (the IP is stored with each code row and swept with it). Unknown phones get a stored (never sent) code, so answers, limits and timing
+  do not reveal registered numbers; a reset code is sent only to a verified phone. OTP sign-in never skips two-step verification (it returns the challenge).
+  The registration token is single use, valid 15 minutes, stored hashed. Phone-only accounts have no e-mail and no password hash; consent to the terms and
+  privacy policy is recorded in `users.consent_at`. **There is no SMS provider yet:** only development prints codes (APP_ENV=development); other environments
+  answer 503 `sms_unavailable`. Choosing one needs a data-processing review (the number and the code transit the provider) before it is wired in.
 - **Remembered devices** (`device_token`, 30 days) skip only the second step, not the password. They are removed when 2FA is turned off.
 - **Sign-in activity** (`auth_events`) is deleted after 12 months by an hourly sweeper; sessions have no GeoIP location.
 - **Licence numbers and integrations** (settings module). Licence numbers (STR, SIP, STRA, SIPA) are identifiers, not secrets, but audit rows and

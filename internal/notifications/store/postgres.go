@@ -321,7 +321,7 @@ func (p *Postgres) RemoveToken(ctx context.Context, token string) error {
 // RecipientEmail implements domain.Store.
 func (p *Postgres) RecipientEmail(ctx context.Context, userID string) (string, error) {
 	var email string
-	err := p.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&email)
+	err := p.pool.QueryRow(ctx, `SELECT COALESCE(email, '') FROM users WHERE id = $1`, userID).Scan(&email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

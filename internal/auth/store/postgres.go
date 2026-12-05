@@ -19,7 +19,10 @@ type Postgres struct {
 	pool *pgxpool.Pool
 }
 
-var _ domain.Store = (*Postgres)(nil)
+var (
+	_ domain.Store      = (*Postgres)(nil)
+	_ domain.PhoneStore = (*Postgres)(nil)
+)
 
 // New returns a Postgres-backed store.
 func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
@@ -64,7 +67,10 @@ func (p *Postgres) UserByID(ctx context.Context, id string) (domain.User, error)
 	return p.scanUser(p.pool.QueryRow(ctx, userSelect+` WHERE id = $1`, id))
 }
 
-const userSelect = `SELECT id, email, COALESCE(phone, ''), (phone_verified_at IS NOT NULL), (email_verified_at IS NOT NULL), password_hash, full_name, created_at FROM users`
+const userCols = `id, COALESCE(email, ''), COALESCE(phone, ''), (phone_verified_at IS NOT NULL), (email_verified_at IS NOT NULL),
+	COALESCE(password_hash, ''), full_name, COALESCE(avatar_file_id::text, ''), locale, created_at`
+
+const userSelect = `SELECT ` + userCols + ` FROM users`
 
 // UpdateProfile changes the name and phone. Changing the phone clears its verification.
 func (p *Postgres) UpdateProfile(ctx context.Context, userID, fullName, phone string) (domain.User, error) {
@@ -77,7 +83,7 @@ func (p *Postgres) UpdateProfile(ctx context.Context, userID, fullName, phone st
 			phone_verified_at = CASE WHEN phone IS DISTINCT FROM $3 THEN NULL ELSE phone_verified_at END,
 			phone = $3
 		WHERE id = $1
-		RETURNING id, email, COALESCE(phone, ''), (phone_verified_at IS NOT NULL), (email_verified_at IS NOT NULL), password_hash, full_name, created_at`,
+		RETURNING `+userCols,
 		userID, fullName, phoneArg))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == phoneConstraint {
@@ -88,7 +94,7 @@ func (p *Postgres) UpdateProfile(ctx context.Context, userID, fullName, phone st
 
 func (p *Postgres) scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
-	err := row.Scan(&u.ID, &u.Email, &u.Phone, &u.PhoneVerified, &u.EmailVerified, &u.PasswordHash, &u.FullName, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.Phone, &u.PhoneVerified, &u.EmailVerified, &u.PasswordHash, &u.FullName, &u.AvatarFileID, &u.Locale, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, domain.ErrNotFound
 	}
@@ -249,9 +255,9 @@ func (p *Postgres) CreateOTP(ctx context.Context, o domain.OTP, at time.Time) (d
 		return domain.OTP{}, fmt.Errorf("invalidate old otp: %w", err)
 	}
 	created, err := scanOTP(tx.QueryRow(ctx, `
-		INSERT INTO otp_codes (user_id, purpose, target, code_hash, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+otpCols,
-		user, o.Purpose, o.Target, o.CodeHash, o.ExpiresAt, at))
+		INSERT INTO otp_codes (user_id, purpose, target, code_hash, expires_at, created_at, ip)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+otpCols,
+		user, o.Purpose, o.Target, o.CodeHash, o.ExpiresAt, at, o.IP))
 	if err != nil {
 		return domain.OTP{}, err
 	}
@@ -361,6 +367,87 @@ func (p *Postgres) InsertAuthEvent(ctx context.Context, e domain.AuthEvent) erro
 		VALUES ($1, $2, $3, $4, $5, $6)`, user, e.EmailHash, e.Kind, e.IP, e.UserAgent, e.At)
 	if err != nil {
 		return fmt.Errorf("insert auth event: %w", err)
+	}
+	return nil
+}
+
+// --- phone sign-in, registration and verification (domain.PhoneStore) ---
+
+func (p *Postgres) UserByPhone(ctx context.Context, candidates []string) (domain.User, error) {
+	return p.scanUser(p.pool.QueryRow(ctx, userSelect+` WHERE phone = ANY($1) ORDER BY (phone_verified_at IS NOT NULL) DESC LIMIT 1`, candidates))
+}
+
+func (p *Postgres) CreatePhoneUser(ctx context.Context, u domain.User, at time.Time) (domain.User, error) {
+	err := p.pool.QueryRow(ctx, `
+		INSERT INTO users (phone, phone_verified_at, full_name, locale, consent_at, email)
+		VALUES ($1, $2, $3, 'id', $2, NULLIF($4, ''))
+		RETURNING id, created_at`, u.Phone, at, u.FullName, u.Email).Scan(&u.ID, &u.CreatedAt)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+		switch pgErr.ConstraintName {
+		case phoneConstraint:
+			return domain.User{}, domain.ErrPhoneTaken
+		case emailConstraint:
+			return domain.User{}, domain.ErrEmailTaken
+		}
+	}
+	if err != nil {
+		return domain.User{}, fmt.Errorf("insert phone user: %w", err)
+	}
+	u.PhoneVerified, u.Locale = true, "id"
+	return u, nil
+}
+
+func (p *Postgres) ReleasePhone(ctx context.Context, candidates []string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE users SET phone = NULL WHERE phone = ANY($1) AND phone_verified_at IS NULL`, candidates)
+	if err != nil {
+		return false, fmt.Errorf("release phone: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+func (p *Postgres) MarkPhoneVerified(ctx context.Context, userID string, at time.Time) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE users SET phone_verified_at = COALESCE(phone_verified_at, $2) WHERE id = $1 AND phone IS NOT NULL`, userID, at)
+	if err != nil {
+		return fmt.Errorf("mark phone verified: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (p *Postgres) OTPByID(ctx context.Context, id string) (domain.OTP, error) {
+	return scanOTP(p.pool.QueryRow(ctx, `SELECT `+otpCols+` FROM otp_codes WHERE id::text = $1 AND consumed_at IS NULL`, id))
+}
+
+func (p *Postgres) CountOTPsByIPSince(ctx context.Context, purposes []string, ip string, since time.Time) (int, error) {
+	if ip == "" {
+		return 0, nil
+	}
+	var n int
+	err := p.pool.QueryRow(ctx,
+		`SELECT count(*) FROM otp_codes WHERE ip = $1 AND purpose = ANY($2) AND created_at >= $3`, ip, purposes, since).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count otps by ip: %w", err)
+	}
+	return n, nil
+}
+
+func (p *Postgres) SetAvatar(ctx context.Context, userID, fileID string) error {
+	var f *string
+	if fileID != "" {
+		f = &fileID
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE users SET avatar_file_id = $2 WHERE id = $1`, userID, f); err != nil {
+		return fmt.Errorf("set avatar: %w", err)
+	}
+	return nil
+}
+
+func (p *Postgres) SetLocale(ctx context.Context, userID, locale string) error {
+	if _, err := p.pool.Exec(ctx, `UPDATE users SET locale = $2 WHERE id = $1`, userID, locale); err != nil {
+		return fmt.Errorf("set locale: %w", err)
 	}
 	return nil
 }
