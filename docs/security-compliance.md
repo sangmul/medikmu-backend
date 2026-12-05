@@ -16,7 +16,7 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - Authorization (role + facility, or account ownership) enforced in the service layer; tenant isolation tested at the service,
   HTTP and Postgres levels. Another tenant's data is a 404, never a 403.
 - Audit log for patient reads and writes and for facility/team/invite changes (`audit_logs`); reads of patient data are
-  fail-closed. Audit entries contain IDs only, never names, emails, search text or tokens. Admins read the feed at `GET /audit-logs` (names are resolved at read time); client-originated events accept only allowlisted actions and metadata keys.
+  fail-closed. Audit entries contain IDs only, never names, emails, search text or tokens. Push payloads (FCM) carry a static title, the kind and a notification id only; no names, diagnoses or values. Device tokens are never logged. Admins read the feed at `GET /audit-logs` (names are resolved at read time); client-originated events accept only allowlisted actions and metadata keys.
 - Invite tokens: 256-bit, one-time, stored hashed, 7-day expiry, bound to the invited email, atomic single use, and every
   failure looks the same.
 - Rate limiting of login, register and refresh per client IP (in-memory; see limitations).

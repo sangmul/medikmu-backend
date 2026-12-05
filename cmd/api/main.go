@@ -5,10 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	facilitieshttp "github.com/sangmul/medikmu-backend/internal/facilities/http"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
 	facilitiesstore "github.com/sangmul/medikmu-backend/internal/facilities/store"
+	familydomain "github.com/sangmul/medikmu-backend/internal/family/domain"
 	familyhttp "github.com/sangmul/medikmu-backend/internal/family/http"
 	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
 	familystore "github.com/sangmul/medikmu-backend/internal/family/store"
@@ -30,6 +33,10 @@ import (
 	fileshttp "github.com/sangmul/medikmu-backend/internal/files/http"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
+	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
+	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
+	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
+	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -40,6 +47,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
+	"github.com/sangmul/medikmu-backend/internal/platform/push"
 )
 
 func main() {
@@ -96,9 +104,18 @@ func run() error {
 	auditor := audit.NewPostgres(pool)
 	filesSvc := filesservice.New(filesstore.New(pool), objects, auditor, filesservice.WithTTLs(cfg.FilesUploadTTL, cfg.FilesURLTTL))
 	go sweepFiles(ctx, filesSvc)
+	familySvc := familyservice.New(familystore.New(pool))
+	pusher, err := newPushSender(cfg)
+	if err != nil {
+		return err
+	}
+	notifSvc := notificationsservice.New(notificationsstore.New(pool), notificationsservice.WithPush(pusher), notificationsservice.WithMailer(mail),
+		notificationsservice.WithFamily(familyMembers{familySvc}), notificationsservice.WithResolver(familyMembers{familySvc}))
+	go notifSvc.Run(ctx, 2)
+	go purgeNotifications(ctx, notifSvc)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
-		familyhttp.New(familyservice.New(familystore.New(pool)), authSvc.VerifyAccessToken).Mount,
+		familyhttp.New(familySvc, authSvc.VerifyAccessToken).Mount,
 		facilitieshttp.New(
 			facilitiesservice.New(facilitiesstore.New(pool), auditor, facilitiesservice.WithMailer(mail, cfg.WebBaseURL), facilitiesservice.WithFiles(facilityFiles{filesSvc})),
 			authSvc.VerifyAccessToken,
@@ -113,6 +130,7 @@ func run() error {
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
+	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
 		auditloghttp.WithEventLimiter(httpx.NewLimiter(60, 30))).Mount)
 	mounts = append(mounts, fileshttp.New(filesSvc, authSvc.VerifyAccessToken).Mount)
@@ -207,3 +225,63 @@ func mapFileErr(err error) error {
 	}
 	return err
 }
+
+// newPushSender returns the FCM sender, or a no-op when no credentials are configured.
+func newPushSender(cfg config.Config) (push.Sender, error) {
+	raw := strings.TrimSpace(cfg.FCMCredentials)
+	if raw == "" {
+		slog.Info("push notifications disabled: FCM_CREDENTIALS_JSON is not set")
+		return push.Noop{}, nil
+	}
+	if !strings.HasPrefix(raw, "{") {
+		b, err := os.ReadFile(raw) // #nosec G304 -- operator-supplied path from the environment
+		if err != nil {
+			return nil, fmt.Errorf("read FCM credentials file: %w", err)
+		}
+		raw = string(b)
+	}
+	return push.NewFCM([]byte(raw), nil)
+}
+
+// purgeNotifications removes notifications past the retention period once an hour until ctx ends.
+func purgeNotifications(ctx context.Context, svc *notificationsservice.Service) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := svc.Purge(ctx); err != nil {
+				slog.Error("notification purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("notification purge removed expired notifications", "count", n)
+			}
+		}
+	}
+}
+
+// familyMembers adapts the family service to the ports the notifications module declares.
+type familyMembers struct{ svc *familyservice.Service }
+
+func (f familyMembers) CheckMember(ctx context.Context, userID, id string) error {
+	if _, err := f.svc.Get(ctx, authctx.Principal{UserID: userID}, id); err != nil {
+		if errors.Is(err, familydomain.ErrNotFound) {
+			return notificationsdomain.ErrFamilyMemberNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (f familyMembers) FamilyMemberName(ctx context.Context, userID, id string) (string, bool) {
+	m, err := f.svc.Get(ctx, authctx.Principal{UserID: userID}, id)
+	if err != nil {
+		return "", false
+	}
+	return m.FullName, true
+}
+
+// PatientName is not wired: reading a patient's name is an audited read, which a notification list must not trigger.
+// Staff notification details therefore stay generic until the producers (labs, messages) provide a safe lookup.
+func (f familyMembers) PatientName(context.Context, string, string) (string, bool) { return "", false }

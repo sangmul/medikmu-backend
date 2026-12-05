@@ -73,6 +73,22 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 - `POST /audit-logs/events` (any staff role) records browser-only actions: `report.export`, `document.print`, `receipt.print`, `record.print`,
   `bill.receipt.print`, `audit.export`. Only the metadata keys listed in the spec are accepted (scalars, no spaces in text). Actor, role, facility and IP come from the token.
 
+## Notifications, preferences and devices
+One set of endpoints for both apps; the **shape follows the token context** (facility context = web staff, personal context = patient app).
+- `GET /notifications?unread=&category=&limit=&cursor=`: staff get `{kind, title, detail, link{path,resource_type,resource_id}, read}`, patients get
+  `{category, title, body, family_member_id, target{type,id}, read_at}`. Both return `unread_count`. Text is rendered when you read it (names are
+  never stored in the notification). Entries older than 90 days disappear. A user removed from a facility stops seeing its notifications at once.
+- `POST /notifications/read` with `{"ids":[...]}` or `{"all":true}` (not both) returns `{updated, unread_count}`; repeating it is harmless.
+- `GET|PUT /me/notification-preferences`: staff = four toggles (`appointment_requests`, `abnormal_labs`, `messages`, `daily_summary`); patients =
+  `channels`, `categories`, `quiet_hours` (device timezone). PUT is a full replace. `categories.system.push` cannot be false (422 `category_required`).
+  Security alerts are always on. `sms` and `daily_summary` are stored but nothing is sent yet.
+- `POST /devices` `{platform, token|fcm_token, device_id?, device_name?, timezone?...}` (201 new, 200 refreshed); a token that shows up under another
+  account moves to the caller. `DELETE /devices/{id}` takes the registration id or your `device_id`, is always 204, and is called on sign-out.
+- Push payloads carry only a generic title and `kind` + `notification_id`; fetch the details with `GET /notifications`.
+- `GET /me/home?family_member_id=` (patient context): 404 `family_member_not_found` for someone else's member. Visits, attention cards and lab counts
+  are empty/zero until those modules exist; `has_unread_notifications` is real.
+- Errors on these endpoints use `validation_failed` (422) like the rest of the API.
+
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:
 ```json

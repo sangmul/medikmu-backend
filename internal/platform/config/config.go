@@ -52,6 +52,9 @@ type Config struct {
 	SMTPPort   string
 	SMTPUser   string
 	SMTPPass   string
+
+	// FCMCredentials is the Firebase service-account JSON itself, or a path to it. Empty: push is a no-op.
+	FCMCredentials string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -115,6 +118,7 @@ func Load() (Config, error) {
 	cfg.MailFrom = get("MAIL_FROM", "Medikmu <no-reply@medikmu.local>")
 	cfg.SMTPHost, cfg.SMTPPort = get("SMTP_HOST", ""), get("SMTP_PORT", "587")
 	cfg.SMTPUser, cfg.SMTPPass = get("SMTP_USER", ""), get("SMTP_PASS", "")
+	cfg.FCMCredentials = get("FCM_CREDENTIALS_JSON", "")
 	switch cfg.MailDriver {
 	case "log":
 	case "smtp":

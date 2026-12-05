@@ -11,6 +11,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Facilities and team (implemented: `internal/facilities`): `POST /facilities`, `GET|PUT /facilities/current`, `GET /team`, `DELETE /team/{userId}`, `GET|POST /invites`, `DELETE /invites/{id}`, `POST /invites/accept`
 - ☑ Facility profile (clinic class, pharmacy/hospital fields, documents, logo), `GET|PUT /facilities/current/settings`, invite-accept credentials, richer `GET /me` memberships
 - ☑ Audit log: `GET /audit-logs`, `GET /audit-logs/export`, `POST /audit-logs/events` (`internal/auditlog`); append-only enforced in the database
+- ☑ Notifications (`internal/notifications`): in-app list, mark read, preferences (staff and patient), devices, `/me/home` shell, FCM push (no-op without credentials), `Notify` for producer modules
+- ☐ Notifications later: daily-summary e-mail (needs the schedule module), SMS, real `/me/home` sources, patient names in staff details, WebSocket
 - ☐ Team later: change a member's role, leave a facility
 
 ## Phase 2 — Core care
