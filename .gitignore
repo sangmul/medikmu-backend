@@ -20,3 +20,6 @@ coverage.*
 # Claude Code: worktrees and local settings are per-developer
 .claude/worktrees/
 .claude/settings.local.json
+
+# Local file storage (STORAGE_DRIVER=local)
+/data/

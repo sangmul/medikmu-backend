@@ -22,6 +22,7 @@ tags:
   - name: facilities
   - name: team
   - name: family
+  - name: files
 paths:
   /auth/register:
     post:
@@ -783,6 +784,128 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /files:
+    post:
+      tags: [files]
+      operationId: declareFile
+      summary: Declare a file and get a signed upload URL
+      description: |
+        Step 1 of 3: declare, PUT the bytes to `upload.url` with exactly `upload.headers`, then call `/files/{id}/complete`.
+        The bytes never pass through the API. Limits per `purpose` (type, size) are enforced here and re-checked on complete:
+        `permit_document` pdf/jpeg/png 10 MiB; `facility_logo`, `practitioner_photo` jpeg/png/webp 2 MiB; `avatar` jpeg/png/webp 5 MiB;
+        `chat_attachment` jpeg/png/webp/pdf 10 MiB; `medical_document`, `lab_report`, `lab_result`, `sketch`, `report_pdf` pdf/jpeg/png 20 MiB.
+        60 declarations per minute per user. Before a facility exists (registration) files belong to the user; `POST /facilities`
+        takes `file_ids` to attach them.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileDeclareRequest"
+      responses:
+        "201":
+          description: Declared (status pending)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/File"
+        "401":
+          $ref: "#/components/responses/Error"
+        "413":
+          description: File larger than the purpose allows (`file_too_large`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "415":
+          description: Content type not allowed for the purpose (`unsupported_media_type`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /files/{id}/complete:
+    post:
+      tags: [files]
+      operationId: completeFile
+      summary: Confirm the upload and mark the file ready
+      description: |
+        The uploader only. The server checks that the object exists with the declared size and type and that its leading
+        bytes match the type (PDF, JPEG, PNG, WebP). A mismatch deletes the object (422 `file_mismatch`). Not uploaded yet:
+        409 `file_not_uploaded`. Idempotent. The checksum is enforced by the storage service during the PUT.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/File"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /files/{id}:
+    get:
+      tags: [files]
+      operationId: getFile
+      summary: File metadata and a short-lived download URL
+      description: |
+        The uploader always; members of the owning facility for logos and photos, facility admins for permit documents; for
+        files attached to a record, whoever may read that record. Anything else is 404 `file_not_found`, never 403.
+        The URL is valid 5 minutes. Downloading medical purposes writes an `audit_logs` row (IDs only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+        - name: disposition
+          in: query
+          schema: { type: string, enum: [inline, attachment], default: inline }
+      responses:
+        "200":
+          description: Metadata with `download`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/File"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Delete a file
+      description: |
+        The uploader (an unattached file, or an avatar), or a facility admin for the facility's own files.
+        Files attached to a record or used as a facility permit document: 409 `file_in_use`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/FileId"
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
   /invites:
     get:
       tags: [team]
@@ -946,6 +1069,11 @@ components:
         replays the original response; same key with a different body returns 422 `idempotency_conflict`; a request
         still running returns 409 `request_in_progress`.
       schema: { type: string, maxLength: 64 }
+    FileId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     Limit:
       name: limit
       in: query
@@ -1085,6 +1213,44 @@ components:
       properties:
         new_email: { type: string, format: email }
         password: { type: string }
+    FileDeclareRequest:
+      type: object
+      required: [purpose, file_name, content_type, size_bytes, sha256]
+      properties:
+        purpose:
+          type: string
+          enum: [permit_document, facility_logo, practitioner_photo, lab_result, sketch, report_pdf, avatar, chat_attachment, medical_document, lab_report]
+        file_name: { type: string, maxLength: 200 }
+        content_type: { type: string, example: application/pdf }
+        size_bytes: { type: integer, format: int64, minimum: 1 }
+        sha256: { type: string, description: Lowercase hex SHA-256 of the content, pattern: "^[0-9a-f]{64}$" }
+    FileUpload:
+      type: object
+      required: [method, url, headers, expires_at]
+      properties:
+        method: { type: string, example: PUT }
+        url: { type: string }
+        headers: { type: object, additionalProperties: { type: string }, description: Send exactly these headers }
+        expires_at: { type: string, format: date-time }
+    FileDownload:
+      type: object
+      required: [url, expires_at]
+      properties:
+        url: { type: string }
+        expires_at: { type: string, format: date-time }
+    File:
+      type: object
+      required: [id, purpose, file_name, content_type, size_bytes, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        purpose: { type: string }
+        file_name: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, ready] }
+        upload: { $ref: "#/components/schemas/FileUpload" }
+        download: { $ref: "#/components/schemas/FileDownload" }
+        created_at: { type: string, format: date-time }
     Role:
       type: string
       enum: [admin, doctor, nurse, pharmacist, finance, staff]

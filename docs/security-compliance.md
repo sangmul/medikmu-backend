@@ -34,8 +34,12 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - Auth events (`auth_events`: sign in, failed sign in, password change/reset, e-mail change) store IP and user agent, and only a hash of the
   e-mail for unknown users. E-mail bodies, codes and tokens are never logged; the dev `log` mailer prints bodies only when `APP_ENV=development`
   and production refuses `MAIL_DRIVER=log`.
+- Files: signed URLs valid 5 minutes, no public bucket, random object keys, per-purpose type/size limits enforced on declare and re-checked
+  (size, type, magic bytes) on complete, upload bound to a SHA-256 and content type, other users' files answer 404, medical downloads are
+  audited (IDs only) and fail closed, file names and URLs are not logged, abandoned uploads are swept hourly. See ADR 0006.
 
 ### Planned (not done yet; do not assume they exist)
+- **Malware scanning of uploads** (the `quarantined` status is only a hook) and image resizing/dimension checks.
 - **HTTPS and HSTS.** Production Caddy terminates TLS but HSTS is not configured; ngrok terminates TLS in development.
 - **Per-IP rate limiting is in memory** (one process). Per-account throttling is in Postgres and survives restarts; move the per-IP limiter to Redis before running several instances.
 - **Tamper-resistant audit log** (append-only enforced by the database) and retention rules.

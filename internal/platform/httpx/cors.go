@@ -7,7 +7,7 @@ import (
 
 // corsAllowedHeaders includes ngrok-skip-browser-warning: ngrok's free tier shows an interstitial page to
 // browsers unless the request carries that header, so web clients sent through ngrok need it allowed.
-const corsAllowedHeaders = "Authorization, Content-Type, Idempotency-Key, ngrok-skip-browser-warning"
+const corsAllowedHeaders = "Authorization, Content-Type, Idempotency-Key, x-amz-checksum-sha256, ngrok-skip-browser-warning"
 
 // CORS allows cross-origin browser calls from the exact origins listed (no wildcards: the API uses
 // Authorization headers). Requests without an Origin header (mobile apps, curl) pass through untouched.

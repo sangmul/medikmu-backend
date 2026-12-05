@@ -6,7 +6,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/switch-facility`, `GET /me` (implemented: `internal/auth`)
 - ☑ Account recovery (e-mail): `POST /auth/forgot-password`, `/auth/verify-otp`, `/auth/reset-password`, `/auth/change-password`, `/auth/email-verification/send`, `POST /me/email/change-request`, per-account login throttling (Postgres), `POST /invites/{id}/resend` and e-mailed invites (`internal/platform/mailer`)
 - ☐ SMS/WhatsApp OTP (phone sign-in; see the patient app auth issue), per-IP limiter on Redis
-- ☐ `POST /files` (signed upload), `GET /files/{id}`
+- ☑ Files (implemented: `internal/files`, ADR 0006): `POST /files`, `POST /files/{id}/complete`, `GET|DELETE /files/{id}`
 - ☐ `POST /devices` (FCM token), `GET /notifications`
 - ☑ Facilities and team (implemented: `internal/facilities`): `POST /facilities`, `GET|PUT /facilities/current`, `GET /team`, `DELETE /team/{userId}`, `GET|POST /invites`, `DELETE /invites/{id}`, `POST /invites/accept`
 - ☐ Team later: change a member's role, leave a facility, resend/expire invites by email (needs an email provider), facility logo/settings
