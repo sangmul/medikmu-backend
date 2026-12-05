@@ -733,9 +733,34 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >
+        Client-generated unique key (max 64 chars). Scope: user + method + path, kept 24 hours. Same key and body
+        replays the original response; same key with a different body returns 422 `idempotency_conflict`; a request
+        still running returns 409 `request_in_progress`.
+      schema: { type: string, maxLength: 64 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from a previous `next_cursor`.
+      schema: { type: string }
   responses:
     Error:
       description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    IdempotencyConflict:
+      description: Same `Idempotency-Key` used with a different body (`idempotency_conflict`)
       content:
         application/json:
           schema:
