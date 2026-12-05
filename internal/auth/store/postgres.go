@@ -100,7 +100,9 @@ func (p *Postgres) scanUser(row pgx.Row) (domain.User, error) {
 
 func (p *Postgres) Memberships(ctx context.Context, userID string) ([]domain.Membership, error) {
 	rows, err := p.pool.Query(ctx,
-		`SELECT facility_id, role FROM memberships WHERE user_id = $1 ORDER BY created_at`, userID)
+		`SELECT m.facility_id, m.role, f.name, f.kind, COALESCE(f.clinic_class, ''), f.verification_status, m.created_at
+		   FROM memberships m JOIN facilities f ON f.id = m.facility_id
+		  WHERE m.user_id = $1 ORDER BY m.created_at`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query memberships: %w", err)
 	}
@@ -109,7 +111,7 @@ func (p *Postgres) Memberships(ctx context.Context, userID string) ([]domain.Mem
 	var out []domain.Membership
 	for rows.Next() {
 		var m domain.Membership
-		if err := rows.Scan(&m.FacilityID, &m.Role); err != nil {
+		if err := rows.Scan(&m.FacilityID, &m.Role, &m.FacilityName, &m.FacilityKind, &m.ClinicClass, &m.VerificationStatus, &m.JoinedAt); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		out = append(out, m)

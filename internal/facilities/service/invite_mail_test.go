@@ -63,10 +63,10 @@ func TestResendRotatesTokenAndOldOneStopsWorking(t *testing.T) {
 	}
 
 	doc := e.store.AddUser("Dr. Budi", "dokter@mail.com")
-	if _, err := e.svc.AcceptInvite(ctx, personal(doc), first.Token); !errors.Is(err, domain.ErrInviteInvalid) {
+	if _, err := e.svc.AcceptInvite(ctx, personal(doc), first.Token, nil); !errors.Is(err, domain.ErrInviteInvalid) {
 		t.Fatalf("old token must be rejected: %v", err)
 	}
-	if _, err := e.svc.AcceptInvite(ctx, personal(doc), second.Token); err != nil {
+	if _, err := e.svc.AcceptInvite(ctx, personal(doc), second.Token, nil); err != nil {
 		t.Fatalf("new token: %v", err)
 	}
 	if e.store.Role(fid, doc) != domain.RoleDoctor {

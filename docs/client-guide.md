@@ -46,16 +46,24 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 ## Onboarding flows
 **A doctor or clinic starts (web):**
 1. `POST /auth/register`
-2. `POST /facilities` `{name, kind: solo_doctor|clinic|hospital}`: you become its admin (max 5 per account).
+2. `POST /facilities` `{name, kind: solo_doctor|clinic|hospital|pharmacy, ...}`: you become its admin (max 5 per account). Clinics send `clinic_class` (`bersama|pratama|utama`; non-bersama also `operating_permit_number`; `specialties` for utama), pharmacies `sia_number`, hospitals `facility_code`/`hospital_class`/`beds`/`departments`/`admin_contact`. Upload permit files first (`purpose: permit_document`) and pass `documents: [{kind, file_id}]`. New facilities are `verification_status: pending` (set by platform staff, no endpoint here).
 3. `POST /auth/switch-facility` with the new facility `id`.
 4. `POST /invites` `{email, role}`: the invite is e-mailed (link `{WEB_BASE_URL}/join?token=...`; `email_sent` tells whether it was accepted for delivery) and the response also contains the one-time `token`. `POST /invites/{id}/resend` rotates the token and re-sends (3 per day).
 
 **Staff joins:**
 1. The invitee registers (or logs in) with **the invited email address**.
-2. `POST /invites/accept` `{token}`. Every failure is the same 400 `invite_invalid` (wrong email, used, revoked, expired).
+2. `POST /invites/accept` `{token, credentials?}` (doctor: `str_number` 16 digits; pharmacist: `stra_number` at least 10; checked before the invite is used, 422 otherwise). Every failure is the same 400 `invite_invalid` (wrong email, used, revoked, expired).
 3. `POST /auth/switch-facility` with the returned `facility_id`.
 
 **Removed staff:** their existing access token keeps working until it expires (at most 15 minutes) but cannot be refreshed.
+
+## Facility profile and settings
+- `GET/PUT /facilities/current`: PUT is the full editable profile (admin only). `kind` and `clinic_class` cannot change: 422 `immutable_field`.
+  Logo: upload with `purpose: facility_logo`, send `logo_file_id` (null removes it); the response has a short-lived `logo_url`.
+- `GET/PUT /facilities/current/settings` (read: any staff, write: admin). `pharmacy_billing: combined` only for clinics that are not `bersama`
+  (422 `not_applicable`); at least one `accepted_payments` method must stay on (422 `no_payment_method`).
+- `GET /me` memberships now carry `facility_name`, `facility_kind`, `clinic_class`, `verification_status`, `joined_at`.
+- A file id that is not your ready upload of the right purpose is 404 `file_not_found`.
 
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:

@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
 	"github.com/sangmul/medikmu-backend/internal/auth/service"
@@ -130,8 +131,13 @@ type tokenPairResponse struct {
 }
 
 type membershipResponse struct {
-	FacilityID string `json:"facility_id"`
-	Role       string `json:"role"`
+	FacilityID         string  `json:"facility_id"`
+	Role               string  `json:"role"`
+	FacilityName       string  `json:"facility_name"`
+	FacilityKind       string  `json:"facility_kind"`
+	ClinicClass        *string `json:"clinic_class"`
+	VerificationStatus string  `json:"verification_status"`
+	JoinedAt           string  `json:"joined_at"`
 }
 
 type meResponse struct {
@@ -253,7 +259,7 @@ func writeMe(w http.ResponseWriter, me domain.Me) {
 		Memberships: make([]membershipResponse, 0, len(me.Memberships)),
 	}
 	for _, m := range me.Memberships {
-		resp.Memberships = append(resp.Memberships, membershipResponse{FacilityID: m.FacilityID, Role: m.Role})
+		resp.Memberships = append(resp.Memberships, toMembership(m))
 	}
 	noStore(w)
 	httpx.JSON(w, http.StatusOK, resp)
@@ -464,4 +470,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("auth request failed", "error", err, "path", r.URL.Path)
 		httpx.Error(w, http.StatusInternalServerError, "internal_error", "Terjadi kesalahan pada server.")
 	}
+}
+
+func toMembership(m domain.Membership) membershipResponse {
+	r := membershipResponse{FacilityID: m.FacilityID, Role: m.Role, FacilityName: m.FacilityName, FacilityKind: m.FacilityKind,
+		VerificationStatus: m.VerificationStatus, JoinedAt: m.JoinedAt.UTC().Format(time.RFC3339)}
+	if m.ClinicClass != "" {
+		r.ClinicClass = &m.ClinicClass
+	}
+	return r
 }

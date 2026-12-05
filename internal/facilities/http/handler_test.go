@@ -80,7 +80,7 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return b.Error.Code
 }
 
-const clinicBody = `{"name":"Klinik Sehat Bersama","kind":"clinic","phone":"021 555 0100","address":"Jl. Merdeka 1"}`
+const clinicBody = `{"name":"Klinik Sehat Bersama","kind":"clinic","clinic_class":"bersama","phone":"021 555 0100","address":"Jl. Merdeka 1"}`
 
 func TestFullOnboardingFlow(t *testing.T) {
 	e := newEnv(t)
@@ -178,7 +178,7 @@ func TestRequestErrors(t *testing.T) {
 	}{
 		{"validation", "POST", "/api/v1/facilities", tok, `{"name":"x","kind":"zoo"}`, 422, "validation_failed"},
 		{"unknown field", "POST", "/api/v1/facilities", tok, `{"name":"Klinik Baru","kind":"clinic","created_by":"me"}`, 400, "invalid_request"},
-		{"kind not editable", "PUT", "/api/v1/facilities/current", admin, `{"name":"Klinik Baru","kind":"hospital"}`, 400, "invalid_request"},
+		{"kind not editable", "PUT", "/api/v1/facilities/current", admin, `{"name":"Klinik Baru","kind":"hospital"}`, 422, "immutable_field"},
 		{"malformed", "POST", "/api/v1/invites", admin, `{"email":`, 400, "invalid_request"},
 		{"bad role", "POST", "/api/v1/invites", admin, `{"email":"a@example.com","role":"root"}`, 422, "validation_failed"},
 		{"already member", "POST", "/api/v1/invites", admin, `{"email":"owner@example.com","role":"doctor"}`, 409, "already_member"},
@@ -213,7 +213,7 @@ func TestFacilityLimitMapsTo409(t *testing.T) {
 func TestResendInviteEndpoint(t *testing.T) {
 	e := newEnv(t)
 	tok, uid := e.user("owner", "owner@example.com")
-	rec := e.do("POST", "/api/v1/facilities", tok, `{"name":"Klinik Sehat","kind":"clinic"}`)
+	rec := e.do("POST", "/api/v1/facilities", tok, `{"name":"Klinik Sehat","kind":"clinic","clinic_class":"bersama"}`)
 	var f struct {
 		ID string `json:"id"`
 	}

@@ -34,8 +34,13 @@ type User struct {
 
 // Membership links a user to a facility with a role.
 type Membership struct {
-	FacilityID string
-	Role       string
+	FacilityID         string
+	Role               string
+	FacilityName       string
+	FacilityKind       string
+	ClinicClass        string // clinics only
+	VerificationStatus string
+	JoinedAt           time.Time
 }
 
 // RefreshToken is the stored (hashed) form of a refresh token.

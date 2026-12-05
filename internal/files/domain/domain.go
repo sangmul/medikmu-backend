@@ -109,8 +109,11 @@ type Store interface {
 	MarkDeleted(ctx context.Context, id string) error
 	// Attach claims an unattached ready file for a parent resource; ErrAlreadyAttached if claimed.
 	Attach(ctx context.Context, id, ownerUserID, attachedType, attachedID string) error
-	// AttachToFacility claims the owner's unattached files for a facility, all or nothing.
-	AttachToFacility(ctx context.Context, ownerUserID, facilityID string, fileIDs []string) error
+	// AttachToFacility claims the owner's ready, unattached files of the given purpose for a facility, all or
+	// nothing. Files already attached to that same facility are accepted again (idempotent).
+	AttachToFacility(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error
+	// CheckAttachable is AttachToFacility without writing: ErrNotFound unless every id would be accepted.
+	CheckAttachable(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error
 	// Stale returns files to garbage-collect: pending older than pendingBefore, or ready, unattached and
 	// older than readyBefore (avatars excluded).
 	Stale(ctx context.Context, pendingBefore, readyBefore time.Time, limit int) ([]File, error)

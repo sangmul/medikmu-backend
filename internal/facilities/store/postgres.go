@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -43,11 +44,17 @@ func nullable(s string) *string {
 	return &s
 }
 
-const facilityCols = `id, name, kind, phone, address, COALESCE(created_by::text, ''), created_at, updated_at`
+const facilityCols = `id, name, kind, phone, address, COALESCE(created_by::text, ''), created_at, updated_at,
+	COALESCE(clinic_class, ''), email, city, postal_code, operating_permit_number, pic_name, pic_sip_number,
+	services, specialties, facility_code, COALESCE(hospital_class, ''), COALESCE(beds, 0), departments,
+	admin_contact_name, admin_contact_email, sia_number, apj_name, COALESCE(logo_file_id::text, ''), verification_status`
 
 func scanFacility(row pgx.Row) (domain.Facility, error) {
 	var f domain.Facility
-	err := row.Scan(&f.ID, &f.Name, &f.Kind, &f.Phone, &f.Address, &f.CreatedBy, &f.CreatedAt, &f.UpdatedAt)
+	err := row.Scan(&f.ID, &f.Name, &f.Kind, &f.Phone, &f.Address, &f.CreatedBy, &f.CreatedAt, &f.UpdatedAt,
+		&f.ClinicClass, &f.Email, &f.City, &f.PostalCode, &f.OperatingPermitNumber, &f.PICName, &f.PICSIPNumber,
+		&f.Services, &f.Specialties, &f.FacilityCode, &f.HospitalClass, &f.Beds, &f.Departments,
+		&f.AdminContactName, &f.AdminContactEmail, &f.SIANumber, &f.APJName, &f.LogoFileID, &f.VerificationStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Facility{}, domain.ErrNotFound
 	}
@@ -55,6 +62,29 @@ func scanFacility(row pgx.Row) (domain.Facility, error) {
 		return domain.Facility{}, fmt.Errorf("scan facility: %w", err)
 	}
 	return f, nil
+}
+
+func (s *Postgres) withDocuments(ctx context.Context, f domain.Facility) (domain.Facility, error) {
+	rows, err := s.pool.Query(ctx, `SELECT kind, file_id FROM facility_documents WHERE facility_id = $1 ORDER BY created_at, file_id`, f.ID)
+	if err != nil {
+		return domain.Facility{}, fmt.Errorf("query documents: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d domain.Document
+		if err := rows.Scan(&d.Kind, &d.FileID); err != nil {
+			return domain.Facility{}, fmt.Errorf("scan document: %w", err)
+		}
+		f.Documents = append(f.Documents, d)
+	}
+	return f, rows.Err()
+}
+
+func orEmpty(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 // CreateFacility inserts the facility and its first admin in one transaction. A per-user advisory lock
@@ -77,9 +107,16 @@ func (s *Postgres) CreateFacility(ctx context.Context, f domain.Facility) (domai
 		return domain.Facility{}, domain.ErrLimitReached
 	}
 
-	created, err := scanFacility(tx.QueryRow(ctx,
-		`INSERT INTO facilities (name, kind, phone, address, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING `+facilityCols,
-		f.Name, f.Kind, f.Phone, f.Address, nullable(f.CreatedBy)))
+	created, err := scanFacility(tx.QueryRow(ctx, `
+		INSERT INTO facilities (name, kind, phone, address, created_by, clinic_class, email, city, postal_code,
+			operating_permit_number, pic_name, pic_sip_number, services, specialties, facility_code, hospital_class, beds,
+			departments, admin_contact_name, admin_contact_email, sia_number, apj_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+		RETURNING `+facilityCols,
+		f.Name, f.Kind, f.Phone, f.Address, nullable(f.CreatedBy), nullable(f.ClinicClass), f.Email, f.City, f.PostalCode,
+		f.OperatingPermitNumber, f.PICName, f.PICSIPNumber, orEmpty(f.Services), orEmpty(f.Specialties), f.FacilityCode,
+		nullable(f.HospitalClass), nilIfZero(f.Beds, f.Kind == domain.KindHospital), orEmpty(f.Departments),
+		f.AdminContactName, f.AdminContactEmail, f.SIANumber, f.APJName))
 	if err != nil {
 		return domain.Facility{}, err
 	}
@@ -94,13 +131,121 @@ func (s *Postgres) CreateFacility(ctx context.Context, f domain.Facility) (domai
 }
 
 func (s *Postgres) FacilityByID(ctx context.Context, id string) (domain.Facility, error) {
-	return scanFacility(s.pool.QueryRow(ctx, `SELECT `+facilityCols+` FROM facilities WHERE id = $1`, id))
+	f, err := scanFacility(s.pool.QueryRow(ctx, `SELECT `+facilityCols+` FROM facilities WHERE id = $1`, id))
+	if err != nil {
+		return domain.Facility{}, err
+	}
+	return s.withDocuments(ctx, f)
 }
 
+// UpdateFacility writes the editable profile. Hospital and pharmacy fields are not part of the web's edit form
+// and stay as they are.
 func (s *Postgres) UpdateFacility(ctx context.Context, f domain.Facility) (domain.Facility, error) {
-	return scanFacility(s.pool.QueryRow(ctx,
-		`UPDATE facilities SET name = $2, phone = $3, address = $4, updated_at = now() WHERE id = $1 RETURNING `+facilityCols,
-		f.ID, f.Name, f.Phone, f.Address))
+	updated, err := scanFacility(s.pool.QueryRow(ctx, `
+		UPDATE facilities SET name = $2, phone = $3, address = $4, email = $5, city = $6, postal_code = $7,
+			operating_permit_number = $8, pic_name = $9, pic_sip_number = $10, services = $11,
+			logo_file_id = $12, updated_at = now()
+		WHERE id = $1 RETURNING `+facilityCols,
+		f.ID, f.Name, f.Phone, f.Address, f.Email, f.City, f.PostalCode, f.OperatingPermitNumber, f.PICName, f.PICSIPNumber,
+		orEmpty(f.Services), nullable(f.LogoFileID)))
+	if err != nil {
+		return domain.Facility{}, err
+	}
+	return s.withDocuments(ctx, updated)
+}
+
+func (s *Postgres) AddDocuments(ctx context.Context, facilityID string, docs []domain.Document) error {
+	for _, d := range docs {
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO facility_documents (facility_id, kind, file_id) VALUES ($1, $2, $3)
+			ON CONFLICT (facility_id, file_id) DO UPDATE SET kind = EXCLUDED.kind`, facilityID, d.Kind, d.FileID); err != nil {
+			return fmt.Errorf("add document: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Postgres) Settings(ctx context.Context, facilityID string) (domain.Settings, bool, error) {
+	var (
+		st  domain.Settings
+		raw []byte
+	)
+	err := s.pool.QueryRow(ctx, `
+		SELECT pharmacy_billing, pharmacist_required, accepted_payments, updated_at FROM facility_settings WHERE facility_id = $1`,
+		facilityID).Scan(&st.PharmacyBilling, &st.PharmacistRequired, &raw, &st.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Settings{}, false, nil
+	}
+	if err != nil {
+		return domain.Settings{}, false, fmt.Errorf("query settings: %w", err)
+	}
+	if st.AcceptedPayments, err = decodePayments(raw); err != nil {
+		return domain.Settings{}, false, err
+	}
+	return st, true, nil
+}
+
+func (s *Postgres) SaveSettings(ctx context.Context, facilityID, updatedBy string, st domain.Settings) (domain.Settings, error) {
+	raw, err := encodePayments(st.AcceptedPayments)
+	if err != nil {
+		return domain.Settings{}, err
+	}
+	var at time.Time
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO facility_settings (facility_id, pharmacy_billing, pharmacist_required, accepted_payments, updated_by)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (facility_id) DO UPDATE SET pharmacy_billing = EXCLUDED.pharmacy_billing,
+			pharmacist_required = EXCLUDED.pharmacist_required, accepted_payments = EXCLUDED.accepted_payments,
+			updated_by = EXCLUDED.updated_by, updated_at = now()
+		RETURNING updated_at`, facilityID, st.PharmacyBilling, st.PharmacistRequired, raw, nullable(updatedBy)).Scan(&at)
+	if err != nil {
+		return domain.Settings{}, fmt.Errorf("save settings: %w", err)
+	}
+	st.UpdatedAt = at
+	return st, nil
+}
+
+func (s *Postgres) SaveCredentials(ctx context.Context, userID string, c domain.Credentials) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO practitioner_credentials (user_id, str_number, str_expiry, sip_number, sip_expiry, stra_number, sipa_number, sipa_expiry)
+		VALUES ($1, $2, $3::date, $4, $5::date, $6, $7, $8::date)
+		ON CONFLICT (user_id) DO UPDATE SET
+			str_number  = COALESCE(NULLIF(EXCLUDED.str_number, ''), practitioner_credentials.str_number),
+			str_expiry  = COALESCE(EXCLUDED.str_expiry, practitioner_credentials.str_expiry),
+			sip_number  = COALESCE(NULLIF(EXCLUDED.sip_number, ''), practitioner_credentials.sip_number),
+			sip_expiry  = COALESCE(EXCLUDED.sip_expiry, practitioner_credentials.sip_expiry),
+			stra_number = COALESCE(NULLIF(EXCLUDED.stra_number, ''), practitioner_credentials.stra_number),
+			sipa_number = COALESCE(NULLIF(EXCLUDED.sipa_number, ''), practitioner_credentials.sipa_number),
+			sipa_expiry = COALESCE(EXCLUDED.sipa_expiry, practitioner_credentials.sipa_expiry),
+			updated_at = now()`,
+		userID, c.STRNumber, nullable(c.STRExpiry), c.SIPNumber, nullable(c.SIPExpiry), c.STRANumber, c.SIPANumber, nullable(c.SIPAExpiry))
+	if err != nil {
+		return fmt.Errorf("save credentials: %w", err)
+	}
+	return nil
+}
+
+func nilIfZero(n int, keep bool) *int {
+	if !keep {
+		return nil
+	}
+	return &n
+}
+
+func encodePayments(p domain.PaymentMethods) ([]byte, error) {
+	b, err := json.Marshal(map[string]bool{"cash": p.Cash, "qris": p.QRIS, "card": p.Card, "bpjs": p.BPJS, "insurance": p.Insurance})
+	if err != nil {
+		return nil, fmt.Errorf("encode payments: %w", err)
+	}
+	return b, nil
+}
+
+func decodePayments(raw []byte) (domain.PaymentMethods, error) {
+	var m map[string]bool
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return domain.PaymentMethods{}, fmt.Errorf("decode payments: %w", err)
+	}
+	return domain.PaymentMethods{Cash: m["cash"], QRIS: m["qris"], Card: m["card"], BPJS: m["bpjs"], Insurance: m["insurance"]}, nil
 }
 
 func (s *Postgres) Members(ctx context.Context, facilityID string) ([]domain.Member, error) {
