@@ -64,9 +64,9 @@ services:
     ports:
       - "127.0.0.1:6379:6379" # localhost only: Redis has no password in dev
 
-  # Object storage (lab files, PDFs) is not here yet: no module uses it. MinIO was removed because its images
-  # are no longer pullable (minio/minio on Docker Hub and quay.io/minio/minio both refuse anonymous pulls).
-  # Pick an S3-compatible store when the `files` module is built (docs/architecture.md).
+  # Object storage: development uses STORAGE_DRIVER=local (files in ./data/files, served by the API itself, see
+  # ADR 0006). MinIO was removed because its images are no longer pullable. Production uses any S3-compatible
+  # service through STORAGE_DRIVER=s3.
 
 volumes:
   pgdata:

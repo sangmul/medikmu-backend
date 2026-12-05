@@ -97,7 +97,7 @@ Pass `next_cursor` back unchanged; stop when it is `null`. `limit` is 1–100 (d
 - Searching patients (`?q=`) matches name, MRN prefix and phone digits.
 
 ## Not built yet (do not depend on it)
-File upload, push notifications, appointments and booking,
+ push notifications, appointments and booking,
 `Idempotency-Key`, and BPJS card activity status. See [endpoints-roadmap.md](endpoints-roadmap.md).
 
 ## Account recovery (all e-mail based)
@@ -107,3 +107,10 @@ File upload, push notifications, appointments and booking,
   `POST /auth/verify-otp {purpose:"email_verification", code}`, `POST /me/email/change-request` then `verify-otp {purpose:"email_change", code}`.
 - `GET /me` returns `email_verified`. An unverified e-mail does not block sign-in.
 - In development `MAIL_DRIVER=log` prints the mail (including the code) to the API log.
+
+## Files
+1. `POST /files` `{purpose, file_name, content_type, size_bytes, sha256}` returns `upload {method, url, headers}`.
+2. `PUT` the bytes to `upload.url` with **exactly** `upload.headers` (including `x-amz-checksum-sha256`) before it expires (5 minutes).
+3. `POST /files/{id}/complete` makes it `ready`. Then reference the id from other resources (`POST /facilities` takes `file_ids`).
+4. `GET /files/{id}` returns a 5-minute `download.url`. Another user's file is 404, never 403.
+In development the URLs point at this API (`PUBLIC_BASE_URL`); behind ngrok set it to the https URL.

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,9 @@ import (
 	familyhttp "github.com/sangmul/medikmu-backend/internal/family/http"
 	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
 	familystore "github.com/sangmul/medikmu-backend/internal/family/store"
+	fileshttp "github.com/sangmul/medikmu-backend/internal/files/http"
+	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
+	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -29,6 +33,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/db"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
+	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 )
 
 func main() {
@@ -72,12 +77,19 @@ func run() error {
 		return err
 	}
 
+	objects, localObjects, err := newObjectStore(cfg)
+	if err != nil {
+		return err
+	}
+
 	// Credential endpoints: 20 requests/minute per client IP on average, bursts of 10.
 	authLimiter := httpx.NewLimiter(20, 10)
 	// Endpoints that send e-mail: 5 per hour per client IP (the per-e-mail limit is in the service).
 	codeLimiter := httpx.NewHourlyLimiter(5)
 
 	auditor := audit.NewPostgres(pool)
+	filesSvc := filesservice.New(filesstore.New(pool), objects, auditor, filesservice.WithTTLs(cfg.FilesUploadTTL, cfg.FilesURLTTL))
+	go sweepFiles(ctx, filesSvc)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
 		familyhttp.New(familyservice.New(familystore.New(pool)), authSvc.VerifyAccessToken).Mount,
@@ -94,6 +106,10 @@ func run() error {
 			patientsservice.New(patientsstore.New(pool), auditor),
 			authSvc.VerifyAccessToken,
 		).Mount,
+	}
+	mounts = append(mounts, fileshttp.New(filesSvc, authSvc.VerifyAccessToken).Mount)
+	if localObjects != nil {
+		mounts = append(mounts, localObjects.Mount) // signed PUT/GET URLs of the development store
 	}
 	if cfg.Env != "production" {
 		mounts = append(mounts, api.Mount) // /docs and /openapi.yaml
@@ -126,4 +142,38 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// newObjectStore builds the configured storage. The second result is non-nil only for the local driver, which
+// the API itself must serve.
+func newObjectStore(cfg config.Config) (objstore.Store, *objstore.Local, error) {
+	if cfg.StorageDriver == "s3" {
+		s, err := objstore.NewS3(objstore.S3Config{
+			Endpoint: cfg.S3Endpoint, PublicEndpoint: cfg.S3PublicURL, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+			AccessKey: cfg.S3AccessKey, SecretKey: cfg.S3SecretKey, VirtualHosted: cfg.S3VirtualHost,
+		})
+		return s, nil, err
+	}
+	// The local store's URL signing key is derived from the JWT secret, so no extra secret is needed in development.
+	sum := sha256.Sum256([]byte("medikmu/files/local/v1:" + cfg.JWTSecret))
+	l, err := objstore.NewLocal(cfg.FilesLocalDir, cfg.PublicBaseURL, sum[:])
+	return l, l, err
+}
+
+// sweepFiles removes abandoned uploads once an hour until ctx ends.
+func sweepFiles(ctx context.Context, svc *filesservice.Service) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := svc.Sweep(ctx); err != nil {
+				slog.Error("file sweep failed", "error", err)
+			} else if n > 0 {
+				slog.Info("file sweep removed abandoned uploads", "count", n)
+			}
+		}
+	}
 }

@@ -28,6 +28,21 @@ type Config struct {
 	// a proxy you control (ngrok, Caddy); otherwise clients could spoof their IP.
 	TrustProxy bool
 
+	// Files. StorageDriver is "local" (development: a directory served by this API) or "s3" (any S3-compatible
+	// service). PublicBaseURL is how clients reach this API (used by the local driver's signed URLs).
+	StorageDriver  string
+	PublicBaseURL  string
+	FilesLocalDir  string
+	S3Endpoint     string // how the API reaches the store
+	S3PublicURL    string // host in signed URLs; defaults to S3Endpoint
+	S3Bucket       string
+	S3Region       string
+	S3AccessKey    string
+	S3SecretKey    string
+	S3VirtualHost  bool
+	FilesURLTTL    time.Duration // download URL lifetime
+	FilesUploadTTL time.Duration
+
 	// WebBaseURL is where invite links point ({WebBaseURL}/join?token=...).
 	WebBaseURL string
 	// Mail: MailDriver is "log" (default; development) or "smtp".
@@ -73,6 +88,28 @@ func Load() (Config, error) {
 	}
 	cfg.TrustProxy = get("TRUST_PROXY", "false") == "true"
 
+	cfg.StorageDriver = get("STORAGE_DRIVER", "local")
+	cfg.PublicBaseURL = strings.TrimRight(get("PUBLIC_BASE_URL", "http://localhost:8080"), "/")
+	cfg.FilesLocalDir = get("FILES_LOCAL_DIR", "./data/files")
+	cfg.S3Endpoint, cfg.S3PublicURL = get("S3_ENDPOINT", ""), get("S3_PUBLIC_ENDPOINT", "")
+	cfg.S3Bucket, cfg.S3Region = get("S3_BUCKET", ""), get("S3_REGION", "us-east-1")
+	cfg.S3AccessKey, cfg.S3SecretKey = get("S3_ACCESS_KEY", ""), get("S3_SECRET_KEY", "")
+	cfg.S3VirtualHost = get("S3_VIRTUAL_HOSTED", "false") == "true"
+	if cfg.FilesURLTTL, err = duration("FILES_URL_TTL", "5m"); err != nil {
+		return Config{}, err
+	}
+	if cfg.FilesUploadTTL, err = duration("FILES_UPLOAD_TTL", "5m"); err != nil {
+		return Config{}, err
+	}
+	switch cfg.StorageDriver {
+	case "local":
+	case "s3":
+		if cfg.S3Endpoint == "" || cfg.S3Bucket == "" || cfg.S3AccessKey == "" || cfg.S3SecretKey == "" {
+			return Config{}, fmt.Errorf("STORAGE_DRIVER=s3 needs S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY")
+		}
+	default:
+		return Config{}, fmt.Errorf("invalid STORAGE_DRIVER %q: use local or s3", cfg.StorageDriver)
+	}
 	cfg.WebBaseURL = strings.TrimRight(get("WEB_BASE_URL", "http://localhost:5173"), "/")
 	cfg.MailDriver = get("MAIL_DRIVER", "log")
 	cfg.MailFrom = get("MAIL_FROM", "Medikmu <no-reply@medikmu.local>")
@@ -98,6 +135,9 @@ func Load() (Config, error) {
 	// tunnel behind TRUST_PROXY) could forge tokens with it, so it is only accepted for plain local development.
 	if (cfg.Env != "development" || cfg.TrustProxy) && isPlaceholderSecret(cfg.JWTSecret) {
 		return Config{}, fmt.Errorf("JWT_SECRET is the public placeholder from .env.example; generate a real one: openssl rand -hex 32")
+	}
+	if cfg.Env == "production" && cfg.StorageDriver == "local" {
+		return Config{}, fmt.Errorf("STORAGE_DRIVER=local is for development only (one disk, no replication): use s3 in production")
 	}
 	if cfg.Env == "production" && cfg.MailDriver == "log" {
 		return Config{}, fmt.Errorf("MAIL_DRIVER=log is not allowed in production: password reset codes would never be delivered")
