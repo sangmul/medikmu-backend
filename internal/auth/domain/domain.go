@@ -122,6 +122,10 @@ const (
 	EventPasswordChange = "password_changed"
 	EventPasswordReset  = "password_reset"
 	EventEmailChanged   = "email_changed"
+
+	EventSigningPinChanged = "signing_pin_changed"
+	EventTwoFactorEnabled  = "two_factor_enabled"
+	EventTwoFactorDisabled = "two_factor_disabled"
 )
 
 // AuthEvent is a sign-in or credential event. EmailHash is the sha256 of the lowercased e-mail.
@@ -134,10 +138,12 @@ type AuthEvent struct {
 	At        time.Time
 }
 
-// ClientInfo describes the caller's network context, for auth events.
+// ClientInfo describes the caller's network context, for auth events and sessions.
 type ClientInfo struct {
-	IP        string
-	UserAgent string
+	IP         string
+	UserAgent  string
+	DeviceName string // from X-Device-Name; empty when the client did not send one
+	Platform   string // from X-Platform (web, android, ios); empty when not sent
 }
 
 type clientKey struct{}

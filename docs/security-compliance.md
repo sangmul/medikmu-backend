@@ -52,6 +52,10 @@ may need to integrate with **SatuSehat**. The web app already models these areas
   facility stops them from refreshing (the membership is re-checked, covered by a test), but a token already issued
   works until it expires (`ACCESS_TOKEN_TTL`, default 15m). If that window is too long for a customer, shorten the TTL
   or add a per-request membership check (one indexed query) or a token deny-list in Redis.
+- **A revoked session keeps its access token for up to 15 minutes** (same stateless-JWT limit as above). Revoking stops refreshing at once.
+- **Signing PIN** is an argon2id hash, never an authentication factor. Attempts are counted in Postgres before the PIN is checked (5 wrong in 15
+  minutes lock signing for 15 minutes), so parallel guessing cannot beat the limit. Signing tokens are stored hashed, single use, 120 seconds.
+- **Sign-in activity** (`auth_events`) is deleted after 12 months by an hourly sweeper; sessions have no GeoIP location.
 - **Rate limiting is in-memory and per process** (`httpx.Limiter`). Fine for one instance; use Redis before running several.
 - **Audit log is append-only in the database** (trigger rejects UPDATE and DELETE; migration 000009). A superuser or a schema migration can still bypass it, and there is no purge, so retention is unbounded until a policy is set. Streaming the log to write-once storage is still open.
 - **Development runs through a public ngrok URL** ([ADR 0004](adr/0004-dev-via-ngrok.md)): fake data only.

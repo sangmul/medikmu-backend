@@ -80,17 +80,20 @@ func run() error {
 		mail = mailer.SMTP{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser, Pass: cfg.SMTPPass, From: cfg.MailFrom}
 	}
 
+	auditor := audit.NewPostgres(pool)
 	authSvc, err := authservice.New(authstore.New(pool), authservice.Config{
 		JWTSecret:  []byte(cfg.JWTSecret),
 		Issuer:     cfg.JWTIssuer,
 		AccessTTL:  cfg.AccessTTL,
 		RefreshTTL: cfg.RefreshTTL,
 		Mailer:     mail,
+		Audit:      auditor,
 	})
 	if err != nil {
 		return err
 	}
 
+	go purgeSecurity(ctx, authSvc)
 	objects, localObjects, err := newObjectStore(cfg)
 	if err != nil {
 		return err
@@ -101,7 +104,6 @@ func run() error {
 	// Endpoints that send e-mail: 5 per hour per client IP (the per-e-mail limit is in the service).
 	codeLimiter := httpx.NewHourlyLimiter(5)
 
-	auditor := audit.NewPostgres(pool)
 	filesSvc := filesservice.New(filesstore.New(pool), objects, auditor, filesservice.WithTTLs(cfg.FilesUploadTTL, cfg.FilesURLTTL))
 	go sweepFiles(ctx, filesSvc)
 	familySvc := familyservice.New(familystore.New(pool))
@@ -124,6 +126,7 @@ func run() error {
 			authhttp.WithRateLimit(authLimiter.Middleware(cfg.TrustProxy)),
 			authhttp.WithCodeRateLimit(codeLimiter.Middleware(cfg.TrustProxy)),
 			authhttp.WithTrustProxy(cfg.TrustProxy),
+			authhttp.WithSecurity(authSvc),
 		).Mount,
 		patientshttp.New(
 			patientsservice.New(patientsstore.New(pool), auditor),
@@ -256,6 +259,24 @@ func purgeNotifications(ctx context.Context, svc *notificationsservice.Service) 
 				slog.Error("notification purge failed", "error", err)
 			} else if n > 0 {
 				slog.Info("notification purge removed expired notifications", "count", n)
+			}
+		}
+	}
+}
+
+// purgeSecurity removes old sign-in events, idle sessions and expired signing tokens once an hour until ctx ends.
+func purgeSecurity(ctx context.Context, svc *authservice.Service) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := svc.PurgeSecurity(ctx); err != nil {
+				slog.Error("security purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("security purge removed old rows", "count", n)
 			}
 		}
 	}

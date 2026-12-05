@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 )
 
@@ -29,11 +30,14 @@ type Config struct {
 	MailSync bool
 	// Now overrides the clock (tests). Defaults to time.Now.
 	Now func() time.Time
+	// Audit records session revocations and signing PIN changes. Nil: not recorded.
+	Audit audit.Recorder
 }
 
 // Service holds the auth use cases.
 type Service struct {
 	store domain.Store
+	sec   domain.SecurityStore // sessions, activity, settings, signing PIN; nil when the store has none
 	cfg   Config
 	now   func() time.Time
 	// dummyHash is verified against when the user does not exist, so login timing
@@ -65,7 +69,8 @@ func New(store domain.Store, cfg Config) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{store: store, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:]}, nil
+	sec, _ := store.(domain.SecurityStore)
+	return &Service{store: store, sec: sec, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:]}, nil
 }
 
 // RegisterInput is the data needed to create an account.
@@ -178,7 +183,12 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (domain.Toke
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
-	return s.issue(ctx, old.UserID, old.FamilyID, old.FacilityID, now)
+	pair, err := s.issue(ctx, old.UserID, old.FamilyID, old.FacilityID, now)
+	if err != nil {
+		return domain.TokenPair{}, err
+	}
+	s.touchSession(ctx, old.FamilyID, now)
+	return pair, nil
 }
 
 // Logout revokes the session the refresh token belongs to. Unknown tokens are ignored.
@@ -277,7 +287,15 @@ func (s *Service) consume(ctx context.Context, token string, now time.Time) (dom
 }
 
 func (s *Service) startSession(ctx context.Context, userID, facilityID string) (domain.TokenPair, error) {
-	return s.issue(ctx, userID, newID(), facilityID, s.now())
+	familyID, now := newID(), s.now()
+	pair, err := s.issue(ctx, userID, familyID, facilityID, now)
+	if err != nil {
+		return domain.TokenPair{}, err
+	}
+	if err := s.startedSession(ctx, userID, familyID, now); err != nil {
+		return domain.TokenPair{}, err
+	}
+	return pair, nil
 }
 
 // issue creates an access token and a new refresh token in the given family.
