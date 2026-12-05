@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -55,6 +56,9 @@ type Config struct {
 
 	// FCMCredentials is the Firebase service-account JSON itself, or a path to it. Empty: push is a no-op.
 	FCMCredentials string
+	// TOTPEncKey is the 64-hex-character (32 byte) key that encrypts authenticator secrets. Empty in development:
+	// derived from JWT_SECRET. Required in production.
+	TOTPEncKey string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -119,6 +123,7 @@ func Load() (Config, error) {
 	cfg.SMTPHost, cfg.SMTPPort = get("SMTP_HOST", ""), get("SMTP_PORT", "587")
 	cfg.SMTPUser, cfg.SMTPPass = get("SMTP_USER", ""), get("SMTP_PASS", "")
 	cfg.FCMCredentials = get("FCM_CREDENTIALS_JSON", "")
+	cfg.TOTPEncKey = get("TOTP_ENC_KEY", "")
 	switch cfg.MailDriver {
 	case "log":
 	case "smtp":
@@ -139,6 +144,14 @@ func Load() (Config, error) {
 	// tunnel behind TRUST_PROXY) could forge tokens with it, so it is only accepted for plain local development.
 	if (cfg.Env != "development" || cfg.TrustProxy) && isPlaceholderSecret(cfg.JWTSecret) {
 		return Config{}, fmt.Errorf("JWT_SECRET is the public placeholder from .env.example; generate a real one: openssl rand -hex 32")
+	}
+	if cfg.TOTPEncKey != "" {
+		if b, err := hex.DecodeString(cfg.TOTPEncKey); err != nil || len(b) != 32 {
+			return Config{}, fmt.Errorf("TOTP_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
+		}
+	}
+	if cfg.Env == "production" && cfg.TOTPEncKey == "" {
+		return Config{}, fmt.Errorf("TOTP_ENC_KEY is required in production: it encrypts two-step verification secrets (generate: openssl rand -hex 32)")
 	}
 	if cfg.Env == "production" && cfg.StorageDriver == "local" {
 		return Config{}, fmt.Errorf("STORAGE_DRIVER=local is for development only (one disk, no replication): use s3 in production")

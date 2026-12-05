@@ -115,6 +115,10 @@ paths:
         otherwise call `/auth/switch-facility`. Wrong password and unknown email return the same error.
         After 5 consecutive failures for an e-mail the account is throttled with exponential backoff (1 min doubling to 15 min):
         429 `too_many_attempts` with `Retry-After` and `details.retry_after_seconds`, identical for unknown e-mails.
+
+        Users who turned on two-step verification get `two_factor_required: true` and a `challenge_token` instead of tokens, unless the
+        request carries a still valid `device_token` (from an earlier `remember_device`). Everyone else sees the response unchanged.
+        The failure counter is not reset until the second step succeeds.
       requestBody:
         required: true
         content:
@@ -123,13 +127,56 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
       responses:
         "200":
+          description: Signed in, or a second step is needed
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/TokenPair"
+                  - $ref: "#/components/schemas/TwoFactorChallenge"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /auth/login/2fa:
+    post:
+      tags: [auth]
+      operationId: loginTwoFactor
+      security: []
+      summary: Second step of sign-in with two-step verification
+      description: |
+        `code` is a 6-digit authenticator code or a backup code (`XXXX-XXXX`, consumed). A challenge lives 5 minutes, works once and
+        allows 5 wrong codes. Wrong codes count toward the same per-account throttling as passwords (429 `too_many_attempts`).
+        An authenticator code can be used once (the 30 s step is remembered). With `remember_device` the response also has a
+        `device_token`; send it as `device_token` on later logins to skip this step for 30 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, code]
+              properties:
+                challenge_token: { type: string, example: chl_9d8c7b6a5f4e3d2c1b0a }
+                code: { type: string, example: "492817" }
+                remember_device: { type: boolean, default: false }
+      responses:
+        "200":
           description: Signed in
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TokenPair"
-        "401":
-          $ref: "#/components/responses/Error"
+                allOf:
+                  - $ref: "#/components/schemas/TokenPair"
+                  - type: object
+                    properties:
+                      device_token: { type: string, description: Only when `remember_device` was true }
+        "400":
+          description: "`otp_invalid` or `challenge_expired` (unknown, used, expired or spent challenge)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         "429":
           $ref: "#/components/responses/Error"
   /auth/refresh:
@@ -1317,6 +1364,204 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /me/security/2fa:
+    get:
+      tags: [me]
+      operationId: getTwoFactor
+      summary: Two-step verification status (any staff role)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Status only; existing backup codes can never be shown again
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, enabled_at, backup_codes_remaining, method]
+                properties:
+                  enabled: { type: boolean }
+                  enabled_at: { type: string, format: date-time, nullable: true }
+                  backup_codes_remaining: { type: integer }
+                  method: { type: string, enum: [authenticator], nullable: true }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [me]
+      operationId: disableTwoFactor
+      summary: Turn two-step verification off
+      description: |
+        Needs the password and a current authenticator code (or an unused backup code). Revokes the other sessions and remembered devices,
+        records `two_factor_disabled`, writes an audit entry and sends a security notification.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password: { type: string }
+                code: { type: string }
+      responses:
+        "204":
+          description: Turned off
+        "400":
+          description: "`otp_invalid`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`invalid_credentials` (wrong password) or `forbidden`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`two_step_not_enabled`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
+  /me/security/2fa/setup:
+    post:
+      tags: [me]
+      operationId: setupTwoFactor
+      summary: Start two-step verification (returns the secret once)
+      description: |
+        Needs the current password (a wrong one counts toward login throttling). Creates a pending secret, valid 10 minutes, replacing an
+        earlier pending one. The secret is shown only here and is stored encrypted (AES-256-GCM, key from `TOTP_ENC_KEY`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: Pending secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_uri, expires_in]
+                properties:
+                  secret: { type: string, example: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP }
+                  otpauth_uri: { type: string }
+                  expires_in: { type: integer, example: 600 }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`invalid_credentials` or `forbidden`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`two_step_already_enabled`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
+  /me/security/2fa/enable:
+    post:
+      tags: [me]
+      operationId: enableTwoFactor
+      summary: Confirm the authenticator and turn two-step verification on
+      description: |
+        Returns 10 backup codes, once. Revokes the other sessions, records `two_factor_enabled`, writes an audit entry and sends a
+        security notification.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, example: "492817" }
+      responses:
+        "200":
+          description: Enabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorEnabled"
+        "400":
+          description: "`otp_invalid`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "`two_step_setup_missing` (no pending secret or it expired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
+  /me/security/2fa/backup-codes:
+    post:
+      tags: [me]
+      operationId: regenerateBackupCodes
+      summary: Replace the backup codes (the old ones stop working)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: A new set of 10 codes, shown once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TwoFactorEnabled"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`invalid_credentials` or `forbidden`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`two_step_not_enabled`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
   /me/signing-pin:
     put:
       tags: [me]
@@ -1909,6 +2154,21 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string, minLength: 8 }
+        device_token: { type: string, description: From a earlier two-step sign-in with `remember_device`; skips the second step while valid }
+    TwoFactorChallenge:
+      type: object
+      required: [two_factor_required, challenge_token, expires_in, methods]
+      properties:
+        two_factor_required: { type: boolean, enum: [true] }
+        challenge_token: { type: string, example: chl_9d8c7b6a5f4e3d2c1b0a }
+        expires_in: { type: integer, example: 300 }
+        methods: { type: array, items: { type: string, enum: [authenticator, backup_code] } }
+    TwoFactorEnabled:
+      type: object
+      required: [enabled, backup_codes]
+      properties:
+        enabled: { type: boolean }
+        backup_codes: { type: array, items: { type: string, example: 4F7K-2M9Q } }
     RegisterRequest:
       type: object
       required: [email, password, full_name]

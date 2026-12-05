@@ -26,6 +26,12 @@ type Security interface {
 	UpdateSecurity(ctx context.Context, who authctx.Principal, p domain.SecurityPrefs) (domain.SecurityState, error)
 	SetSigningPin(ctx context.Context, who authctx.Principal, newPin, currentPassword string) error
 	VerifySigningPinFor(ctx context.Context, who authctx.Principal, pin string) (string, int, error)
+
+	SetupTwoFactor(ctx context.Context, who authctx.Principal, password string) (service.TwoFactorSetup, error)
+	EnableTwoFactor(ctx context.Context, who authctx.Principal, code string) ([]string, error)
+	TwoFactorStatus(ctx context.Context, who authctx.Principal) (service.TwoFactorStatus, error)
+	RegenerateBackupCodes(ctx context.Context, who authctx.Principal, password string) ([]string, error)
+	DisableTwoFactor(ctx context.Context, who authctx.Principal, password, code string) error
 }
 
 // WithSecurity mounts the security-settings endpoints (/me/sessions, /me/security, /me/signing-pin).
@@ -36,14 +42,19 @@ func (h *Handler) mountSecurity(mux *http.ServeMux, protected func(http.Handler)
 		return
 	}
 	for pattern, f := range map[string]http.HandlerFunc{
-		"GET /api/v1/me/sessions":                h.listSessions,
-		"DELETE /api/v1/me/sessions/{id}":        h.revokeSession,
-		"POST /api/v1/me/sessions/revoke-others": h.revokeOthers,
-		"GET /api/v1/me/security/activity":       h.securityActivity,
-		"GET /api/v1/me/security":                h.getSecurity,
-		"PUT /api/v1/me/security":                h.putSecurity,
-		"PUT /api/v1/me/signing-pin":             h.setSigningPin,
-		"POST /api/v1/me/signing-pin/verify":     h.verifySigningPin,
+		"GET /api/v1/me/sessions":                   h.listSessions,
+		"DELETE /api/v1/me/sessions/{id}":           h.revokeSession,
+		"POST /api/v1/me/sessions/revoke-others":    h.revokeOthers,
+		"GET /api/v1/me/security/activity":          h.securityActivity,
+		"GET /api/v1/me/security":                   h.getSecurity,
+		"PUT /api/v1/me/security":                   h.putSecurity,
+		"PUT /api/v1/me/signing-pin":                h.setSigningPin,
+		"POST /api/v1/me/signing-pin/verify":        h.verifySigningPin,
+		"GET /api/v1/me/security/2fa":               h.twoFactorStatus,
+		"POST /api/v1/me/security/2fa/setup":        h.twoFactorSetup,
+		"POST /api/v1/me/security/2fa/enable":       h.twoFactorEnable,
+		"POST /api/v1/me/security/2fa/backup-codes": h.twoFactorBackupCodes,
+		"DELETE /api/v1/me/security/2fa":            h.twoFactorDisable,
 	} {
 		mux.Handle(pattern, protected(f))
 	}
@@ -278,6 +289,93 @@ func (h *Handler) verifySigningPin(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, map[string]any{"signing_token": tok, "expires_in": ttl})
 }
 
+func (h *Handler) twoFactorStatus(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	st, err := h.sec.TwoFactorStatus(r.Context(), p)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var enabledAt, method any
+	if st.Enabled {
+		method = domain.TwoFactorMethodApp
+		if st.EnabledAt != nil {
+			enabledAt = st.EnabledAt.UTC().Format(time.RFC3339)
+		}
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusOK, map[string]any{"enabled": st.Enabled, "enabled_at": enabledAt,
+		"backup_codes_remaining": st.BackupCodesRemaining, "method": method})
+}
+
+func (h *Handler) twoFactorSetup(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	out, err := h.sec.SetupTwoFactor(h.withClient(r), p, req.Password)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusOK, map[string]any{"secret": out.Secret, "otpauth_uri": out.URI, "expires_in": out.ExpiresIn})
+}
+
+func (h *Handler) twoFactorEnable(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req struct {
+		Code string `json:"code"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	codes, err := h.sec.EnableTwoFactor(h.withClient(r), p, req.Code)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusOK, map[string]any{"enabled": true, "backup_codes": codes})
+}
+
+func (h *Handler) twoFactorBackupCodes(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	codes, err := h.sec.RegenerateBackupCodes(h.withClient(r), p, req.Password)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	httpx.JSON(w, http.StatusOK, map[string]any{"enabled": true, "backup_codes": codes})
+}
+
+func (h *Handler) twoFactorDisable(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req struct {
+		Password string `json:"password"`
+		Code     string `json:"code"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := h.sec.DisableTwoFactor(h.withClient(r), p, req.Password, req.Code); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // writeSecurityError maps the security errors; it reports whether it handled err.
 func writeSecurityError(w http.ResponseWriter, err error) bool {
 	var locked *domain.SigningLockedError
@@ -291,6 +389,16 @@ func writeSecurityError(w http.ResponseWriter, err error) bool {
 		httpx.Error(w, http.StatusNotFound, "session_not_found", "Sesi tidak ditemukan.")
 	case errors.Is(err, domain.ErrInvalidPin):
 		httpx.Error(w, http.StatusForbidden, "invalid_pin", "PIN salah.")
+	case errors.Is(err, domain.ErrTwoStepAlreadyEnabled):
+		httpx.Error(w, http.StatusConflict, "two_step_already_enabled", "Verifikasi dua langkah sudah aktif.")
+	case errors.Is(err, domain.ErrTwoStepSetupMissing):
+		httpx.Error(w, http.StatusConflict, "two_step_setup_missing", "Pengaturan belum dimulai atau sudah kedaluwarsa. Mulai lagi.")
+	case errors.Is(err, domain.ErrTwoStepNotEnabled):
+		httpx.Error(w, http.StatusConflict, "two_step_not_enabled", "Verifikasi dua langkah belum aktif.")
+	case errors.Is(err, domain.ErrChallengeExpired):
+		httpx.Error(w, http.StatusBadRequest, "challenge_expired", "Sesi verifikasi sudah berakhir. Masuk lagi.")
+	case errors.Is(err, domain.ErrTwoFactorRequired):
+		httpx.Error(w, http.StatusUnauthorized, "invalid_credentials", "Email atau kata sandi salah.")
 	case errors.Is(err, domain.ErrSigningPinNotSet):
 		httpx.Error(w, http.StatusConflict, "signing_pin_not_set", "PIN penandatanganan belum diatur.")
 	default:

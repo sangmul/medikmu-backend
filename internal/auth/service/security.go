@@ -385,7 +385,12 @@ func (s *Service) PurgeSecurity(ctx context.Context) (int, error) {
 	if s.sec == nil {
 		return 0, nil
 	}
-	return s.sec.PurgeSecurity(ctx, s.now().Add(-domain.AuthEventRetention), s.now())
+	n, err := s.sec.PurgeSecurity(ctx, s.now().Add(-domain.AuthEventRetention), s.now())
+	if err != nil || s.tf == nil {
+		return n, err
+	}
+	m, err := s.tf.PurgeTwoFactor(ctx, s.now())
+	return n + m, err
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

@@ -32,18 +32,25 @@ type Config struct {
 	Now func() time.Time
 	// Audit records session revocations and signing PIN changes. Nil: not recorded.
 	Audit audit.Recorder
+	// TOTPKey is the 32-byte AES-256 key that encrypts authenticator secrets. Empty: derived from JWTSecret (development
+	// and tests only; production passes TOTP_ENC_KEY).
+	TOTPKey []byte
+	// Notifier sends a security notification when two-step verification changes. Nil: none.
+	Notifier Notifier
 }
 
 // Service holds the auth use cases.
 type Service struct {
 	store domain.Store
-	sec   domain.SecurityStore // sessions, activity, settings, signing PIN; nil when the store has none
+	sec   domain.SecurityStore  // sessions, activity, settings, signing PIN; nil when the store has none
+	tf    domain.TwoFactorStore // two-step verification; nil when the store has none
 	cfg   Config
 	now   func() time.Time
 	// dummyHash is verified against when the user does not exist, so login timing
 	// does not reveal whether an email is registered.
 	dummyHash string
 	otpKey    []byte // HMAC key for OTP hashes, derived from the JWT secret
+	totpKey   []byte // AES-256 key for authenticator secrets
 }
 
 // New builds a Service. It returns an error for an unusable configuration.
@@ -69,8 +76,17 @@ func New(store domain.Store, cfg Config) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
+	totpKey := cfg.TOTPKey
+	if len(totpKey) == 0 {
+		k := sha256.Sum256(append([]byte("medikmu/totp/v1:"), cfg.JWTSecret...))
+		totpKey = k[:]
+	}
+	if len(totpKey) != 32 {
+		return nil, errors.New("auth: TOTP key must be 32 bytes")
+	}
 	sec, _ := store.(domain.SecurityStore)
-	return &Service{store: store, sec: sec, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:]}, nil
+	tf, _ := store.(domain.TwoFactorStore)
+	return &Service{store: store, sec: sec, tf: tf, cfg: cfg, now: now, dummyHash: dummy, otpKey: key[:], totpKey: totpKey}, nil
 }
 
 // RegisterInput is the data needed to create an account.
@@ -126,13 +142,27 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (domain.TokenP
 // backoff (*domain.RateLimitError, code too_many_attempts). The counter is keyed by the e-mail hash, so unknown
 // e-mails are throttled identically.
 func (s *Service) Login(ctx context.Context, email, password string) (domain.TokenPair, error) {
-	email = normalizeEmail(email)
+	res, err := s.SignIn(ctx, LoginInput{Email: email, Password: password})
+	if err != nil {
+		return domain.TokenPair{}, err
+	}
+	if res.Pair == nil {
+		return domain.TokenPair{}, domain.ErrTwoFactorRequired
+	}
+	return *res.Pair, nil
+}
+
+// SignIn checks the credentials. An account with two-step verification gets a Challenge instead of tokens unless the
+// request carries a remembered device token; the failure counter then stays until the second step succeeds.
+func (s *Service) SignIn(ctx context.Context, in LoginInput) (SignInResult, error) {
+	email := normalizeEmail(in.Email)
+	password := in.Password
 	key := emailHash(email)
 	now := s.now()
 	if until, err := s.store.Throttle(ctx, key); err != nil {
-		return domain.TokenPair{}, err
+		return SignInResult{}, err
 	} else if until.After(now) {
-		return domain.TokenPair{}, &domain.RateLimitError{Code: "too_many_attempts", RetryAfter: until.Sub(now)}
+		return SignInResult{}, &domain.RateLimitError{Code: "too_many_attempts", RetryAfter: until.Sub(now)}
 	}
 
 	user, err := s.store.UserByEmail(ctx, email)
@@ -140,7 +170,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (domain.Tok
 	if errors.Is(err, domain.ErrNotFound) {
 		_, _ = verifyPassword(password, s.dummyHash) // equalize timing
 	} else if err != nil {
-		return domain.TokenPair{}, err
+		return SignInResult{}, err
 	}
 	ok := false
 	if known {
@@ -150,12 +180,30 @@ func (s *Service) Login(ctx context.Context, email, password string) (domain.Tok
 	}
 	if !ok {
 		if _, err := s.store.RecordLoginFailure(ctx, key, now); err != nil {
-			return domain.TokenPair{}, err
+			return SignInResult{}, err
 		}
 		s.event(ctx, user.ID, key, domain.EventSignInFailed)
-		return domain.TokenPair{}, domain.ErrInvalidCredentials
+		return SignInResult{}, domain.ErrInvalidCredentials
 	}
 
+	if need, err := s.needsSecondStep(ctx, user.ID, in.DeviceToken); err != nil {
+		return SignInResult{}, err
+	} else if need {
+		ch, err := s.newChallenge(ctx, user.ID)
+		if err != nil {
+			return SignInResult{}, err
+		}
+		return SignInResult{Challenge: ch}, nil
+	}
+	pair, err := s.completeSignIn(ctx, user, key)
+	if err != nil {
+		return SignInResult{}, err
+	}
+	return SignInResult{Pair: &pair}, nil
+}
+
+// completeSignIn starts the session once every factor passed.
+func (s *Service) completeSignIn(ctx context.Context, user domain.User, key string) (domain.TokenPair, error) {
 	memberships, err := s.store.Memberships(ctx, user.ID)
 	if err != nil {
 		return domain.TokenPair{}, err

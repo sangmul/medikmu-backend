@@ -13,6 +13,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Audit log: `GET /audit-logs`, `GET /audit-logs/export`, `POST /audit-logs/events` (`internal/auditlog`); append-only enforced in the database
 - ☑ Notifications (`internal/notifications`): in-app list, mark read, preferences (staff and patient), devices, `/me/home` shell, FCM push (no-op without credentials), `Notify` for producer modules
 - ☑ Security settings (`internal/auth`): sessions list and revoke, sign-in activity, security preferences, signing PIN with lockout and single-use signing tokens
+- ☑ Two-step verification (`internal/auth`): TOTP enrolment, backup codes, login challenge, remembered devices (SMS fallback not built)
 - ☐ Notifications later: daily-summary e-mail (needs the schedule module), SMS, real `/me/home` sources, patient names in staff details, WebSocket
 - ☐ Team later: change a member's role, leave a facility
 

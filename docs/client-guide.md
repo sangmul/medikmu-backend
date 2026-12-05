@@ -102,6 +102,20 @@ One set of endpoints for both apps; the **shape follows the token context** (fac
 - `POST /me/signing-pin/verify {pin}` returns `{signing_token, expires_in: 120}`. Sign endpoints of other modules take that token (single use) or
   `signing_pin`. 5 wrong PINs in 15 minutes: 423 `signing_locked` with `details.retry_after_seconds` and `Retry-After`. 409 `signing_pin_not_set`.
 
+## Two-step verification (staff web, opt-in)
+- Enrol: `POST /me/security/2fa/setup {password}` returns `secret`, `otpauth_uri` (render it as a QR code) and `expires_in: 600`; then
+  `POST /me/security/2fa/enable {code}` returns `backup_codes` (10, `XXXX-XXXX`) **once**. The other sessions are signed out.
+  The secret is never returned again. `GET /me/security/2fa` returns the status (`enabled`, `enabled_at`, `backup_codes_remaining`, `method`).
+- `POST /me/security/2fa/backup-codes {password}` replaces the codes; `DELETE /me/security/2fa {password, code}` turns it off (the code may be a
+  backup code). Errors: 409 `two_step_already_enabled | two_step_setup_missing | two_step_not_enabled`, 400 `otp_invalid`, 403 `invalid_credentials`.
+- **Sign-in changes only for users who enabled it.** `POST /auth/login` then returns 200 with
+  `{two_factor_required: true, challenge_token, expires_in: 300, methods}` instead of tokens. Finish with
+  `POST /auth/login/2fa {challenge_token, code, remember_device?}`: the same `TokenPair`, plus `device_token` when `remember_device` is true.
+  Store the `device_token` and send it as `device_token` in later `POST /auth/login` bodies to skip the second step for 30 days.
+  `code` is a 6-digit authenticator code (each 30 s step works once) or a backup code (once). 400 `challenge_expired` means start over with login.
+  Wrong codes count toward the same lock as wrong passwords (429 `too_many_attempts`).
+- A client that ignores `two_factor_required` would treat the response as a failed login: check for it before reading `access_token`.
+
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:
 ```json
