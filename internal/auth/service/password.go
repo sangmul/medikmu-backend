@@ -56,6 +56,6 @@ func verifyPassword(password, encoded string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("decode hash: %w", err)
 	}
-	got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
+	got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want))) //nolint:gosec // hash length is a few dozen bytes
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

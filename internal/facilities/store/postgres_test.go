@@ -115,7 +115,7 @@ func TestCreateFacility_AdminAndCap(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := st.CreateFacility(ctx, domain.Facility{Name: "Klinik Paralel", Kind: "clinic", CreatedBy: owner}); err == nil {
+			if _, err := st.CreateFacility(ctx, domain.Facility{Name: "Klinik Kedua", Kind: "clinic", CreatedBy: owner}); err == nil {
 				created.Add(1)
 			} else if !errors.Is(err, domain.ErrLimitReached) {
 				t.Errorf("unexpected error: %v", err)

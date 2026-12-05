@@ -26,7 +26,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -p 1 ./...
       - run: go build ./...
 
   lint:
@@ -38,7 +38,7 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.1
+          version: latest
 
   openapi:
     runs-on: ubuntu-latest

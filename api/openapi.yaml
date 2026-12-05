@@ -13,6 +13,8 @@ servers:
     variables:
       domain:
         default: your-name.ngrok-free.app
+security:
+  - bearerAuth: []
 tags:
   - name: auth
   - name: me
@@ -25,6 +27,7 @@ paths:
     post:
       tags: [auth]
       operationId: register
+      security: []
       summary: Create a patient account and sign in
       description: |
         Creates a user (a patient by default) and returns tokens. Staff are attached to facilities
@@ -58,6 +61,7 @@ paths:
     post:
       tags: [auth]
       operationId: logout
+      security: []
       summary: End the session the refresh token belongs to
       description: Idempotent. Unknown tokens are ignored.
       requestBody:
@@ -101,6 +105,7 @@ paths:
     post:
       tags: [auth]
       operationId: login
+      security: []
       summary: Sign in with email and password
       description: |
         If the user belongs to exactly one facility it becomes the active facility;
@@ -124,6 +129,7 @@ paths:
     post:
       tags: [auth]
       operationId: refreshToken
+      security: []
       summary: Exchange a refresh token for a new token pair
       requestBody:
         required: true
@@ -766,7 +772,7 @@ components:
       required: [email, password, full_name]
       properties:
         email: { type: string, format: email }
-        phone: { type: string, description: Optional. 9-15 digits; normalized to digits, a leading + is kept }
+        phone: { type: string, description: "Optional. 9-15 digits; normalized to digits (a leading + is kept)" }
         password: { type: string, minLength: 8, maxLength: 128 }
         full_name: { type: string, maxLength: 120 }
     RefreshRequest:
@@ -846,9 +852,10 @@ components:
         has_nik: { type: boolean }
         avatar_tone: { type: string, enum: [purple, blue, orange, teal] }
         bpjs:
+          type: object
+          nullable: true
           allOf:
             - $ref: "#/components/schemas/FamilyBpjs"
-          nullable: true
           description: Whether the card is active needs BPJS integration and is not returned yet
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
