@@ -115,7 +115,13 @@ func newLocal(t *testing.T) *objstore.Local {
 	return l
 }
 
-func doReq(t *testing.T, method, rawURL string, headers map[string]string, body []byte) *http.Response {
+// result is what the tests inspect of a response (doReq closes the body).
+type result struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func doReq(t *testing.T, method, rawURL string, headers map[string]string, body []byte) result {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), method, rawURL, bytes.NewReader(body))
 	if err != nil {
@@ -128,8 +134,8 @@ func doReq(t *testing.T, method, rawURL string, headers map[string]string, body 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	_ = resp.Body.Close()
+	return result{StatusCode: resp.StatusCode, Header: resp.Header}
 }
 
 func TestLocalRoundTripAndGuards(t *testing.T) {

@@ -55,7 +55,13 @@ func newEnv(t *testing.T) *env {
 	return &env{srv: srv, audit: au}
 }
 
-func (e *env) do(t *testing.T, method, path, token string, body any) (*http.Response, []byte) {
+// response is the part of an http.Response the tests look at (the body is read and closed by do).
+type response struct {
+	StatusCode int
+	Header     http.Header
+}
+
+func (e *env) do(t *testing.T, method, path, token string, body any) (response, []byte) {
 	t.Helper()
 	var rd io.Reader
 	if body != nil {
@@ -73,7 +79,7 @@ func (e *env) do(t *testing.T, method, path, token string, body any) (*http.Resp
 	}
 	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
-	return resp, b
+	return response{StatusCode: resp.StatusCode, Header: resp.Header}, b
 }
 
 type fileResp struct {

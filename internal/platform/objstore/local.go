@@ -211,7 +211,7 @@ func (l *Local) put(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "checksum mismatch", http.StatusBadRequest)
 		return
 	}
-	if err := os.WriteFile(p+".ct", []byte(ct), 0o600); err != nil {
+	if err := os.WriteFile(p+".ct", []byte(ct), 0o600); err != nil { //nolint:gosec // p is built from a validated key
 		http.Error(w, "storage error", http.StatusInternalServerError)
 		return
 	}
