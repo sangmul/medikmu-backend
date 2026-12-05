@@ -61,6 +61,9 @@ may need to integrate with **SatuSehat**. The web app already models these areas
   user is a manual operation (delete their `user_totp` row after verifying their identity), never an API that bypasses 2FA.
 - **Remembered devices** (`device_token`, 30 days) skip only the second step, not the password. They are removed when 2FA is turned off.
 - **Sign-in activity** (`auth_events`) is deleted after 12 months by an hourly sweeper; sessions have no GeoIP location.
+- **Licence numbers and integrations** (settings module). Licence numbers (STR, SIP, STRA, SIPA) are identifiers, not secrets, but audit rows and
+  logs carry ids only, never the numbers. Connecting an app only flips a flag and is audited; storing real SATUSEHAT or BPJS P-Care credentials needs
+  a security review first (encrypted at rest, like the two-step secrets). Nothing verifies a licence yet, so `licence_verified` is always `false`.
 - **Rate limiting is in-memory and per process** (`httpx.Limiter`). Fine for one instance; use Redis before running several.
 - **Audit log is append-only in the database** (trigger rejects UPDATE and DELETE; migration 000009). A superuser or a schema migration can still bypass it, and there is no purge, so retention is unbounded until a policy is set. Streaming the log to write-once storage is still open.
 - **Development runs through a public ngrok URL** ([ADR 0004](adr/0004-dev-via-ngrok.md)): fake data only.

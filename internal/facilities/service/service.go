@@ -261,6 +261,22 @@ func (s *Service) Team(ctx context.Context, who authctx.Principal) ([]domain.Mem
 	return s.store.Members(ctx, who.FacilityID)
 }
 
+// AdminIDs returns the user ids of a facility's admins. It is for trusted in-process callers (cmd/api adapters that notify
+// admins) and does no authorization: never expose it through an endpoint.
+func (s *Service) AdminIDs(ctx context.Context, facilityID string) ([]string, error) {
+	members, err := s.store.Members(ctx, facilityID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, m := range members {
+		if m.Role == domain.RoleAdmin {
+			ids = append(ids, m.UserID)
+		}
+	}
+	return ids, nil
+}
+
 // RemoveMember removes a staff member. The last admin cannot be removed.
 func (s *Service) RemoveMember(ctx context.Context, who authctx.Principal, userID string) error {
 	if !s.isAdmin(who) {

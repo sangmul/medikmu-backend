@@ -241,3 +241,15 @@ func TestAcceptInvite_Credentials(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminIDs(t *testing.T) {
+	e := newEnv()
+	admin, fid := e.setup(t)
+	ids, err := e.svc.AdminIDs(context.Background(), fid)
+	if err != nil || len(ids) != 1 || ids[0] != admin.UserID {
+		t.Fatalf("admins: %v %v", err, ids)
+	}
+	if ids, err := e.svc.AdminIDs(context.Background(), "b0000000-0000-4000-8000-0000000000ff"); err != nil || len(ids) != 0 {
+		t.Fatalf("unknown facility: %v %v", err, ids)
+	}
+}

@@ -30,6 +30,9 @@ var securityReasons = map[string]string{ //nolint:gosec // display texts, not cr
 	"two_factor_enabled": "Verifikasi dua langkah diaktifkan", "two_factor_disabled": "Verifikasi dua langkah dimatikan",
 }
 
+// systemReasons are the detail lines of staff "system" notifications, by data.reason.
+var systemReasons = map[string]string{"licence_changed": "Nomor izin praktik seorang tenaga kesehatan diubah dan perlu diverifikasi"}
+
 // PushTitle is the generic push title for a notification: static text by kind, never data.
 func PushTitle(n domain.Notification) string {
 	if n.FacilityID != "" {
@@ -114,6 +117,10 @@ func (r *renderer) staff(n domain.Notification) StaffItem {
 	case domain.KindSecurityAlert:
 		it.Detail = "Periksa aktivitas akun Anda"
 		if d, ok := securityReasons[str(n.Data, "reason")]; ok {
+			it.Detail = d
+		}
+	case domain.KindSystem:
+		if d, ok := systemReasons[str(n.Data, "reason")]; ok {
 			it.Detail = d
 		}
 	case domain.KindDocument:
