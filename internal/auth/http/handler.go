@@ -43,6 +43,7 @@ type Handler struct {
 	// codeLimit is a stricter per-IP limit for endpoints that send e-mail (forgot-password); nil = none.
 	codeLimit  func(http.Handler) http.Handler
 	trustProxy bool
+	sec        Security // nil: security-settings routes are not mounted
 }
 
 // Option customizes a Handler.
@@ -99,6 +100,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/me/email/change-request", protected(http.HandlerFunc(h.requestEmailChange)))
 	mux.Handle("GET /api/v1/me", protected(http.HandlerFunc(h.me)))
 	mux.Handle("PUT /api/v1/me/profile", protected(http.HandlerFunc(h.updateProfile)))
+	h.mountSecurity(mux, protected)
 }
 
 // --- request / response bodies (mirror api/openapi.yaml) ---
@@ -388,7 +390,8 @@ func (h *Handler) withClient(r *http.Request) context.Context {
 	if len(ua) > 255 {
 		ua = ua[:255]
 	}
-	return domain.WithClient(r.Context(), domain.ClientInfo{IP: httpx.ClientIP(r, h.trustProxy), UserAgent: ua})
+	return domain.WithClient(r.Context(), domain.ClientInfo{IP: httpx.ClientIP(r, h.trustProxy), UserAgent: ua,
+		DeviceName: r.Header.Get("X-Device-Name"), Platform: r.Header.Get("X-Platform")})
 }
 
 func writeSent(w http.ResponseWriter, r *http.Request, sent service.OTPSent, err error) {
@@ -423,6 +426,9 @@ func noStore(w http.ResponseWriter) {
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
 	var rl *domain.RateLimitError
+	if writeSecurityError(w, err) {
+		return
+	}
 	switch {
 	case errors.As(err, &ve):
 		code, msg := "validation_failed", "Data tidak valid."

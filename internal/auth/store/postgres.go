@@ -184,7 +184,7 @@ func (p *Postgres) RevokeUserSessions(ctx context.Context, userID, exceptFamily 
 }
 
 func (p *Postgres) SetPassword(ctx context.Context, userID, hash string) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, hash)
+	tag, err := p.pool.Exec(ctx, `UPDATE users SET password_hash = $2, password_changed_at = now() WHERE id = $1`, userID, hash)
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}

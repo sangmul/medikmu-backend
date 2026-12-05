@@ -89,6 +89,19 @@ One set of endpoints for both apps; the **shape follows the token context** (fac
   are empty/zero until those modules exist; `has_unread_notifications` is real.
 - Errors on these endpoints use `validation_failed` (422) like the rest of the API.
 
+## Security settings (staff web)
+- `GET /me/sessions`: one row per signed-in device (`device_name`, `platform`, `ip`, `last_active_at`, `current`). `approx_location` is always `null`
+  (no GeoIP). Send `X-Device-Name` and `X-Platform` (`web|android|ios`) on login to name the device; otherwise they come from the User-Agent.
+- `DELETE /me/sessions/{id}` signs one device out (404 `session_not_found`, also for someone else's id); `POST /me/sessions/revoke-others {}` returns
+  `{revoked}`. **A revoked device cannot refresh, but its access token works until it expires (15 minutes at most).**
+- `GET /me/security/activity?limit=&cursor=` (default 10, max 50): your own sign-ins, failures and credential changes, newest first, kept 12 months.
+  `latest_failed_alert` is the newest failure of the last 7 days while `failed_signin_alert` is on.
+- `GET|PUT /me/security`: `auto_lock_minutes` (0, 5, 15, 30), `pin_on_lab_review`, `failed_signin_alert`, `sms_backup`. PUT needs all four.
+  The server only stores auto-lock; the web UI enforces it. `sms_backup: true` needs a verified phone (422 `phone_not_verified`).
+- `PUT /me/signing-pin {new_pin, current_password}` (doctor, nurse, pharmacist): 6 digits, no all-same, runs or repeated blocks (422 `invalid_pin`).
+- `POST /me/signing-pin/verify {pin}` returns `{signing_token, expires_in: 120}`. Sign endpoints of other modules take that token (single use) or
+  `signing_pin`. 5 wrong PINs in 15 minutes: 423 `signing_locked` with `details.retry_after_seconds` and `Retry-After`. 409 `signing_pin_not_set`.
+
 ## Errors
 Always this shape; branch on `code`, show `message` (Indonesian) to users:
 ```json

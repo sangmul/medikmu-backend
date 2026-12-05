@@ -21,6 +21,7 @@ type MemStore struct {
 	failures    map[string]int
 	locks       map[string]time.Time
 	events      []domain.AuthEvent
+	sec         secData
 }
 
 // NewMemStore returns an empty store.
@@ -233,6 +234,7 @@ func (m *MemStore) RevokeUserSessions(_ context.Context, userID, exceptFamily st
 
 func (m *MemStore) SetPassword(_ context.Context, userID, hash string) error {
 	m.mu.Lock()
+	m.sec.passwordChanged(userID)
 	defer m.mu.Unlock()
 	u, ok := m.users[userID]
 	if !ok {

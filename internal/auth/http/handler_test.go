@@ -33,7 +33,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := authhttp.New(svc)
+	h := authhttp.New(svc, authhttp.WithSecurity(svc))
 	staffOnly := httpx.RequireAuth(svc.VerifyAccessToken)(httpx.RequireFacility(domain.RoleDoctor)(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, _ := authctx.From(r.Context())

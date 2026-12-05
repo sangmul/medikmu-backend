@@ -1160,6 +1160,249 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "422":
           $ref: "#/components/responses/Error"
+  /me/sessions:
+    get:
+      tags: [me]
+      operationId: listSessions
+      summary: Signed-in devices (one row per active session)
+      description: |
+        A session is one refresh-token family. `device_name` comes from `X-Device-Name` (clients may send it) or is derived from
+        the `User-Agent` at sign-in. `approx_location` is always null: there is no GeoIP database in the MVP.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Active sessions, most recently active first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        "401":
+          $ref: "#/components/responses/Error"
+  /me/sessions/{id}:
+    delete:
+      tags: [me]
+      operationId: revokeSession
+      summary: Sign a device out (own sessions only)
+      description: |
+        Revokes the session's refresh tokens at once, so it cannot refresh any more. Its access token stays valid until it
+        expires (at most 15 minutes). Revoking the current session equals logout. Audited as `session.revoke`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Revoked
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`session_not_found` (also for another user's session)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /me/sessions/revoke-others:
+    post:
+      tags: [me]
+      operationId: revokeOtherSessions
+      summary: Sign out of all other devices
+      description: Keeps only the caller's current session. A token issued before sessions existed has no current session (401).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: How many sessions were revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer }
+        "401":
+          $ref: "#/components/responses/Error"
+  /me/security/activity:
+    get:
+      tags: [me]
+      operationId: securityActivity
+      summary: Recent sign-in and credential activity of the caller
+      description: |
+        Only the caller's own events (admins cannot see other people's). Failed sign-ins appear only when the e-mail matched this
+        account. Events are kept 12 months. `latest_failed_alert` is the latest failure in the last 7 days when
+        `failed_signin_alert` is on, otherwise null.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor, latest_failed_alert]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/SecurityEvent" }
+                  next_cursor: { type: string, nullable: true }
+                  latest_failed_alert:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: string }
+                      at: { type: string, format: date-time }
+                      approx_location: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /me/security:
+    get:
+      tags: [me]
+      operationId: getSecurity
+      summary: Security settings (any staff role)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Settings (defaults until saved)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecuritySettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [me]
+      operationId: updateSecurity
+      summary: Change security settings
+      description: |
+        All four editable fields are required. The read-only fields may be echoed back and are ignored. `auto_lock_minutes` is
+        0 (never), 5, 15 or 30. `sms_backup: true` needs a verified phone (422 `phone_not_verified`) and has no effect until
+        two-step verification exists. Auto-lock is enforced by the web UI; the server stores the preference.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecuritySettings"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecuritySettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /me/signing-pin:
+    put:
+      tags: [me]
+      operationId: setSigningPin
+      summary: Set or change the 6-digit signing PIN (doctor, nurse, pharmacist)
+      description: |
+        Requires the current password (a wrong one counts toward login throttling). Stored as an argon2id hash; never an
+        authentication factor and never logged. Rejects all-same digits, runs (123456, 654321) and repeated blocks (121212, 123123)
+        with 422 `invalid_pin`. Records `signing_pin_changed` and an audit entry, and invalidates unused signing tokens.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_pin, current_password]
+              properties:
+                new_pin: { type: string, pattern: "^[0-9]{6}$" }
+                current_password: { type: string }
+      responses:
+        "204":
+          description: Saved
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`forbidden` (role) or `invalid_credentials` (wrong password)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /me/signing-pin/verify:
+    post:
+      tags: [me]
+      operationId: verifySigningPin
+      summary: Check the signing PIN and get a single-use signing token
+      description: |
+        Other modules' sign endpoints accept either `signing_pin` in their body or this token (single use, 120 seconds, bound to
+        the caller). 5 wrong PINs in 15 minutes lock signing for 15 minutes (423 `signing_locked`, `details.retry_after_seconds`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin: { type: string }
+      responses:
+        "200":
+          description: Verified
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [signing_token, expires_in]
+                properties:
+                  signing_token: { type: string, example: sgn_Q2w3E4r5T6y7U8i9O0p1 }
+                  expires_in: { type: integer, example: 120 }
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`invalid_pin` or `forbidden` (role)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: "`signing_pin_not_set`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "423":
+          description: "`signing_locked`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
   /files:
     post:
       tags: [files]
@@ -1470,6 +1713,40 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    Session:
+      type: object
+      required: [id, device_name, platform, ip, approx_location, facility_id, last_active_at, created_at, current]
+      properties:
+        id: { type: string, format: uuid }
+        device_name: { type: string }
+        platform: { type: string, enum: [web, android, ios, unknown] }
+        ip: { type: string }
+        approx_location: { type: string, nullable: true }
+        facility_id: { type: string, format: uuid, nullable: true }
+        last_active_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        current: { type: boolean }
+    SecurityEvent:
+      type: object
+      required: [id, kind, ok, device_name, approx_location, at]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [sign_in, sign_in_failed, password_changed, password_reset, two_factor_enabled, two_factor_disabled, signing_pin_changed] }
+        ok: { type: boolean }
+        device_name: { type: string }
+        approx_location: { type: string, nullable: true }
+        at: { type: string, format: date-time }
+    SecuritySettings:
+      type: object
+      required: [auto_lock_minutes, pin_on_lab_review, failed_signin_alert, sms_backup]
+      properties:
+        auto_lock_minutes: { type: integer, enum: [0, 5, 15, 30] }
+        pin_on_lab_review: { type: boolean }
+        failed_signin_alert: { type: boolean }
+        sms_backup: { type: boolean }
+        signing_pin_set: { type: boolean, readOnly: true }
+        password_changed_at: { type: string, format: date-time, nullable: true, readOnly: true }
+        two_step_enabled: { type: boolean, readOnly: true }
     StaffNotification:
       type: object
       required: [id, kind, title, detail, link, read, created_at]
