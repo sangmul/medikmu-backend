@@ -20,7 +20,8 @@ import (
 // Auth is the subset of the auth service the HTTP layer needs.
 type Auth interface {
 	Register(ctx context.Context, in service.RegisterInput) (domain.TokenPair, error)
-	Login(ctx context.Context, email, password string) (domain.TokenPair, error)
+	SignIn(ctx context.Context, in service.LoginInput) (service.SignInResult, error)
+	LoginTwoFactor(ctx context.Context, in service.LoginTwoFactorInput) (domain.TokenPair, string, error)
 	Refresh(ctx context.Context, refreshToken string) (domain.TokenPair, error)
 	Logout(ctx context.Context, refreshToken string) error
 	SwitchFacility(ctx context.Context, userID, refreshToken, facilityID string) (domain.TokenPair, error)
@@ -82,6 +83,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/auth/register", limited(h.register))
 	mux.Handle("POST /api/v1/auth/login", limited(h.login))
 	mux.Handle("POST /api/v1/auth/refresh", limited(h.refresh))
+	mux.Handle("POST /api/v1/auth/login/2fa", limited(h.loginTwoFactor))
 	mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
 	codeLimited := func(f http.HandlerFunc) http.Handler {
 		if h.codeLimit == nil {
@@ -113,8 +115,15 @@ type registerRequest struct {
 }
 
 type loginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email       string `json:"email"`
+	Password    string `json:"password"`
+	DeviceToken string `json:"device_token"`
+}
+
+type loginTwoFactorRequest struct {
+	ChallengeToken string `json:"challenge_token"`
+	Code           string `json:"code"`
+	RememberDevice bool   `json:"remember_device"`
 }
 
 type refreshRequest struct {
@@ -179,12 +188,36 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	pair, err := h.auth.Login(h.withClient(r), req.Email, req.Password)
+	res, err := h.auth.SignIn(h.withClient(r), service.LoginInput{Email: req.Email, Password: req.Password, DeviceToken: req.DeviceToken})
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	writePair(w, http.StatusOK, pair)
+	if res.Challenge != nil {
+		noStore(w)
+		httpx.JSON(w, http.StatusOK, map[string]any{"two_factor_required": true, "challenge_token": res.Challenge.Token,
+			"expires_in": res.Challenge.ExpiresIn, "methods": res.Challenge.Methods})
+		return
+	}
+	writePair(w, http.StatusOK, *res.Pair)
+}
+
+func (h *Handler) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
+	var req loginTwoFactorRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	pair, device, err := h.auth.LoginTwoFactor(h.withClient(r), service.LoginTwoFactorInput{ChallengeToken: req.ChallengeToken, Code: req.Code, RememberDevice: req.RememberDevice})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	resp := map[string]any{"access_token": pair.AccessToken, "refresh_token": pair.RefreshToken, "expires_in": pair.ExpiresIn}
+	if device != "" {
+		resp["device_token"] = device
+	}
+	httpx.JSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {

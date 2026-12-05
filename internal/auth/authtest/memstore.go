@@ -22,6 +22,7 @@ type MemStore struct {
 	locks       map[string]time.Time
 	events      []domain.AuthEvent
 	sec         secData
+	tf          tfData
 }
 
 // NewMemStore returns an empty store.

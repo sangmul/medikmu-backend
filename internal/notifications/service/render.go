@@ -27,6 +27,7 @@ var staffPaths = map[string]string{
 
 var securityReasons = map[string]string{ //nolint:gosec // display texts, not credentials
 	"sign_in_blocked": "Percobaan masuk gagal diblokir", "new_device": "Masuk dari perangkat baru", "password_changed": "Kata sandi diubah",
+	"two_factor_enabled": "Verifikasi dua langkah diaktifkan", "two_factor_disabled": "Verifikasi dua langkah dimatikan",
 }
 
 // PushTitle is the generic push title for a notification: static text by kind, never data.

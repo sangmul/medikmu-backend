@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -81,19 +82,6 @@ func run() error {
 	}
 
 	auditor := audit.NewPostgres(pool)
-	authSvc, err := authservice.New(authstore.New(pool), authservice.Config{
-		JWTSecret:  []byte(cfg.JWTSecret),
-		Issuer:     cfg.JWTIssuer,
-		AccessTTL:  cfg.AccessTTL,
-		RefreshTTL: cfg.RefreshTTL,
-		Mailer:     mail,
-		Audit:      auditor,
-	})
-	if err != nil {
-		return err
-	}
-
-	go purgeSecurity(ctx, authSvc)
 	objects, localObjects, err := newObjectStore(cfg)
 	if err != nil {
 		return err
@@ -114,6 +102,25 @@ func run() error {
 	notifSvc := notificationsservice.New(notificationsstore.New(pool), notificationsservice.WithPush(pusher), notificationsservice.WithMailer(mail),
 		notificationsservice.WithFamily(familyMembers{familySvc}), notificationsservice.WithResolver(familyMembers{familySvc}))
 	go notifSvc.Run(ctx, 2)
+	totpKey, err := totpEncKey(cfg)
+	if err != nil {
+		return err
+	}
+	authSvc, err := authservice.New(authstore.New(pool), authservice.Config{
+		JWTSecret:  []byte(cfg.JWTSecret),
+		Issuer:     cfg.JWTIssuer,
+		AccessTTL:  cfg.AccessTTL,
+		RefreshTTL: cfg.RefreshTTL,
+		Mailer:     mail,
+		Audit:      auditor,
+		TOTPKey:    totpKey,
+		Notifier:   securityNotices{notifSvc},
+	})
+	if err != nil {
+		return err
+	}
+
+	go purgeSecurity(ctx, authSvc)
 	go purgeNotifications(ctx, notifSvc)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
@@ -262,6 +269,27 @@ func purgeNotifications(ctx context.Context, svc *notificationsservice.Service) 
 			}
 		}
 	}
+}
+
+// totpEncKey returns the key that encrypts authenticator secrets: TOTP_ENC_KEY, or in development a key derived from
+// JWT_SECRET (config.Load rejects an empty key in production).
+func totpEncKey(cfg config.Config) ([]byte, error) {
+	if cfg.TOTPEncKey == "" {
+		return nil, nil // the auth service derives one
+	}
+	k, err := hex.DecodeString(cfg.TOTPEncKey)
+	if err != nil {
+		return nil, fmt.Errorf("TOTP_ENC_KEY: %w", err)
+	}
+	return k, nil
+}
+
+// securityNotices adapts the notifications module to the auth module's Notifier port.
+type securityNotices struct{ svc *notificationsservice.Service }
+
+func (n securityNotices) SecurityChanged(ctx context.Context, userID, facilityID, reason string) error {
+	return n.svc.Notify(ctx, notificationsdomain.Event{UserID: userID, FacilityID: facilityID, Kind: notificationsdomain.KindSecurityAlert,
+		Data: map[string]any{"reason": reason}})
 }
 
 // purgeSecurity removes old sign-in events, idle sessions and expired signing tokens once an hour until ctx ends.

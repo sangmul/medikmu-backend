@@ -39,7 +39,7 @@ func TestLoad_RejectsThePublicPlaceholderSecretWhenExposed(t *testing.T) {
 }
 
 func TestLoad_RandomSecretIsAcceptedEverywhere(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "APP_ENV": "production", "TRUST_PROXY": "true", "MAIL_DRIVER": "smtp", "SMTP_HOST": "smtp.example.com", "STORAGE_DRIVER": "s3", "S3_ENDPOINT": "https://s3.example.com", "S3_BUCKET": "b", "S3_ACCESS_KEY": "k", "S3_SECRET_KEY": "s"})
+	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "APP_ENV": "production", "TOTP_ENC_KEY": goodTOTPKey, "TRUST_PROXY": "true", "MAIL_DRIVER": "smtp", "SMTP_HOST": "smtp.example.com", "STORAGE_DRIVER": "s3", "S3_ENDPOINT": "https://s3.example.com", "S3_BUCKET": "b", "S3_ACCESS_KEY": "k", "S3_SECRET_KEY": "s"})
 	if _, err := Load(); err != nil {
 		t.Fatal(err)
 	}
