@@ -24,6 +24,7 @@ tags:
   - name: family
   - name: files
   - name: audit
+  - name: notifications
 paths:
   /auth/register:
     post:
@@ -956,6 +957,209 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "429":
           $ref: "#/components/responses/Error"
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: In-app notifications of the caller
+      description: |
+        One endpoint for both clients; the shape follows the token context. **Facility context** (web staff) returns
+        `StaffNotification` items scoped to the active facility (a user removed from the facility stops seeing them);
+        **personal context** (patient app) returns `PatientNotification` items. Titles and details are rendered at read time
+        from IDs, so names are never stored with the notification. Entries older than 90 days are not listed.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - { name: category, in: query, description: Personal context only, schema: { type: string, enum: [visit, lab, medicine, vaccine, chat, kia, system] } }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor, unread_count]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      oneOf:
+                        - $ref: "#/components/schemas/StaffNotification"
+                        - $ref: "#/components/schemas/PatientNotification"
+                  next_cursor: { type: string, nullable: true }
+                  unread_count: { type: integer }
+        "401":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /notifications/read:
+    post:
+      tags: [notifications]
+      operationId: markNotificationsRead
+      summary: Mark notifications read (idempotent)
+      description: Send either `ids` (up to 100) or `all` true. Only the caller's own notifications in the current context are touched.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+                all: { type: boolean }
+      responses:
+        "200":
+          description: Marked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, unread_count]
+                properties:
+                  updated: { type: integer, description: Notifications that changed from unread to read }
+                  unread_count: { type: integer }
+        "401":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /me/notification-preferences:
+    get:
+      tags: [notifications]
+      operationId: getNotificationPreferences
+      summary: Notification preferences (shape follows the token context)
+      description: Facility context returns `StaffNotificationPreferences`, personal context returns `PatientNotificationPreferences`. Defaults until saved.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Preferences
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/StaffNotificationPreferences"
+                  - $ref: "#/components/schemas/PatientNotificationPreferences"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [notifications]
+      operationId: updateNotificationPreferences
+      summary: Replace notification preferences (same body as GET)
+      description: |
+        Full replace. Security alerts are always on. Patient context: `categories.system.push` cannot be turned off
+        (422 `category_required`); `quiet_hours` times are HH:MM in the device's timezone; `lead_minutes` is 0-120.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/StaffNotificationPreferences"
+                - $ref: "#/components/schemas/PatientNotificationPreferences"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/StaffNotificationPreferences"
+                  - $ref: "#/components/schemas/PatientNotificationPreferences"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /devices:
+    post:
+      tags: [notifications]
+      operationId: registerDevice
+      summary: Register or refresh a push token
+      description: |
+        Upserts on `(user, device_id)` when `device_id` is sent (mobile), otherwise on the token (web). The token field is
+        `token` or `fcm_token`. A token seen under another account moves to the caller, so the previous account on a shared
+        phone stops being notified. Tokens are never logged. 201 when new, 200 when refreshed.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceRequest"
+      responses:
+        "200":
+          description: Refreshed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /devices/{id}:
+    delete:
+      tags: [notifications]
+      operationId: deleteDevice
+      summary: Unregister a device (call on sign-out)
+      description: "`id` is the registration id or the client's `device_id`. Always 204: an unknown id or someone else's device is indistinguishable and untouched."
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: Gone
+        "401":
+          $ref: "#/components/responses/Error"
+  /me/home:
+    get:
+      tags: [notifications]
+      operationId: getHome
+      summary: Home summary for one family member (patient context)
+      description: |
+        Aggregates through other modules' services. Until those modules register their sources, `next_visit` is null,
+        `attention` is empty and `new_lab_results` is 0; `has_unread_notifications` is real.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Home"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: "`family_member_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/Error"
   /files:
     post:
       tags: [files]
@@ -1266,6 +1470,117 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    StaffNotification:
+      type: object
+      required: [id, kind, title, detail, link, read, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [abnormal_lab, appointment_request, message, security_alert, document, billing, system] }
+        title: { type: string }
+        detail: { type: string }
+        link:
+          type: object
+          required: [path, resource_type, resource_id]
+          properties:
+            path: { type: string, description: Web route hint }
+            resource_type: { type: string, nullable: true }
+            resource_id: { type: string, nullable: true }
+        read: { type: boolean }
+        created_at: { type: string, format: date-time }
+    PatientNotification:
+      type: object
+      required: [id, category, title, body, family_member_id, target, read_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        category: { type: string, enum: [visit, lab, medicine, vaccine, chat, kia, system] }
+        title: { type: string }
+        body: { type: string, description: Never carries medical values }
+        family_member_id: { type: string, format: uuid, nullable: true }
+        target:
+          type: object
+          required: [type, id]
+          properties:
+            type: { type: string, enum: [booking, lab_result, prescription, conversation, kia_vaccines, kia_growth, kia_antenatal, system] }
+            id: { type: string, nullable: true }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    StaffNotificationPreferences:
+      type: object
+      required: [appointment_requests, abnormal_labs, messages, daily_summary]
+      properties:
+        appointment_requests: { type: boolean, description: E-mail and push when a parent asks for a slot }
+        abnormal_labs: { type: boolean, description: "Alert right away, even outside working hours" }
+        messages: { type: boolean }
+        daily_summary: { type: boolean, description: "Stored; the 18:00 e-mail job is not built yet" }
+    PatientNotificationPreferences:
+      type: object
+      required: [channels, categories, quiet_hours]
+      properties:
+        channels:
+          type: object
+          required: [push, sms, email]
+          properties:
+            push: { type: boolean }
+            sms: { type: boolean, description: Stored; SMS is not sent in the MVP }
+            email: { type: boolean }
+        categories:
+          type: object
+          required: [visit, lab, medicine, vaccine, chat, kia, system]
+          additionalProperties: false
+          properties:
+            visit: { $ref: "#/components/schemas/CategoryPref" }
+            lab: { $ref: "#/components/schemas/CategoryPref" }
+            medicine: { $ref: "#/components/schemas/CategoryPref" }
+            vaccine: { $ref: "#/components/schemas/CategoryPref" }
+            chat: { $ref: "#/components/schemas/CategoryPref" }
+            kia: { $ref: "#/components/schemas/CategoryPref" }
+            system: { $ref: "#/components/schemas/CategoryPref" }
+        quiet_hours:
+          type: object
+          required: [enabled, from, to]
+          properties:
+            enabled: { type: boolean }
+            from: { type: string, example: "22:00" }
+            to: { type: string, example: "06:00" }
+    CategoryPref:
+      type: object
+      required: [push]
+      properties:
+        push: { type: boolean }
+        lead_minutes: { type: integer, minimum: 0, maximum: 120, description: Medicine only }
+    DeviceRequest:
+      type: object
+      required: [platform]
+      properties:
+        platform: { type: string, enum: [web, android, ios] }
+        token: { type: string }
+        fcm_token: { type: string }
+        device_id: { type: string, format: uuid, description: Stable per install (mobile) }
+        device_name: { type: string, maxLength: 100 }
+        app_version: { type: string, maxLength: 40 }
+        locale: { type: string, maxLength: 20 }
+        timezone: { type: string, example: Asia/Jakarta }
+    Device:
+      type: object
+      required: [id, platform, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        device_id: { type: string, nullable: true }
+        platform: { type: string }
+        device_name: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Home:
+      type: object
+      required: [family_member_id, next_visit, attention, new_lab_results, has_unread_notifications]
+      properties:
+        family_member_id: { type: string, format: uuid }
+        next_visit: { type: object, nullable: true, additionalProperties: true }
+        attention:
+          type: array
+          items: { type: object, additionalProperties: true }
+        new_lab_results: { type: integer }
+        has_unread_notifications: { type: boolean }
     AuditEntry:
       type: object
       required: [id, at, actor, action, resource_type, resource_id, patient_id, metadata, ip]
