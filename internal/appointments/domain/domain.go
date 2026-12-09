@@ -117,6 +117,7 @@ type PatientRef struct {
 	MRN       string
 	BirthDate time.Time // calendar date
 	Sex       string
+	Allergies []string // shown on the queue for safety; filled by the store
 }
 
 // RequestedPatient is the snapshot a patient app copies at booking time; the patients row is created at check-in.
@@ -156,6 +157,11 @@ type Appointment struct {
 	Source            string
 	ReminderRequested bool
 	CheckedInAt       *time.Time
+	CalledAt          *time.Time
+	CallCount         int
+	CallSeq           int64 // facility-wide sequence number of the latest call, 0 if never called
+	InRoomAt          *time.Time
+	CompletedAt       *time.Time
 	CreatedBy         string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -211,7 +217,15 @@ var (
 	ErrPatientNotFound = errors.New("patient not found")
 	ErrDoctorNotFound  = errors.New("doctor not found")
 	ErrCodeTaken       = errors.New("booking code already used") // store: retry with another code
+	ErrPatientRequired = errors.New("patient required")          // check-in of a booking without a linked patient
 )
+
+// InvalidTransitionError is returned when the status change is not allowed from the visit's current status.
+type InvalidTransitionError struct{ From, To string }
+
+func (e *InvalidTransitionError) Error() string {
+	return "invalid transition " + e.From + " to " + e.To
+}
 
 // ValidationError lists invalid fields (field name -> reason).
 type ValidationError struct{ Fields map[string]string }
@@ -294,6 +308,14 @@ type Store interface {
 	Busy(ctx context.Context, facilityID, doctorID string, from, to time.Time) ([]Interval, error)
 	// Booked returns visits with status booked (not open blocks) of the doctor starting within [from, to).
 	Booked(ctx context.Context, facilityID, doctorID string, from, to time.Time) ([]BookedVisit, error)
+	// Transition changes the status atomically (UPDATE ... WHERE status = ANY(t.From)), links a patient when t.PatientID
+	// is set, writes the status event and, for a call, assigns the next facility call_seq, all in one transaction.
+	// Errors: ErrNotFound, *InvalidTransitionError (details name the current status), ErrPatientNotFound.
+	Transition(ctx context.Context, facilityID, id string, t Transition) (Appointment, error)
+	// CallSettings returns the facility's call settings, or the defaults if none were saved.
+	CallSettings(ctx context.Context, facilityID string) (CallSettings, error)
+	// SaveCallSettings upserts the call settings (call_seq is untouched).
+	SaveCallSettings(ctx context.Context, facilityID, actorID string, c CallSettings) error
 	// PatientVisits answers for many patients at once (no N+1). Patients without data are absent from the map.
 	PatientVisits(ctx context.Context, facilityID, tz string, patientIDs []string, now time.Time) (map[string]PatientVisits, error)
 }

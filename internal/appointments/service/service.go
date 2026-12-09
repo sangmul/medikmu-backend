@@ -34,10 +34,11 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 // Service holds the appointments use cases.
 type Service struct {
-	store domain.Store
-	audit audit.Recorder
-	sched domain.Schedule // nil: no leave, always within working hours
-	now   func() time.Time
+	store  domain.Store
+	audit  audit.Recorder
+	sched  domain.Schedule    // nil: no leave, always within working hours
+	extras domain.VisitExtras // nil: no vitals and lab counts on the queue
+	now    func() time.Time
 }
 
 // Option customises a Service.

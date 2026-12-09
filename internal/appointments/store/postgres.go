@@ -39,10 +39,11 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 const selectCols = `
 	SELECT a.id::text, a.facility_id::text, a.doctor_user_id::text, du.full_name,
-	       COALESCE(a.patient_id::text, ''), COALESCE(p.full_name, ''), COALESCE(p.mrn, ''), p.birth_date, COALESCE(p.sex, ''),
+	       COALESCE(a.patient_id::text, ''), COALESCE(p.full_name, ''), COALESCE(p.mrn, ''), p.birth_date, COALESCE(p.sex, ''), COALESCE(p.allergies, '{}'),
 	       a.requested_patient, COALESCE(a.family_member_id::text, ''), COALESCE(a.booked_by_user_id::text, ''),
 	       a.starts_at, a.ends_at, a.minutes, a.kind, a.visit_type, a.status, a.reason, a.note, COALESCE(a.room, ''),
-	       COALESCE(a.booking_code, ''), a.source, a.reminder_requested, a.checked_in_at, COALESCE(a.created_by::text, ''),
+	       COALESCE(a.booking_code, ''), a.source, a.reminder_requested, a.checked_in_at, a.called_at, a.call_count, a.call_seq, a.in_room_at, a.completed_at,
+	       COALESCE(a.created_by::text, ''),
 	       a.created_at, a.updated_at
 	FROM appointments a
 	JOIN users du ON du.id = a.doctor_user_id
@@ -52,18 +53,19 @@ func scan(row pgx.Row) (domain.Appointment, error) {
 	var a domain.Appointment
 	var patientID, patientName, mrn, sex string
 	var birth *time.Time
+	var allergies []string
 	var requested []byte
 	err := row.Scan(&a.ID, &a.FacilityID, &a.Doctor.ID, &a.Doctor.FullName,
-		&patientID, &patientName, &mrn, &birth, &sex,
+		&patientID, &patientName, &mrn, &birth, &sex, &allergies,
 		&requested, &a.FamilyMemberID, &a.BookedByUserID,
 		&a.StartsAt, &a.EndsAt, &a.Minutes, &a.Kind, &a.VisitType, &a.Status, &a.Reason, &a.Note, &a.Room,
-		&a.BookingCode, &a.Source, &a.ReminderRequested, &a.CheckedInAt, &a.CreatedBy,
+		&a.BookingCode, &a.Source, &a.ReminderRequested, &a.CheckedInAt, &a.CalledAt, &a.CallCount, &a.CallSeq, &a.InRoomAt, &a.CompletedAt, &a.CreatedBy,
 		&a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return domain.Appointment{}, err
 	}
 	if patientID != "" {
-		ref := &domain.PatientRef{ID: patientID, FullName: patientName, MRN: mrn, Sex: sex}
+		ref := &domain.PatientRef{ID: patientID, FullName: patientName, MRN: mrn, Sex: sex, Allergies: allergies}
 		if birth != nil {
 			ref.BirthDate = *birth
 		}

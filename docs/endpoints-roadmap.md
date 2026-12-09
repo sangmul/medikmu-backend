@@ -27,9 +27,9 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Doctor schedule (implemented: `internal/schedule`, pure slot computation in `internal/schedule/slots`): `GET|PUT /doctors/{userId}/hours`, `GET|POST /doctors/{userId}/leaves`, `DELETE /leaves/{id}`, `GET /doctors/{userId}/availability`, `GET /doctors/{userId}/slots`. Existing appointments plug in with `scheduleservice.WithAppointments` in #13
 - ☐ Doctors later: public mobile `GET /doctors/{facilityId}/{userId}/slots` (reuse `schedule/service.Slots`)
 - ☑ Appointments calendar (implemented: `internal/appointments`, #13): `GET /appointments`, `GET /appointments/counts`, `POST /appointments` (with `Idempotency-Key`), `GET|PATCH|DELETE /appointments/{id}`; `next_appointment_at` and `last_visit_date` on `GET /patients`. The overlap rule is a database exclusion constraint; schedule slots and `affected_appointments` use the real appointments through the adapters in `cmd/api/scheduling.go`. The patient app reuses `appointments/service.Book` and `CancelAppointment`
-- ☐ Appointments status flow: `POST /appointments/{id}/status` (waiting, in_room, at_lab, done, no_show) and requests approval, with the visits issue
+- ☑ Appointments status flow (#14): `POST /appointments/{id}/status` (state machine in `appointments/domain`); requests approval (`/appointment-requests`) is still open
 - ☐ Booking (mobile): `POST /bookings`, `GET /bookings`, `PATCH /bookings/{id}/cancel`
-- ☐ Visits: `GET /visits`, `POST /visits/{id}/check-in`
+- ☑ Visits and queue (implemented in `internal/appointments`, #14, migration 000018): `GET /visits`, `POST /visits/{id}/check-in|call|back-from-lab|complete`, `GET /queue/board` (ETag/304, short names only), `GET|PUT /queue/call-settings`. Vitals and lab counts on `GET /visits` plug in through `service.WithVisitExtras` when records and labs exist; the lab transitions `in_room to at_lab` run through the status endpoint until the labs module calls the service
 - ☐ Records: `GET|POST /patients/{id}/records`, `/vitals`, `/diagnoses` (ICD-10), `/sketches`, `/odontograms`, `/ecg`
 - ☐ Prescriptions: `POST /prescriptions`, `GET /prescriptions/{id}`, print PDF, compounds
 - ☐ Labs: `GET|POST /lab-orders`, `GET /lab-results/{id}`, report PDF

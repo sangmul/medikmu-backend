@@ -10,6 +10,16 @@ cannot book or hand over a visit to another doctor (403); conflict errors carry 
 `Idempotency-Key` stores only successful (2xx) responses, so a failed attempt can be retried under the same key. Derived from `medikmu-web`
 (`features/appointments`) and `medikmu_mobile` (`features/booking`, `visits`, `doctors`).
 
+Decisions taken in #14 (visits and queue, migration 000018, in `internal/appointments`): a visit is the appointment row, so there is no
+visits table; `facility_call_settings` holds the call templates and the facility `call_seq` counter (incremented in the same transaction as
+each call, also a repeated call). Every status change is one guarded `UPDATE ... WHERE status = ANY(from)` plus an `appointment_events`
+row, so concurrent check-ins or calls stay consistent; the state machine is `domain.CanTransition` and the dedicated actions add two
+shortcuts (complete straight from `waiting`, call again from `in_room`). The front desk (`staff`) cannot call patients, a nurse cannot
+complete a visit, a doctor calling or completing a colleague's visit gets 403 (other endpoints answer 404). `/queue/board` is polled
+(ETag/304) and, deliberately, renders the announcement with the patient's short name ("Salsabila N.") so no full name is on a public
+screen, which differs from the sample in the issue. It is not audited per poll. Check-in of a patient-app booking links the registered
+patient (`patient_id` in the body) atomically with the status change; the date window is the appointment day plus or minus one day.
+
 ## 1. What the two apps expect
 
 **Web (clinic staff):** a calendar (day/week/month) of appointments with a status flow
