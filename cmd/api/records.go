@@ -11,6 +11,8 @@ import (
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
+	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
+	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -32,14 +34,25 @@ type clinicalStack struct {
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
-// exercises the connections production runs with. appointmentOpts lets tests inject a clock.
-func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, appointmentOpts ...appointmentsservice.Option) clinicalStack {
+// exercises the connections production runs with. files is the files module (sketch images); nil leaves sketches
+// unavailable (503 files_unavailable). appointmentOpts lets tests inject a clock.
+func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservice.Service, appointmentOpts ...appointmentsservice.Option) clinicalStack {
 	extras := &visitExtras{}
 	sch := newScheduling(pool, rec, nil, append([]appointmentsservice.Option{appointmentsservice.WithVisitExtras(extras)}, appointmentOpts...))
 	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}))
 	doctors := doctorsservice.New(doctorsstore.New(pool), rec)
-	records := recordsservice.New(recordsstore.New(pool), rec, recordsVisits{sch.appointments}, recordsPatients{patients},
-		recordsservice.WithDoctors(recordsDoctors{doctors}))
+	recordsStore := recordsstore.New(pool)
+	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore})}
+	if files != nil {
+		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}))
+	}
+	records := recordsservice.New(recordsStore, rec, recordsVisits{sch.appointments}, recordsPatients{patients}, recordOpts...)
+	if files != nil {
+		// Who may download the image of a sketch is the records module's decision (doctors of the sketch's facility).
+		files.RegisterAuthorizer(sketchAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
+			return records.CanReadSketchFile(ctx, who, f.AttachedToID)
+		})
+	}
 	extras.records = records
 	return clinicalStack{scheduling: sch, patients: patients, records: records}
 }
@@ -147,4 +160,60 @@ func (e *visitExtras) VisitExtras(ctx context.Context, facilityID string, appoin
 		out[id] = appointmentsdomain.VisitExtra{Vitals: appointmentsdomain.VisitVitals{Recorded: true, WeightKg: &w, MeasuredAt: &at, MeasuredBy: v.MeasuredBy.FullName}}
 	}
 	return out, nil
+}
+
+// sketchAttachedType is the files module's attached_to_type of a sketch image.
+const sketchAttachedType = "sketch"
+
+// recordsFiles adapts the files service to the records module's SketchFiles port.
+type recordsFiles struct{ svc *filesservice.Service }
+
+var _ recordsdomain.SketchFiles = recordsFiles{}
+
+func notFound(err error) bool {
+	return errors.Is(err, filesdomain.ErrNotFound) || errors.Is(err, filesdomain.ErrNotReady) ||
+		errors.Is(err, filesdomain.ErrAlreadyAttached) || errors.Is(err, filesdomain.ErrNotAttachableNow)
+}
+
+func (f recordsFiles) Uploaded(ctx context.Context, userID, fileID string) (recordsdomain.FileInfo, error) {
+	file, err := f.svc.Uploaded(ctx, authctx.Principal{UserID: userID}, fileID)
+	if err != nil {
+		if notFound(err) {
+			return recordsdomain.FileInfo{}, recordsdomain.ErrNotFound
+		}
+		return recordsdomain.FileInfo{}, err
+	}
+	return recordsdomain.FileInfo{ID: file.ID, Purpose: file.Purpose, ContentType: file.ContentType, SizeBytes: file.SizeBytes}, nil
+}
+
+func (f recordsFiles) Attach(ctx context.Context, userID, fileID, sketchID string) error {
+	if err := f.svc.Attach(ctx, userID, fileID, sketchAttachedType, sketchID); err != nil {
+		if notFound(err) {
+			return recordsdomain.ErrNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (f recordsFiles) URL(ctx context.Context, facilityID, userID, role, fileID string) (string, time.Time, error) {
+	d, err := f.svc.Get(ctx, authctx.Principal{UserID: userID, FacilityID: facilityID, Role: role}, fileID, "inline")
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return d.URL, d.ExpiresAt, nil
+}
+
+// recordsLinks answers VisitLinks for the part this module owns: the sketches of a visit. Prescriptions and lab orders
+// join when their modules exist (compose them here).
+type recordsLinks struct{ store *recordsstore.Postgres }
+
+var _ recordsdomain.VisitLinks = recordsLinks{}
+
+func (l recordsLinks) LinksForVisit(ctx context.Context, facilityID, visitID string) (recordsdomain.Links, error) {
+	ids, err := l.store.SketchIDsForVisit(ctx, facilityID, visitID)
+	if err != nil {
+		return recordsdomain.Links{}, err
+	}
+	return recordsdomain.Links{SketchIDs: ids}, nil
 }

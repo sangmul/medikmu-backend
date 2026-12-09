@@ -261,6 +261,20 @@ func (s *Service) Attach(ctx context.Context, ownerUserID, fileID, attachedType,
 	return s.store.Attach(ctx, fileID, ownerUserID, attachedType, attachedID)
 }
 
+// Uploaded returns the metadata of a file the caller uploaded that is ready and not yet attached to anything: what a
+// module needs to validate a file id before it claims it with Attach. It signs no URL and writes no audit row.
+// Anything else (someone else's file, pending, attached, deleted) is ErrNotFound.
+func (s *Service) Uploaded(ctx context.Context, who authctx.Principal, id string) (domain.File, error) {
+	f, err := s.owned(ctx, who, id)
+	if err != nil {
+		return domain.File{}, err
+	}
+	if f.Status != domain.StatusReady || f.Attached() {
+		return domain.File{}, domain.ErrNotFound
+	}
+	return f, nil
+}
+
 // AttachToFacility moves the owner's ready uploads of one purpose (permit documents, the logo) to a facility, all or
 // nothing. Files already belonging to that facility are accepted again. Called by the facilities service.
 // Anything else (someone else's file, another purpose, not ready, another facility's) is ErrNotFound.

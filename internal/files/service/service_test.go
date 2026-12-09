@@ -370,3 +370,40 @@ func TestSweepRemovesAbandonedUploads(t *testing.T) {
 		t.Fatal("avatars and attached files are kept")
 	}
 }
+
+func TestUploadedReturnsOnlyTheCallersReadyUnattachedFile(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv()
+	alice := user("alice")
+	f := e.upload(t, alice, domain.PurposeSketch, "image/png", pngBytes)
+	got, err := e.svc.Uploaded(ctx, alice, f.ID)
+	if err != nil || got.ID != f.ID || got.ContentType != "image/png" || got.Purpose != domain.PurposeSketch || got.SizeBytes != int64(len(pngBytes)) {
+		t.Fatalf("own file: %+v %v", got, err)
+	}
+	signed := e.objects.Signed
+	if _, err := e.svc.Uploaded(ctx, alice, f.ID); err != nil || e.objects.Signed != signed {
+		t.Errorf("the check must not sign a URL: %v", err)
+	}
+	if len(e.audit.Entries) != 0 {
+		t.Error("the check must not be audited as a download")
+	}
+	if _, err := e.svc.Uploaded(ctx, user("bob"), f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("someone else's file: %v", err)
+	}
+	if _, err := e.svc.Uploaded(ctx, authctx.Principal{}, f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("no user: %v", err)
+	}
+	pending, err := e.svc.Declare(ctx, alice, in(domain.PurposeSketch, "image/png", pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Uploaded(ctx, alice, pending.File.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("pending file: %v", err)
+	}
+	if err := e.svc.Attach(ctx, "alice", f.ID, "sketch", "s-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Uploaded(ctx, alice, f.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("attached file: %v", err)
+	}
+}

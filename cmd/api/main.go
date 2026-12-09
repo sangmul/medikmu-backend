@@ -143,7 +143,7 @@ func run() error {
 	// Schedule (hours, leave, slots) and appointments depend on each other through adapters (scheduling.go).
 	// Schedule (hours, leave, slots), appointments, patients and records depend on each other through adapters
 	// (scheduling.go, records.go); the stack connects them.
-	stack := newClinicalStack(pool, auditor)
+	stack := newClinicalStack(pool, auditor, filesSvc)
 	sched, patientsSvc, recordsSvc := stack.scheduling, stack.patients, stack.records
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)

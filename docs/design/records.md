@@ -93,5 +93,41 @@ What the chart summary and `GET /records/{id}` cannot fill yet (they answer empt
 | `current_medicines` | prescriptions module | add a consumer port to `Service`, extend `service.Chart` and the handler |
 | `recent_lab_results`, `pending_lab_results`, `open_visit.waiting_for_labs` | labs module (#20) | same; the `OpenVisit` adapter in `cmd/api/records.go` is where the lab count joins |
 | `immunizations` (`null`) | mobile immunization module | same |
-| `prescription_ids`, `lab_order_ids`, `sketch_ids` of `GET /records/{id}` | prescriptions, labs, sketches (#18) | implement `domain.VisitLinks` and pass it with `service.WithVisitLinks` |
+| `prescription_ids`, `lab_order_ids` of `GET /records/{id}` | prescriptions, labs | extend `recordsLinks` in `cmd/api/records.go` (it already answers `sketch_ids`, #18) |
 | `alerts` | only allergies of the patient profile | other kinds (interaction, condition) come with prescriptions |
+
+## Sketches and odontogram (#18)
+
+Files: `domain/sketch.go`, `domain/odontogram.go`, `service/sketches.go`, `service/odontogram.go`, `store/sketches.go`, `http/sketches.go`,
+fakes in `recordstest/sketches.go`. Migration `000023_records_sketches_odontogram` (`sketches`, `odontogram_revisions`).
+The `Store` got two more ports (`SketchStore`, `OdontogramStore`); nothing else was restructured.
+
+Decisions taken for the open questions of #18:
+
+- **Flattened image plus pins** (no vector strokes), as the proposal says.
+- **One current chart per patient** with revisions linked to visits (optional `visit_id`), as proposed. The current chart is the highest revision.
+- **Files**: the image goes through the consumer-side port `domain.SketchFiles` (adapter `recordsFiles` in `cmd/api/records.go`, built on
+  `files/service`: new `Uploaded`, plus the existing `Attach` and `Get`). The image must be the caller's own ready, unattached file of purpose
+  `sketch`, PNG or JPEG, at most 2 MB (the files module allows 20 MB and PDF for that purpose, so the records service narrows it). Every
+  file problem is the same 422 `image_file_id`, so ids cannot be probed. Creating the sketch inserts the row, then claims the file
+  (`Attach`, `attached_to_type = 'sketch'`); a lost race discards the row (nobody saw it). One file, one sketch (unique `file_id`).
+- **Signed URL ownership**: `files/service.canRead` asks the registered authorizer for type `sketch`; main registers
+  `records.CanReadSketchFile` (a doctor of the sketch's facility, sketch not removed). The files module audits the download
+  (`file.download`). Other roles, other facilities and removed sketches get 404 from the files module.
+- **URL lifetime**: the issue asks for 10 minutes. Signed URLs use the files module's single `FILES_URL_TTL` (default 5 minutes), which is
+  shorter; no per-call TTL was added. Clients refetch (`image_url_expires_at` is returned).
+- **Record, visit**: `visit_id` and `record_id` must belong to the patient (else 404). Only `record_id` means the note's visit. A mismatching
+  pair is 422 on `record_id`. A signed record answers 409 `record_signed`; the insert locks the encounter row `FOR SHARE`, so a signature
+  cannot slip in between the check and the insert (store test with parallel creates and a sign). Draft sketches (no record) are allowed.
+- **Remove**: soft (`removed_at/by`), the row and the image stay. The creating doctor or an admin of the facility may remove; another doctor
+  gets 403. A removed sketch is gone from lists, `sketch_ids` and the image URL.
+- **Odontogram save**: one `INSERT ... SELECT` that only inserts while `base_revision` is the highest, plus the unique
+  `(facility_id, patient_id, revision)`: of two simultaneous saves of one base exactly one wins, the other is 409
+  `revision_conflict` with `current_revision`. No transaction. History is append-only (trigger). `healthy` teeth are accepted and dropped.
+  `changed_teeth` is computed at save time and stored. An unchanged chart still makes a revision.
+- **Audit**: `sketch.create|read|remove`, `odontogram.read|update`, ids only (pin count, revision number, visit id); never titles, pin text, teeth or notes.
+  A list audits once per request (`count`).
+- **Roles**: doctors only for everything, admin may additionally remove a sketch. The nurse, front desk and admin get 403 elsewhere.
+- **VisitLinks**: `recordsLinks` in `cmd/api/records.go` implements `domain.VisitLinks` for `sketch_ids` (reads `SketchIDsForVisit` of the
+  records store; wiring test `cmd/api/sketches_wiring_test.go`). Prescriptions and lab orders join in the same adapter later.
+- **No files module wired** (`newClinicalStack(..., files=nil)`): sketch endpoints answer 503 `files_unavailable`; the odontogram works.

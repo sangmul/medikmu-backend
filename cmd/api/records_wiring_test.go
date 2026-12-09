@@ -34,7 +34,7 @@ func TestRecordsEndToEnd(t *testing.T) {
 		return authctx.Principal{}, fmt.Errorf("unknown token")
 	}
 	au := audit.NewPostgres(pool)
-	stack := newClinicalStack(pool, au)
+	stack := newClinicalStack(pool, au, nil)
 	srv := httpx.NewRouter(config.Config{},
 		appointmentshttp.New(stack.appointments, verify).Mount,
 		appointmentshttp.NewVisits(stack.appointments, verify).Mount,
