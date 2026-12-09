@@ -38,6 +38,13 @@ type Records interface {
 	PatientRecords(ctx context.Context, who authctx.Principal, patientID string, q service.RecordQuery) (service.RecordPage, error)
 	DraftCount(ctx context.Context, who authctx.Principal) (domain.DraftCount, error)
 	ChartSummary(ctx context.Context, who authctx.Principal, patientID string) (service.Chart, error)
+	CreateSketch(ctx context.Context, who authctx.Principal, patientID string, in service.SketchInput) (service.SketchView, error)
+	SketchesOfPatient(ctx context.Context, who authctx.Principal, patientID string, q service.SketchQuery) (service.SketchPage, error)
+	GetSketch(ctx context.Context, who authctx.Principal, id string) (service.SketchView, error)
+	RemoveSketch(ctx context.Context, who authctx.Principal, id string) error
+	Odontogram(ctx context.Context, who authctx.Principal, patientID string) (domain.Odontogram, error)
+	SaveOdontogram(ctx context.Context, who authctx.Principal, patientID string, in service.OdontogramInput) (domain.Odontogram, error)
+	OdontogramRevisions(ctx context.Context, who authctx.Principal, patientID string, limit int, cursor *domain.Cursor) (service.OdontogramPage, error)
 }
 
 // Handler serves the records endpoints.
@@ -62,6 +69,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("PATCH /api/v1/diagnoses/{id}", auth(http.HandlerFunc(h.updateDiagnosis)))
 	mux.Handle("DELETE /api/v1/diagnoses/{id}", auth(http.HandlerFunc(h.removeDiagnosis)))
 	h.mountNotes(mux, auth)
+	h.mountSketches(mux, auth)
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -390,6 +398,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
 	case writeNoteError(w, err): // before the generic cases: ErrVisitNotCompleted wraps a cause such as ErrNotFound
+	case writeSketchError(w, err):
 	case errors.Is(err, domain.ErrUnknownIcd10):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "unknown_icd10", "Kode ICD-10 tidak ada dalam katalog.", map[string]string{"code": "not in the catalog"})
 	case errors.Is(err, domain.ErrNotFound):

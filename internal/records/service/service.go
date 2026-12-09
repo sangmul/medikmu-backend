@@ -23,6 +23,8 @@ type Store interface {
 	domain.DiagnosisStore
 	domain.Icd10Store
 	domain.NotesStore
+	domain.SketchStore
+	domain.OdontogramStore
 }
 
 // Service holds the records use cases.
@@ -33,6 +35,7 @@ type Service struct {
 	patients domain.Patients
 	doctors  domain.Doctors
 	links    domain.VisitLinks
+	files    domain.SketchFiles
 	now      func() time.Time
 }
 

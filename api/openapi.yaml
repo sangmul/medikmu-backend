@@ -3688,8 +3688,8 @@ paths:
       summary: A visit note with the clinical context of its visit
       description: |
         Role doctor (any doctor of the facility: second opinion and cover). Adds the visit's vitals and diagnoses (from the
-        records module) and the ids of prescriptions, lab orders and sketches attached to the visit (empty until those
-        modules exist). Audited as `record.read`.
+        records module) and the ids of prescriptions, lab orders and sketches attached to the visit (`sketch_ids` lists the
+        visit's sketches that are not removed; the prescription and lab lists stay empty until those modules exist). Audited as `record.read`.
       responses:
         "200":
           description: The record
@@ -3834,6 +3834,227 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           description: "`invalid_request` (text empty or over 4000 characters)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/sketches:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: createSketch
+      summary: Save a sketch (flattened image plus numbered pins)
+      description: |
+        Role doctor only. The image is uploaded first with `POST /files` (purpose `sketch`) and completed; it must be the
+        caller's own ready, not yet used file, a PNG or JPEG of at most 2 MB. Creating the sketch claims the file, so one
+        image belongs to one sketch, and only doctors of this facility can then download it. `visit_id` and `record_id`
+        are optional (a draft sketch has neither); both must belong to the patient. With only `record_id` the sketch
+        takes the note's visit. A signed record refuses new sketches. `x` is 0..width and `y` is 0..height, at most 50
+        pins with distinct `n`. `image_url` is a signed URL that expires soon (`image_url_expires_at`); the JSON is
+        `Cache-Control: no-store`. Audited as `sketch.create` (ids and the pin count only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SketchCreate" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sketch" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient, visit or record not found in this facility, or it belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`record_signed`: a signed record cannot get new sketches (create a draft sketch without `record_id`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `invalid_request` (details such as `{"template_id":"unknown template","pins":"at most 50 pins","image_file_id":"must be a PNG or JPEG up to 2 MB"}`).
+            `image_file_id` covers every file problem alike (not the caller's, unknown, not ready, already used, wrong type or size).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`files_unavailable`: the files module is not configured"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: listPatientSketches
+      summary: A patient's sketches, newest first
+      description: |
+        Role doctor (any doctor of the facility). For "Compare" use `template_id` with `limit=2`. Removed sketches are
+        not listed. Every item carries a fresh signed `image_url`. Audited as `sketch.read`.
+      parameters:
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: record_id, in: query, schema: { type: string, format: uuid } }
+        - { name: template_id, in: query, schema: { $ref: "#/components/schemas/SketchTemplateId" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of sketches
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad visit_id, record_id, template_id, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`files_unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /sketches/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getSketch
+      summary: One sketch with a signed image URL
+      description: Role doctor (any doctor of the facility). Audited as `sketch.read`.
+      responses:
+        "200":
+          description: The sketch
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sketch" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility, or removed (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`files_unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    delete:
+      tags: [records]
+      operationId: removeSketch
+      summary: Remove a sketch that was entered in error
+      description: |
+        The doctor who made it, or an admin of the facility (any other doctor, nurse or front desk gets 403). A soft
+        remove: the row and the image stay stored for traceability, but the sketch is no longer listed and its image can
+        no longer be downloaded. Audited as `sketch.remove`.
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility, or already removed (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/odontogram:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getOdontogram
+      summary: The current dental chart of a patient
+      description: |
+        Role doctor (any doctor of the facility). A tooth that is not listed is healthy. A patient without a saved chart
+        has `revision: 0`, `teeth: {}` and null `updated_at` and `updated_by`. Audited as `odontogram.read`.
+      responses:
+        "200":
+          description: The current chart
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Odontogram" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    put:
+      tags: [records]
+      operationId: saveOdontogram
+      summary: Replace the chart ("Save chart")
+      description: |
+        Role doctor. Full replacement, appended as a new revision (history is never changed). `base_revision` is the
+        revision the client loaded (0 for an empty chart); if the chart moved on, or another save of the same base won a
+        race, the answer is 409 `revision_conflict` and the client refetches. Teeth with condition `healthy` are accepted
+        and dropped (an unlisted tooth is healthy). FDI numbers: adult 11-18, 21-28, 31-38, 41-48; primary 51-55, 61-65,
+        71-75, 81-85. Audited as `odontogram.update` (revision and visit id only, never teeth or notes).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OdontogramSave" }
+      responses:
+        "200":
+          description: The new chart
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Odontogram" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility, or the visit belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`revision_conflict` (details `{\"current_revision\":\"6\"}`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (details such as `{\"teeth.19\":\"not a valid FDI tooth number\",\"teeth.24.condition\":\"unknown condition\",\"base_revision\":\"is required\"}`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/odontogram/revisions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: listOdontogramRevisions
+      summary: Saved states of the chart, newest first
+      description: Role doctor. `changed_teeth` are the teeth that differ from the previous revision. Audited as `odontogram.read`.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of revisions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OdontogramRevisionPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad limit or cursor)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5463,3 +5684,110 @@ components:
           nullable: true
           description: "`null` until the immunization module exposes a service"
           items: { type: object }
+    SketchTemplateId:
+      type: string
+      enum: [face-front, face-left, face-right, body, body-back, abdomen, hand, foot, blank, teeth-adult, teeth-child, jaw-upper, jaw-lower, xray, eye-front, optic-nerve, retina, cornea, eyelid, fetal, pelvis, cervix, placenta, breast, ent, throat, nose, larynx, sinus, neuro, dermatomes, brain, knee, shoulder, hip, spine, chest, chest-back, lung-zones, airway, chest-xray]
+    SketchPin:
+      type: object
+      required: [n, x, y, color]
+      properties:
+        n: { type: integer, minimum: 1, maximum: 50, description: "Pin number, unique within the sketch" }
+        x: { type: number, minimum: 0, description: "Pixels, at most the image width" }
+        y: { type: number, minimum: 0, description: "Pixels, at most the image height" }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        title: { type: string, maxLength: 100 }
+        note: { type: string, maxLength: 500 }
+    SketchCreate:
+      type: object
+      required: [template_id, title, image_file_id, width, height]
+      properties:
+        visit_id: { type: string, format: uuid }
+        record_id: { type: string, format: uuid }
+        template_id: { $ref: "#/components/schemas/SketchTemplateId" }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        image_file_id: { type: string, format: uuid, description: "A completed `sketch` upload of the caller, PNG or JPEG, at most 2 MB" }
+        width: { type: integer, minimum: 1, maximum: 5000 }
+        height: { type: integer, minimum: 1, maximum: 5000 }
+        pins:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/SketchPin" }
+    Sketch:
+      type: object
+      required: [id, patient_id, visit_id, record_id, template_id, title, image_url, image_url_expires_at, width, height, pin_count, pins, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        record_id: { type: string, format: uuid, nullable: true }
+        template_id: { $ref: "#/components/schemas/SketchTemplateId" }
+        title: { type: string }
+        image_url: { type: string, description: "Signed, short-lived URL of the image; fetch a fresh one with GET" }
+        image_url_expires_at: { type: string, format: date-time }
+        width: { type: integer }
+        height: { type: integer }
+        pin_count: { type: integer }
+        pins:
+          type: array
+          items: { $ref: "#/components/schemas/SketchPin" }
+        created_by: { $ref: "#/components/schemas/VitalsPerson" }
+        created_at: { type: string, format: date-time }
+    SketchPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Sketch" }
+        next_cursor: { type: string, nullable: true }
+    Tooth:
+      type: object
+      required: [condition]
+      properties:
+        condition: { type: string, enum: [healthy, cavity, filling, crown, missing, planned] }
+        note: { type: string, maxLength: 200 }
+    OdontogramTeeth:
+      type: object
+      description: |
+        Keyed by FDI number (adult 11-18, 21-28, 31-38, 41-48; primary 51-55, 61-65, 71-75, 81-85). Only non-healthy teeth
+        are listed.
+      additionalProperties: { $ref: "#/components/schemas/Tooth" }
+    Odontogram:
+      type: object
+      required: [patient_id, revision, updated_at, updated_by, teeth]
+      properties:
+        patient_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 0 }
+        updated_at: { type: string, format: date-time, nullable: true }
+        updated_by:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/VitalsPerson"
+        teeth: { $ref: "#/components/schemas/OdontogramTeeth" }
+    OdontogramSave:
+      type: object
+      required: [base_revision, teeth]
+      properties:
+        base_revision: { type: integer, minimum: 0, description: "The revision the client loaded" }
+        visit_id: { type: string, format: uuid, description: "The visit this save belongs to (optional)" }
+        teeth: { $ref: "#/components/schemas/OdontogramTeeth" }
+    OdontogramRevision:
+      type: object
+      required: [revision, saved_at, saved_by, visit_id, changed_teeth]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        saved_at: { type: string, format: date-time }
+        saved_by: { $ref: "#/components/schemas/VitalsPerson" }
+        visit_id: { type: string, format: uuid, nullable: true }
+        changed_teeth:
+          type: array
+          items: { type: string }
+    OdontogramRevisionPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/OdontogramRevision" }
+        next_cursor: { type: string, nullable: true }

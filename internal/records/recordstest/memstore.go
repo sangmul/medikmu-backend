@@ -27,6 +27,9 @@ type Store struct {
 	records   map[key]*domain.Record
 	revisions map[key][]int // record -> versions kept as revisions
 	lastAudit map[key]time.Time
+	sketches  map[key]*sketchRow
+	odonto    map[key][]domain.OdontogramRevision // patient -> revisions, oldest first
+	odontoCur map[key][]map[string]domain.Tooth   // patient -> teeth per revision
 	// VisitDates maps a visit to its facility-local date, filled by tests (default "2026-12-01").
 	VisitDates map[string]string
 }
@@ -35,7 +38,8 @@ type Store struct {
 func NewStore(catalog ...domain.Icd10) *Store {
 	return &Store{names: map[string]string{}, vitals: map[key]domain.Vitals{}, history: map[key][]domain.Vitals{},
 		diagnoses: map[key]*domain.Diagnosis{}, catalog: catalog,
-		records: map[key]*domain.Record{}, revisions: map[key][]int{}, lastAudit: map[key]time.Time{}, VisitDates: map[string]string{}}
+		records: map[key]*domain.Record{}, revisions: map[key][]int{}, lastAudit: map[key]time.Time{},
+		sketches: map[key]*sketchRow{}, odonto: map[key][]domain.OdontogramRevision{}, odontoCur: map[key][]map[string]domain.Tooth{}, VisitDates: map[string]string{}}
 }
 
 // AddUser registers the name shown for a user id.
