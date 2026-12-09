@@ -55,6 +55,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
+	rxhttp "github.com/sangmul/medikmu-backend/internal/prescriptions/http"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
@@ -146,6 +147,7 @@ func run() error {
 	// (scheduling.go, records.go); the stack connects them.
 	stack := newClinicalStack(pool, auditor, filesSvc)
 	sched, patientsSvc, recordsSvc, labsSvc := stack.scheduling, stack.patients, stack.records, stack.labs
+	stack.rxSigner.auth = authSvc // the signing PIN and signing tokens of the doctor
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
@@ -179,6 +181,9 @@ func run() error {
 	mounts = append(mounts, recordshttp.New(recordsSvc, authSvc.VerifyAccessToken).Mount)
 	// Labs (#20): catalog, outside-lab suggestions and orders. Results and review extend the same module.
 	mounts = append(mounts, labshttp.New(labsSvc, authSvc.VerifyAccessToken, labshttp.WithIdempotency(idemStore)).Mount)
+	// Prescriptions (#22): drafts, signing and current medicines. The safety engine (#23) and the pharmacy directory
+	// (#24) plug into the service with rxservice.WithSafety and WithPharmacies.
+	mounts = append(mounts, rxhttp.New(stack.rx, authSvc.VerifyAccessToken, rxhttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

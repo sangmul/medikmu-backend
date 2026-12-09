@@ -29,6 +29,10 @@ func WithLabSeries(l domain.LabSeries) Option { return func(s *Service) { s.labs
 // shows none and 0.
 func WithLabChart(l domain.LabChart) Option { return func(s *Service) { s.labChart = l } }
 
+// WithMedicines supplies the prescriptions module's port: the current medicines of the chart summary. Without it the
+// summary shows none.
+func WithMedicines(m domain.Medicines) Option { return func(s *Service) { s.medicines = m } }
+
 // TrendQuery selects a series. From and To are facility-local days (inclusive); the default is the last 12 months.
 type TrendQuery struct {
 	Metric   string

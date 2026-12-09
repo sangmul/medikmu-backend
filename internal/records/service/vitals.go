@@ -116,3 +116,16 @@ func (s *Service) VitalsForVisits(ctx context.Context, facilityID string, visitI
 	}
 	return s.store.VitalsForVisits(ctx, facilityID, visitIDs)
 }
+
+// LatestWeightKg is the port the prescriptions module uses: the weight of the patient's newest vitals set. It writes no
+// audit row (the prescription that carries the weight is audited by its own module). ok is false without vitals.
+func (s *Service) LatestWeightKg(ctx context.Context, facilityID, patientID string) (kg float64, ok bool, err error) {
+	if !uuidRe.MatchString(patientID) {
+		return 0, false, nil
+	}
+	rows, err := s.store.PatientVitals(ctx, facilityID, patientID, domain.VitalsFilter{Limit: 1})
+	if err != nil || len(rows) == 0 {
+		return 0, false, err
+	}
+	return rows[0].WeightKg, true, nil
+}

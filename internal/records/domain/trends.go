@@ -128,3 +128,23 @@ type LabChart interface {
 
 // ChartRecentLabs is how many resulted tests the chart summary shows.
 const ChartRecentLabs = 5
+
+// Medicine is one current medicine on the chart summary (a line of a signed, not void prescription of the last 90 days).
+type Medicine struct {
+	Name           string
+	Strength       string
+	Detail         string
+	Since          string
+	EndsOn         string
+	Badge          string
+	PrescriptionID string
+}
+
+// Medicines is the optional consumer-side port to the prescriptions module for the chart summary. Without one the
+// summary shows no current medicines.
+type Medicines interface {
+	CurrentMedicines(ctx context.Context, facilityID, patientID string) ([]Medicine, error)
+}
+
+// ChartMedicines is how many current medicines the chart summary shows.
+const ChartMedicines = 30
