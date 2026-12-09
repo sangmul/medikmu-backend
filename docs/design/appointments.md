@@ -1,6 +1,13 @@
 # Design: doctors, schedules, appointments and booking
 
-Status: **proposal, needs decisions** (section 6). Not implemented. Derived from `medikmu-web`
+Status: **proposal**, section 6 decided (defaults in bold). Doctors (#11), schedule (#12) and the staff calendar (#13: `internal/appointments`,
+migration 000017) are implemented; booking from the patient app, requests and the status flow are not.
+
+Decisions taken in #13: status values are snake_case on the wire (`in_room`, `back_from_lab`, `no_show`); `open` walk-in blocks are
+accepted by `POST /appointments` and never block booking; `reason` (200) and `note` (500) are separate fields; the overlap constraint
+includes `facility_id` (a person can be a doctor in two facilities and neither may learn about the other's calendar); a doctor
+cannot book or hand over a visit to another doctor (403); conflict errors carry only the other visit's id and local time, no names;
+`Idempotency-Key` stores only successful (2xx) responses, so a failed attempt can be retried under the same key. Derived from `medikmu-web`
 (`features/appointments`) and `medikmu_mobile` (`features/booking`, `visits`, `doctors`).
 
 ## 1. What the two apps expect

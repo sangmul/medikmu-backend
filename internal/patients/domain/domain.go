@@ -100,6 +100,20 @@ type ListFilter struct {
 type Page struct {
 	Patients []Patient
 	Next     *Cursor // nil when there are no more
+	// Visits holds appointment facts of the patients on this page, by patient id (nil without an appointments source).
+	Visits map[string]VisitSummary
+}
+
+// VisitSummary is what the patient list shows about a patient's visits.
+type VisitSummary struct {
+	NextAppointmentAt *time.Time // earliest non-cancelled future appointment
+	LastVisitDate     string     // local date (YYYY-MM-DD) of the last done visit, "" if none
+}
+
+// Visits is the optional consumer-side port to the appointments module (an adapter in cmd/api/main.go). It answers
+// for many patients at once so a list page costs one query, not one per row.
+type Visits interface {
+	Visits(ctx context.Context, facilityID string, patientIDs []string) (map[string]VisitSummary, error)
 }
 
 // Sentinel errors.

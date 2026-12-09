@@ -91,8 +91,8 @@ type Visit struct {
 	Status      string
 }
 
-// Appointments is the optional consumer-side port to the appointments module. It is implemented in cmd/api/main.go
-// once #13 lands; until then the service uses no source and nobody has any visits.
+// Appointments is the optional consumer-side port to the appointments module. It is implemented by the adapter in
+// cmd/api/scheduling.go; a service built without a source (tests) treats nobody as having any visits.
 type Appointments interface {
 	// Busy returns the intervals within [from, to) occupied by non-cancelled, non-open appointments of the doctor.
 	Busy(ctx context.Context, facilityID, doctorID string, from, to time.Time) ([]slots.Interval, error)
