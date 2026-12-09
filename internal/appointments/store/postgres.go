@@ -153,10 +153,14 @@ func (s *Postgres) Create(ctx context.Context, a domain.Appointment, actorID str
 		a.FacilityID, a.Doctor.ID, patientID, requested, nullable(a.BookedByUserID), nullable(a.FamilyMemberID),
 		a.StartsAt, a.Minutes, a.Kind, a.VisitType, a.Reason, a.Note, nullable(a.Room), nullable(a.BookingCode), a.Source,
 		a.ReminderRequested, nullable(actorID)).Scan(&id)
+	// The follow-up lookups below use the pool: release this transaction's connection first, or concurrent
+	// conflicts each hold one connection while waiting for a second and a small pool deadlocks.
 	if errors.Is(err, pgx.ErrNoRows) {
+		_ = tx.Rollback(ctx)
 		return domain.Appointment{}, s.whyNotInserted(ctx, a)
 	}
 	if err != nil {
+		_ = tx.Rollback(ctx)
 		return domain.Appointment{}, s.mapWriteErr(ctx, err, "insert appointment", a.FacilityID, a.Doctor.ID, a.StartsAt, a.Minutes, "")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO appointment_events (facility_id, appointment_id, status, at, actor_id)

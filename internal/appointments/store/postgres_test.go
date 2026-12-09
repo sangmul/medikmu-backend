@@ -21,6 +21,13 @@ import (
 // Skipped when the variable is not set.
 func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 	t.Helper()
+	return newStoreSized(t, 20)
+}
+
+// newStoreSized is newStore with an explicit pool size, to prove the store never needs a second connection
+// while it holds one.
+func newStoreSized(t *testing.T, maxConns int32) (*store.Postgres, *pgxpool.Pool) {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set; skipping Postgres integration test")
@@ -43,7 +50,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	cfg.MaxConns = 20
+	cfg.MaxConns = maxConns
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -274,6 +281,46 @@ func TestParallelBookingsExactlyOneWins(t *testing.T) {
 	var rows int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM appointments WHERE doctor_user_id = $1`, doc).Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("rows %d %v", rows, err)
+	}
+}
+
+// A pool smaller than the number of racers must not deadlock: a conflicting insert may not hold its transaction's
+// connection while it looks up the visit it clashed with (this hung CI, whose pool is smaller than a laptop's).
+func TestParallelConflictsDoNotDeadlockASmallPool(t *testing.T) {
+	st, pool := newStoreSized(t, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	fac := newFacility(t, pool, "Asia/Jakarta")
+	doc := newMember(t, pool, fac, "dr. A", "doctor")
+	pat := newPatient(t, pool, fac, "Kenzo", "RM-000001")
+
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errs[i] = st.Create(ctx, booking(fac, doc, pat, base, 30), "")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		var s *domain.SlotTakenError
+		switch {
+		case err == nil:
+			ok++
+		case errors.As(err, &s):
+		default:
+			t.Errorf("unexpected: %v", err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("created %d, want exactly 1", ok)
 	}
 }
 
