@@ -2404,7 +2404,7 @@ paths:
       description: |
         Roles: admin, or the doctor themself (`userId` = caller). Other roles, and a doctor editing someone else, get 403.
         Full replacement of the editable fields. `bookable: true` requires an STR number, a SIP number and at least one
-        schedule hours row (issue #12 supplies the hours check; until it is wired the hours rule is not enforced).
+        weekly hours row (`PUT /doctors/{userId}/hours`); without one the request is 422 with a field error on `bookable`.
         Audited as `doctor.profile.update` with ids only; STR/SIP numbers are never logged.
       security:
         - bearerAuth: []
@@ -2439,6 +2439,274 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /doctors/{userId}/hours:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [doctors]
+      operationId: getDoctorHours
+      summary: A doctor's weekly working hours (web)
+      description: |
+        Roles: admin, doctor, nurse, staff. `weekday` is 0 = Sunday ... 6 = Saturday (time.Weekday, Postgres DOW).
+        A weekday without a range is a day off. Times are local to the facility `timezone`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The week
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DoctorHours" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility, or a member of another facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    put:
+      tags: [doctors]
+      operationId: replaceDoctorHours
+      summary: Replace a doctor's whole week of working hours (web)
+      description: |
+        Roles: admin, or the doctor themself. Full replacement in one transaction; an empty list clears the week
+        (refused with 422 on `hours` while the doctor is `bookable`: turn bookable off first). Several ranges per
+        weekday are allowed (lunch break); ranges of one weekday must not overlap (touching is fine). At most 56 ranges.
+        `affected_appointments_count` is the number of booked future visits that now fall outside the hours; they are
+        informational only and are NOT cancelled (always 0 until the appointments module is wired).
+        Audited as `doctor.hours.update` (ids and counts only).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DoctorHoursInput" }
+      responses:
+        "200":
+          description: The saved week
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DoctorHours" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            Invalid ranges (`invalid_request`). `error.details` keys are `hours[i].weekday|start_time|end_time|room`
+            (format must be HH:MM, end after start), `hours[i]` (overlaps hours[j]) or `hours`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /doctors/{userId}/leaves:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [doctors]
+      operationId: listDoctorLeaves
+      summary: A doctor's leave (time off) (web)
+      description: |
+        Roles: admin, doctor, nurse, staff. Returns leaves overlapping `[from, to]`, soonest first. Without `from`
+        the default is today in the facility time zone (leaves that already ended are hidden) unless `include_past=true`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: include_past, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: Leaves
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DoctorLeave" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: Malformed date (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    post:
+      tags: [doctors]
+      operationId: createDoctorLeave
+      summary: Add leave for a doctor (web)
+      description: |
+        Roles: admin, or the doctor themself. Both dates are inclusive civil dates in the facility time zone. Leave over
+        booked visits is allowed: the visits are returned in `affected_appointments` for someone to move (an empty list
+        until the appointments module is wired). Max span 366 days; a period that already ended is refused. Overlap
+        with the doctor's existing leave is 409, enforced race-proof by a database exclusion constraint.
+        Audited as `doctor.leave.create` (ids, type and a count only).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DoctorLeaveInput" }
+      responses:
+        "201":
+          description: The leave and the visits that need moving
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leave, affected_appointments]
+                properties:
+                  leave: { $ref: "#/components/schemas/DoctorLeave" }
+                  affected_appointments:
+                    type: array
+                    items: { $ref: "#/components/schemas/AffectedAppointment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Overlaps an existing leave (`leave_overlap`, details `overlaps_from` and `overlaps_to`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            Invalid fields (`invalid_request`), e.g. `to_date` before `from_date`, a period that is already over,
+            or more than 366 days.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /leaves/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [doctors]
+      operationId: deleteDoctorLeave
+      summary: Remove a leave (web)
+      description: "Roles: admin, or the owning doctor. Audited as `doctor.leave.delete`."
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Unknown leave, or a leave of another facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /doctors/{userId}/availability:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [doctors]
+      operationId: getDoctorAvailability
+      summary: Per-day availability of a doctor for a date range (web)
+      description: |
+        Roles: admin, doctor, nurse, staff. One entry per day in `[from, to]` (both required, inclusive, at most 62 days).
+        `working` is false on a day off, on leave and on a past day. `free_slots` / `booked_slots` count the grid at the
+        profile `slot_minutes` (today's already-started slots are in neither count).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: The days
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [timezone, doctor_id, days]
+                properties:
+                  timezone: { type: string, example: Asia/Jakarta }
+                  doctor_id: { type: string, format: uuid }
+                  days:
+                    type: array
+                    items: { $ref: "#/components/schemas/AvailabilityDay" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: Missing or malformed dates, or a range over 62 days (`invalid_request`, details on `from` / `to`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /doctors/{userId}/slots:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [doctors]
+      operationId: getDoctorSlots
+      summary: Bookable slots of a doctor on one date (web)
+      description: |
+        Roles: admin, doctor, nurse, staff. Slots are computed, never stored, in the facility time zone: candidates start
+        at each hours range start and step by the profile `slot_minutes`; a visit of `minutes` must fit completely inside
+        one range. A slot is unavailable (`reason`) when it already started (`past`) or overlaps a non-cancelled,
+        non-open appointment of THIS doctor (`booked`; none until the appointments module is wired). A date before
+        today is `working: false`. On leave: `working: false`, `leave` set, `slots: []`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, required: true, description: YYYY-MM-DD in the facility time zone, schema: { type: string, format: date } }
+        - { name: minutes, in: query, description: "Visit length to fit, 5-240 (default the profile slot_minutes)", schema: { type: integer, minimum: 5, maximum: 240 } }
+      responses:
+        "200":
+          description: The slot grid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DoctorSlots" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not a doctor member of this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: Missing or malformed `date`, or `minutes` out of range (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -3106,6 +3374,119 @@ components:
         bookable: { type: boolean }
         listed_publicly: { type: boolean }
         updated_at: { type: string, format: date-time, nullable: true, description: Null until a profile is first saved }
+    HoursRange:
+      type: object
+      required: [weekday, start_time, end_time, room]
+      properties:
+        weekday: { type: integer, minimum: 0, maximum: 6, description: 0 = Sunday ... 6 = Saturday }
+        start_time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "08:00" }
+        end_time: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "15:00" }
+        room: { type: string, nullable: true, maxLength: 100 }
+    DoctorHours:
+      type: object
+      required: [timezone, hours]
+      properties:
+        timezone: { type: string, example: Asia/Jakarta }
+        hours:
+          type: array
+          items: { $ref: "#/components/schemas/HoursRange" }
+        affected_appointments_count: { type: integer, description: "Only on PUT. Booked future visits now outside the hours (not cancelled)" }
+    DoctorHoursInput:
+      type: object
+      required: [hours]
+      properties:
+        hours:
+          type: array
+          maxItems: 56
+          items:
+            type: object
+            required: [weekday, start_time, end_time]
+            properties:
+              weekday: { type: integer, minimum: 0, maximum: 6 }
+              start_time: { type: string, example: "08:00" }
+              end_time: { type: string, example: "12:00" }
+              room: { type: string, nullable: true, maxLength: 100 }
+    LeaveType:
+      type: string
+      enum: [annual, sick, training, other]
+    DoctorLeave:
+      type: object
+      required: [id, doctor_id, from_date, to_date, type, note, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        doctor_id: { type: string, format: uuid }
+        from_date: { type: string, format: date }
+        to_date: { type: string, format: date, description: Inclusive }
+        type: { $ref: "#/components/schemas/LeaveType" }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+    DoctorLeaveInput:
+      type: object
+      required: [from_date, to_date, type]
+      properties:
+        from_date: { type: string, format: date }
+        to_date: { type: string, format: date }
+        type: { $ref: "#/components/schemas/LeaveType" }
+        note: { type: string, maxLength: 500 }
+    AffectedAppointment:
+      type: object
+      required: [id, date, time, minutes, patient_name, reason, status]
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        time: { type: string, example: "09:30" }
+        minutes: { type: integer }
+        patient_name: { type: string }
+        reason: { type: string }
+        status: { type: string, example: booked }
+    LeaveRef:
+      type: object
+      required: [type, to_date]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/LeaveType" }
+        to_date: { type: string, format: date }
+    AvailabilityDay:
+      type: object
+      required: [date, working, leave, hours, free_slots, booked_slots]
+      properties:
+        date: { type: string, format: date }
+        working: { type: boolean }
+        leave: { type: object, allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
+        hours:
+          type: array
+          items:
+            type: object
+            required: [start_time, end_time]
+            properties:
+              start_time: { type: string }
+              end_time: { type: string }
+        free_slots: { type: integer }
+        booked_slots: { type: integer }
+    DoctorSlots:
+      type: object
+      required: [date, timezone, doctor_id, working, leave, hours, slot_minutes, minutes, slots]
+      properties:
+        date: { type: string, format: date }
+        timezone: { type: string }
+        doctor_id: { type: string, format: uuid }
+        working: { type: boolean }
+        leave: { type: object, allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
+        hours:
+          type: array
+          items: { $ref: "#/components/schemas/HoursRange" }
+        slot_minutes: { type: integer }
+        minutes: { type: integer }
+        slots:
+          type: array
+          items:
+            type: object
+            required: [time, starts_at, available]
+            properties:
+              time: { type: string, example: "08:30" }
+              starts_at: { type: string, format: date-time }
+              available: { type: boolean }
+              reason: { type: string, enum: [booked, past], description: Present when not available }
     Facility:
       type: object
       required: [id, name, kind, verification_status, created_at, updated_at]

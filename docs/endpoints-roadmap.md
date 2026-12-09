@@ -23,8 +23,9 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Patients (implemented: `internal/patients`): `GET|POST /patients`, `GET|PUT|DELETE /patients/{id}` (DELETE archives, admin only)
 - ☐ Patients later: link to a patient app account (`patients.user_id`), duplicate-person warning (name + birth date), merge, import
 - ☐ **Doctors, appointments and booking: design ready, needs decisions: [design/appointments.md](design/appointments.md)**
-- ☑ Doctors directory and profile (implemented: `internal/doctors`): `GET /doctors`, `GET|PUT /doctors/{userId}/profile`; `facilities.timezone` on `GET|PUT /facilities/current`. The `bookable` needs-an-hours-row rule is wired with schedules (`doctorsservice.WithHours`)
-- ☐ Doctors later: `/doctors/{id}/slots`, `GET|PUT /schedules`
+- ☑ Doctors directory and profile (implemented: `internal/doctors`): `GET /doctors`, `GET|PUT /doctors/{userId}/profile`; `facilities.timezone` on `GET|PUT /facilities/current`. The `bookable` needs-an-hours-row rule is enforced (wired in `cmd/api/main.go` with `doctorsservice.WithHours` over the schedule service)
+- ☑ Doctor schedule (implemented: `internal/schedule`, pure slot computation in `internal/schedule/slots`): `GET|PUT /doctors/{userId}/hours`, `GET|POST /doctors/{userId}/leaves`, `DELETE /leaves/{id}`, `GET /doctors/{userId}/availability`, `GET /doctors/{userId}/slots`. Existing appointments plug in with `scheduleservice.WithAppointments` in #13
+- ☐ Doctors later: public mobile `GET /doctors/{facilityId}/{userId}/slots` (reuse `schedule/service.Slots`)
 - ☐ Appointments (web): `GET /appointments` (day/week/month), `POST`, `PATCH /{id}/status`
 - ☐ Booking (mobile): `POST /bookings`, `GET /bookings`, `PATCH /bookings/{id}/cancel`
 - ☐ Visits: `GET /visits`, `POST /visits/{id}/check-in`
