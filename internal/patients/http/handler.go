@@ -103,6 +103,9 @@ type summaryResponse struct {
 	Phone        string   `json:"phone"`
 	PaymentType  string   `json:"payment_type"`
 	Allergies    []string `json:"allergies"`
+	// From the appointments module; null when the patient has none (or no source is wired).
+	NextAppointmentAt *string `json:"next_appointment_at"`
+	LastVisitDate     *string `json:"last_visit_date"`
 }
 
 type pageResponse struct {
@@ -126,13 +129,22 @@ func toResponse(p domain.Patient) patientResponse {
 	}
 }
 
-func toSummary(p domain.Patient) summaryResponse {
-	return summaryResponse{
+func toSummary(p domain.Patient, v domain.VisitSummary) summaryResponse {
+	r := summaryResponse{
 		ID: p.ID, MRN: p.MRN, FullName: p.FullName, Sex: p.Sex,
 		BirthDate: p.BirthDate.Format("2006-01-02"), NIKMasked: maskNIK(p.NIK),
 		GuardianName: p.GuardianName, Phone: p.Phone, PaymentType: p.PaymentType,
 		Allergies: nonNil(p.Allergies),
 	}
+	if v.NextAppointmentAt != nil {
+		t := v.NextAppointmentAt.UTC().Format(time.RFC3339)
+		r.NextAppointmentAt = &t
+	}
+	if v.LastVisitDate != "" {
+		d := v.LastVisitDate
+		r.LastVisitDate = &d
+	}
+	return r
 }
 
 // maskNIK shows enough to recognise a NIK, not enough to read it over a shoulder: "3174 **** **** 0001".
@@ -182,7 +194,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := pageResponse{Data: make([]summaryResponse, 0, len(page.Patients))}
 	for _, p := range page.Patients {
-		resp.Data = append(resp.Data, toSummary(p))
+		resp.Data = append(resp.Data, toSummary(p, page.Visits[p.ID]))
 	}
 	if page.Next != nil {
 		c := encodeCursor(*page.Next)

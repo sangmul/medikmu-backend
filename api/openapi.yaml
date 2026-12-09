@@ -27,6 +27,7 @@ tags:
   - name: notifications
   - name: settings
   - name: doctors
+  - name: appointments
 paths:
   /auth/register:
     post:
@@ -2707,6 +2708,196 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointments:
+    get:
+      tags: [appointments]
+      operationId: listAppointments
+      summary: Calendar of appointments (day, week or month)
+      description: |
+        Roles: admin, doctor, nurse, staff. A `doctor` only ever sees their own appointments: a `doctor_id` of someone
+        else returns an empty page, not 403. `from` and `to` are facility-local days, `to` inclusive, at most 42 days
+        after `from`. Ordered by `starts_at`. Every call writes one audit row (`appointment.list`, filters only).
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - name: status
+          in: query
+          description: Comma list of `ApptStatus` values
+          schema: { type: string }
+        - name: kind
+          in: query
+          description: Comma list of `ApptKind` values
+          schema: { type: string }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of appointments
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: Bad range, filter or cursor (`invalid_request`, details such as `{"to":"range must be 42 days or less"}`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    post:
+      tags: [appointments]
+      operationId: createAppointment
+      summary: Book a visit (or an open block) for a registered patient
+      description: |
+        Roles: admin, doctor, nurse, staff. A `doctor` may omit `doctor_id` (defaults to themself) and may not book for
+        another doctor (403). Staff roles must send `doctor_id`. `patient_id` is required unless `kind` is `open`.
+        `starts_at` must not be in the past; any minute is accepted. Leave blocks the booking; hours outside the
+        doctor's working hours only produce the warning `outside_working_hours`. The database guarantees that two
+        non-cancelled visits of one doctor never overlap, also under concurrency. Supports `Idempotency-Key`: a retry
+        returns the original 201 (header `Idempotent-Replayed: true`); only successful responses are remembered.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentCreate" }
+      responses:
+        "201":
+          description: Booked
+          headers:
+            Location: { schema: { type: string }, description: "/api/v1/appointments/{id}" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or doctor not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: The doctor has another visit at that time (`slot_taken`, details `conflict_appointment_id`, `conflict_time`) or the key is still being processed (`request_in_progress`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (field errors), `doctor_on_leave` (details `leave_until`, `leave_type`) or `idempotency_conflict`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointments/counts:
+    get:
+      tags: [appointments]
+      operationId: appointmentCounts
+      summary: Appointments per day (month view badges)
+      description: |
+        Counts per facility-local day, only days with at least one appointment. Excludes `open` blocks and the statuses
+        `cancelled` and `no_show`. Same role scoping as the list. At most 93 days.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentCounts" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: Bad range (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [appointments]
+      operationId: getAppointment
+      summary: One appointment with its status events
+      description: Roles admin, nurse, staff, and doctor for their own visits only (otherwise 404). Audited (`appointment.read`).
+      responses:
+        "200":
+          description: The appointment and its status history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    patch:
+      tags: [appointments]
+      operationId: updateAppointment
+      summary: Move a visit (other doctor, day or time) or edit reason and note
+      description: |
+        Roles admin, nurse, staff, and doctor for their own visits. Only `status = booked` can change doctor, time or
+        length (409 `not_movable` otherwise). The same overlap, leave and past rules as booking apply. A doctor cannot
+        hand a visit to another doctor (403). Moving is audited as `appointment.move` (ids and timestamps only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentPatch" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`slot_taken` or `not_movable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` or `doctor_on_leave`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    delete:
+      tags: [appointments]
+      operationId: cancelAppointment
+      summary: "Cancel an appointment (soft: status becomes cancelled)"
+      description: |
+        Roles admin, nurse, staff, and doctor for their own visits. Allowed while the status is `booked` or `waiting`;
+        cancelling a cancelled visit is a no-op (204). Audited (`appointment.cancel`).
+      parameters:
+        - { name: reason, in: query, description: "Optional, at most 200 characters", schema: { type: string, maxLength: 200 } }
+      responses:
+        "204": { description: Cancelled }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Already in the room, at the lab, done or no-show (`not_cancellable`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: Reason too long (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -3638,7 +3829,7 @@ components:
             updated_at: { type: string, format: date-time }
     PatientSummary:
       type: object
-      required: [id, mrn, full_name, sex, birth_date, phone, payment_type, allergies]
+      required: [id, mrn, full_name, sex, birth_date, phone, payment_type, allergies, next_appointment_at, last_visit_date]
       properties:
         id: { type: string, format: uuid }
         mrn: { type: string }
@@ -3652,6 +3843,16 @@ components:
         allergies:
           type: array
           items: { type: string }
+        next_appointment_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Earliest non-cancelled future appointment of this patient in the facility
+        last_visit_date:
+          type: string
+          format: date
+          nullable: true
+          description: Local date of the last `done` visit
     PatientPage:
       type: object
       required: [data]
@@ -3663,3 +3864,143 @@ components:
         next_cursor:
           type: string
           nullable: true
+    ApptKind:
+      type: string
+      enum: [inperson, new, open]
+      description: "`open` is an open walk-in block, not a visit; it never blocks booking."
+    ApptStatus:
+      type: string
+      enum: [booked, waiting, in_room, at_lab, back_from_lab, done, cancelled, no_show]
+    ApptVisitType:
+      type: string
+      enum: [inperson, video]
+      description: Video is only stored (no provider integration yet).
+    ApptPerson:
+      type: object
+      required: [id, full_name]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+    ApptPatient:
+      type: object
+      required: [id, full_name, mrn, birth_date, sex]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        mrn: { type: string }
+        birth_date: { type: string, format: date }
+        sex: { type: string, enum: [F, M] }
+    RequestedPatient:
+      type: object
+      description: Snapshot copied at booking time by the patient app; the patient record is created at check-in.
+      required: [full_name, birth_date, sex]
+      properties:
+        full_name: { type: string }
+        birth_date: { type: string, format: date }
+        sex: { type: string, enum: [F, M] }
+        phone: { type: string }
+        family_member_id: { type: string, format: uuid }
+    Appointment:
+      type: object
+      required: [id, booking_code, doctor, patient, requested_patient, starts_at, ends_at, date, time, minutes, kind,
+        visit_type, status, reason, note, room, source, reminder_requested, checked_in_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        booking_code: { type: string, nullable: true, example: AP-4821 }
+        doctor: { $ref: "#/components/schemas/ApptPerson" }
+        patient:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ApptPatient"
+        requested_patient:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RequestedPatient"
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        date: { type: string, format: date, description: Local day in the facility time zone }
+        time: { type: string, example: "10:00", description: Local start time in the facility time zone }
+        minutes: { type: integer }
+        kind: { $ref: "#/components/schemas/ApptKind" }
+        visit_type: { $ref: "#/components/schemas/ApptVisitType" }
+        status: { $ref: "#/components/schemas/ApptStatus" }
+        reason: { type: string }
+        note: { type: string }
+        room: { type: string, nullable: true }
+        source: { type: string, enum: [staff, booking, request] }
+        reminder_requested: { type: boolean }
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AppointmentPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Appointment" }
+        next_cursor: { type: string, nullable: true }
+    AppointmentCreate:
+      type: object
+      required: [starts_at, minutes]
+      properties:
+        doctor_id: { type: string, format: uuid, description: Required except for a doctor booking themself }
+        patient_id: { type: string, format: uuid, description: Required unless kind is open }
+        starts_at: { type: string, format: date-time }
+        minutes: { type: integer, minimum: 10, maximum: 240 }
+        kind: { allOf: [{ $ref: "#/components/schemas/ApptKind" }], default: inperson }
+        visit_type: { allOf: [{ $ref: "#/components/schemas/ApptVisitType" }], default: inperson }
+        reason: { type: string, maxLength: 200 }
+        note: { type: string, maxLength: 500 }
+        reminder_requested: { type: boolean }
+    AppointmentPatch:
+      type: object
+      description: Any subset. Moving means `doctor_id` and/or `starts_at` (and `minutes`).
+      properties:
+        doctor_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        minutes: { type: integer, minimum: 10, maximum: 240 }
+        reason: { type: string, maxLength: 200 }
+        note: { type: string, maxLength: 500 }
+    AppointmentResult:
+      type: object
+      required: [appointment, warnings]
+      properties:
+        appointment: { $ref: "#/components/schemas/Appointment" }
+        warnings:
+          type: array
+          items: { type: string, enum: [outside_working_hours] }
+    AppointmentEvent:
+      type: object
+      required: [status, at, actor]
+      properties:
+        status: { $ref: "#/components/schemas/ApptStatus" }
+        at: { type: string, format: date-time }
+        actor:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ApptPerson"
+    AppointmentDetail:
+      allOf:
+        - $ref: "#/components/schemas/Appointment"
+        - type: object
+          required: [events]
+          properties:
+            events:
+              type: array
+              items: { $ref: "#/components/schemas/AppointmentEvent" }
+    AppointmentCounts:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [date, count]
+            properties:
+              date: { type: string, format: date }
+              count: { type: integer }

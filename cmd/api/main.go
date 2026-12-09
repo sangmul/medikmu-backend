@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sangmul/medikmu-backend/api"
+	appointmentshttp "github.com/sangmul/medikmu-backend/internal/appointments/http"
 	auditloghttp "github.com/sangmul/medikmu-backend/internal/auditlog/http"
 	auditlogservice "github.com/sangmul/medikmu-backend/internal/auditlog/service"
 	auditlogstore "github.com/sangmul/medikmu-backend/internal/auditlog/store"
@@ -50,13 +51,13 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
 	"github.com/sangmul/medikmu-backend/internal/platform/db"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
+	"github.com/sangmul/medikmu-backend/internal/platform/idempotency"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
-	schedulestore "github.com/sangmul/medikmu-backend/internal/schedule/store"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
 	settingshttp "github.com/sangmul/medikmu-backend/internal/settings/http"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
@@ -140,6 +141,11 @@ func run() error {
 	settingsSvc := settingsservice.New(settingsstore.New(pool), auditor,
 		settingsservice.WithFiles(settingsFiles{filesSvc}), settingsservice.WithDirectory(userDirectory{authSvc}),
 		settingsservice.WithNotifier(licenceNotices{facilities: facilitiesSvc, notifications: notifSvc}))
+	// Schedule (hours, leave, slots) and appointments depend on each other through adapters (scheduling.go).
+	sched := newScheduling(pool, auditor, nil, nil)
+	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
+	idemStore := idempotency.NewPostgres(pool)
+	go purgeIdempotency(ctx, idemStore)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
 		familyhttp.New(familySvc, authSvc.VerifyAccessToken).Mount,
@@ -151,19 +157,17 @@ func run() error {
 			authhttp.WithSecurity(authSvc),
 		).Mount,
 		patientshttp.New(
-			patientsservice.New(patientsstore.New(pool), auditor),
+			patientsservice.New(patientsstore.New(pool), auditor, patientsservice.WithVisits(patientVisits{appointmentsSvc})),
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
-	// Schedule (hours, leave, availability, slots). Existing appointments arrive with #13 through
-	// scheduleservice.WithAppointments; until then nobody has any visits.
-	scheduleSvc := scheduleservice.New(schedulestore.New(pool), auditor)
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
 	mounts = append(mounts, doctorshttp.New(
 		doctorsservice.New(doctorsstore.New(pool), auditor, doctorsservice.WithHours(doctorHours{scheduleSvc})),
 		authSvc.VerifyAccessToken,
 	).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
+	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

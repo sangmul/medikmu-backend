@@ -24,14 +24,25 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 // Service holds the patients use cases.
 type Service struct {
-	store domain.Store
-	audit audit.Recorder
-	now   func() time.Time
+	store  domain.Store
+	audit  audit.Recorder
+	visits domain.Visits // nil: the list carries no appointment facts
+	now    func() time.Time
 }
 
+// Option customises a Service.
+type Option func(*Service)
+
+// WithVisits supplies next-appointment and last-visit facts for the patient list.
+func WithVisits(v domain.Visits) Option { return func(s *Service) { s.visits = v } }
+
 // New builds a Service.
-func New(store domain.Store, rec audit.Recorder) *Service {
-	return &Service{store: store, audit: rec, now: time.Now}
+func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {
+	s := &Service{store: store, audit: rec, now: time.Now}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // CreateInput is Input plus the guardian/patient consent flag required to register someone.
@@ -144,6 +155,15 @@ func (s *Service) List(ctx context.Context, who authctx.Principal, q string, cur
 		page.Patients = rows[:limit]
 		last := rows[limit-1]
 		page.Next = &domain.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+	if s.visits != nil && len(page.Patients) > 0 {
+		ids := make([]string, len(page.Patients))
+		for i, p := range page.Patients {
+			ids[i] = p.ID
+		}
+		if page.Visits, err = s.visits.Visits(ctx, who.FacilityID, ids); err != nil {
+			return domain.Page{}, fmt.Errorf("patient visits: %w", err)
+		}
 	}
 	// The search text itself is not logged: names and phone numbers are PII.
 	if err := s.record(ctx, who, "patient.list", ""); err != nil {
