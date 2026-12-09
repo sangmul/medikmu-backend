@@ -90,10 +90,10 @@ What the chart summary and `GET /records/{id}` cannot fill yet (they answer empt
 
 | Field | Needs | How it plugs in |
 |---|---|---|
-| `current_medicines` | prescriptions module | add a consumer port to `Service`, extend `service.Chart` and the handler |
+| `current_medicines` | prescriptions module | wired by #22: optional `domain.Medicines` port (`service.WithMedicines`, adapter `rxMedicines` in `cmd/api/prescriptions.go`); `service.Chart.Medicines`, at most 30 lines |
 | `recent_lab_results`, `pending_lab_results` | labs results (#21) | wired by #21: optional `domain.LabChart` port (`service.WithLabChart`, adapter `recordsLabs` in `cmd/api/labs.go`); `open_visit.waiting_for_labs` is wired by #20 in the `OpenVisit` adapter |
 | `immunizations` (`null`) | mobile immunization module | same |
-| `prescription_ids` of `GET /records/{id}` | prescriptions | extend `recordsLinks` in `cmd/api/records.go` (it answers `sketch_ids` #18 and `lab_order_ids` #20) |
+| `prescription_ids` of `GET /records/{id}` | prescriptions | wired by #22 in `recordsLinks` (`cmd/api/records.go`): the signed, not void prescriptions of the visit |
 | `alerts` | only allergies of the patient profile | other kinds (interaction, condition) come with prescriptions |
 
 ## Sketches and odontogram (#18)

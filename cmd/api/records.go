@@ -20,6 +20,8 @@ import (
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	rxservice "github.com/sangmul/medikmu-backend/internal/prescriptions/service"
+	rxstore "github.com/sangmul/medikmu-backend/internal/prescriptions/store"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
 	recordsstore "github.com/sangmul/medikmu-backend/internal/records/store"
@@ -34,6 +36,10 @@ type clinicalStack struct {
 	patients *patientsservice.Service
 	records  *recordsservice.Service
 	labs     *labsservice.Service
+	// rx is the prescriptions service. rxSigner connects it to the auth module's signing PIN: main sets its auth field
+	// (a stack built without it answers 503 signing_unavailable on sign).
+	rx       *rxservice.Service
+	rxSigner *rxSigner
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
@@ -53,8 +59,11 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		labOpts = append(labOpts, labsservice.WithFiles(labsFiles{files}))
 	}
 	labs := labsservice.New(labsstore.New(pool), rec, labsVisits{sch.appointments}, labsPatients{patients}, labOpts...)
+	// Prescriptions (#22) need records (latest weight) and records shows them back (current medicines, prescription_ids),
+	// so records gets them through a holder that is filled once the prescriptions service exists.
+	rx := &rxHolder{}
 	// The records trend charts (lab:<code>) and the chart summary read lab values through the labs service.
-	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore, labs}),
+	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore, labs, rx}), recordsservice.WithMedicines(rxMedicines{rx}),
 		recordsservice.WithLabSeries(recordsLabs{labs}), recordsservice.WithLabChart(recordsLabs{labs})}
 	if files != nil {
 		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}), recordsservice.WithEcgFiles(recordsEcgFiles{recordsFiles{files}}))
@@ -74,8 +83,12 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 			return records.CanReadEcgFile(ctx, who, f.AttachedToID)
 		})
 	}
+	signer := &rxSigner{}
+	prescriptions := rxservice.New(rxstore.New(pool), rec, rxVisits{sch.appointments}, rxPatients{patients},
+		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}))
+	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
-	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs}
+	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs, rx: prescriptions, rxSigner: signer}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
@@ -266,11 +279,12 @@ func (f recordsEcgFiles) Attach(ctx context.Context, userID, fileID, ecgID strin
 	return nil
 }
 
-// recordsLinks answers VisitLinks: the sketches of a visit from the records store and its lab orders from the labs
-// service. Prescriptions join when their module exists (compose them here).
+// recordsLinks answers VisitLinks: the sketches of a visit from the records store, its lab orders from the labs service
+// and its prescriptions from the prescriptions service (signed, not void ones; a draft is private to its author).
 type recordsLinks struct {
 	store *recordsstore.Postgres
 	labs  *labsservice.Service
+	rx    *rxHolder
 }
 
 var _ recordsdomain.VisitLinks = recordsLinks{}
@@ -284,5 +298,9 @@ func (l recordsLinks) LinksForVisit(ctx context.Context, facilityID, visitID str
 	if err != nil {
 		return recordsdomain.Links{}, err
 	}
-	return recordsdomain.Links{SketchIDs: ids, LabOrderIDs: orders}, nil
+	rxIDs, err := l.rx.svc.PrescriptionIDsForVisit(ctx, facilityID, visitID)
+	if err != nil {
+		return recordsdomain.Links{}, err
+	}
+	return recordsdomain.Links{SketchIDs: ids, LabOrderIDs: orders, PrescriptionIDs: rxIDs}, nil
 }

@@ -241,7 +241,7 @@ type chartBody struct {
 	OpenVisit       *chartOpenVisit `json:"open_visit"`
 	LatestVitals    *chartVitals    `json:"latest_vitals"`
 	ActiveDiagnoses []chartDx       `json:"active_diagnoses"`
-	CurrentMeds     []struct{}      `json:"current_medicines"`
+	CurrentMeds     []chartMedicine `json:"current_medicines"`
 	RecentVisits    []chartVisit    `json:"recent_visits"`
 	RecentLabs      []chartLab      `json:"recent_lab_results"`
 	PendingLabs     int             `json:"pending_lab_results"`
@@ -259,6 +259,16 @@ type chartPatient struct {
 	PaymentType  string   `json:"payment_type"`
 	BPJSNumber   *string  `json:"bpjs_number"`
 	Allergies    []string `json:"allergies"`
+}
+
+type chartMedicine struct {
+	Name           string  `json:"name"`
+	Strength       *string `json:"strength"`
+	Detail         string  `json:"detail"`
+	Since          string  `json:"since"`
+	EndsOn         *string `json:"ends_on"`
+	Badge          string  `json:"badge"`
+	PrescriptionID string  `json:"prescription_id"`
 }
 
 type chartLab struct {
@@ -325,8 +335,12 @@ func (h *Handler) chartSummary(w http.ResponseWriter, r *http.Request) {
 			Phone: p.Phone, PaymentType: p.PaymentType, BPJSNumber: optional(p.BPJSNumber), Allergies: allergies},
 		Alerts: make([]chartAlert, 0, len(c.Alerts)), ActiveDiagnoses: make([]chartDx, 0, len(c.Diagnoses)),
 		RecentVisits: make([]chartVisit, 0, len(c.RecentVisits)),
-		CurrentMeds:  []struct{}{}, // no source yet: the prescriptions module
+		CurrentMeds:  make([]chartMedicine, 0, len(c.Medicines)),
 		RecentLabs:   make([]chartLab, 0, len(c.RecentLabs)), PendingLabs: c.PendingLabs,
+	}
+	for _, m := range c.Medicines {
+		out.CurrentMeds = append(out.CurrentMeds, chartMedicine{Name: m.Name, Strength: optional(m.Strength), Detail: m.Detail, Since: m.Since, EndsOn: optional(m.EndsOn),
+			Badge: m.Badge, PrescriptionID: m.PrescriptionID})
 	}
 	for _, l := range c.RecentLabs {
 		out.RecentLabs = append(out.RecentLabs, chartLab{ResultID: l.ResultID, TestCode: l.TestCode, TestName: l.TestName, Date: l.Date, Flag: optional(l.Flag), Reviewed: l.Reviewed})

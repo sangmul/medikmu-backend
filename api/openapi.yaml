@@ -32,6 +32,7 @@ tags:
   - name: appointment-requests
   - name: records
   - name: labs
+  - name: prescriptions
 paths:
   /auth/register:
     post:
@@ -3641,8 +3642,8 @@ paths:
       summary: One read for the chart header, Summary and Medicines tabs and the printable summary
       description: |
         Role doctor. Assembled from the owning modules' services (patients, appointments, vitals, diagnoses, records), one
-        call each, so the cost does not grow with the history. Not yet backed by a module, and therefore always empty:
-        `current_medicines` (prescriptions) and `immunizations` (`null` until the immunization module exposes a service).
+        call each, so the cost does not grow with the history. `current_medicines` comes from the prescriptions service (the same list as `GET /patients/{id}/medications`).
+        Not yet backed by a module: `immunizations` (`null` until the immunization module exposes a service).
         `recent_lab_results` (the five newest resulted tests) and `pending_lab_results` (tests still waiting) come from the labs service. `alerts` are the patient's allergies for now.
         `active_diagnoses` lists every diagnosis on the chart that is not removed (the web filters by `status`), newest first,
         at most 20. `open_visit.waiting_for_labs` is the number of the open visit's lab orders still waiting for a result. Audited as `record.chart_read` (patient id only).
@@ -4751,6 +4752,283 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           description: "`invalid_request` (neither `analyte_code` nor `latest`, bad analyte code, date or limit)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions:
+    post:
+      tags: [prescriptions]
+      operationId: createPrescription
+      summary: Create a prescription draft
+      description: |
+        Role doctor only. 1 to 20 lines, each a catalog medicine (`medicine_code`, advisory) or free text, optionally a
+        compound (1 to 12 ingredients; `amount` is a positive decimal string: mg per packet, capsule or dose, or percent for
+        `ointment_or_cream`, at most 100). `name`, `dose`, `frequency` and `duration` are required on every line. When
+        `weight_kg` is omitted the latest measured weight of the patient is used (`weight_source: measured`); a given
+        `weight_kg` needs a `weight_source`. `visit_id` is optional (a telephone repeat has none) and must be a visit of the
+        patient. The prescription number is allocated at signing, so a draft has `number: null`.
+        A draft is private to its author: other doctors and admins neither read nor list it. Supports `Idempotency-Key`.
+        Audited as `rx.create` (ids and the number of lines; never medicine text). The JSON is `Cache-Control: no-store`.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrescriptionInput" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Prescription" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`visit_closed` (the visit was cancelled or is a no-show)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `invalid_request` (details such as `{"items":"add at least one medicine","items[1].compound.ingredients":"add at least one ingredient","items[0].dose":"required","items[1].compound.ingredients[0].amount":"must be a positive number","visit_id":"does not belong to this patient"}`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [prescriptions]
+      operationId: listPrescriptions
+      summary: Recent prescriptions, newest first
+      description: |
+        Roles doctor (own prescriptions) and admin (the whole facility); nurse, staff and pharmacist get 403. Drafts of other
+        doctors are never listed. `status` is a comma list. `from` and `to` are facility-local days of creation (`to`
+        inclusive). The list carries only a one-line `items_summary` (medicine names), never doses or instructions. Audited as
+        `rx.list` (the filters used and a count). The JSON is `Cache-Control: no-store`.
+      parameters:
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: Comma list of `RxStatus`, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of prescriptions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (bad id, status, date, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [prescriptions]
+      operationId: getPrescription
+      summary: One prescription with its status history
+      description: |
+        Roles doctor (any doctor of the facility; a draft only its author) and admin. The pharmacy fields
+        (`verified_by_name`, `verified_at`, `ready_at`, `return_reason`, `pharmacy_note`, `collected_by`) are always `null`
+        until the pharmacy hand-off exists. Audited as `rx.read`. The JSON is `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: The prescription
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: "`not_found` (also another facility's prescription and another doctor's draft)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    put:
+      tags: [prescriptions]
+      operationId: updatePrescription
+      summary: Replace the content of a draft
+      description: |
+        The author only. Same body as the create request without `patient_id`; items, weight and visit are replaced. Audited as
+        `rx.update`. The JSON is `Cache-Control: no-store`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrescriptionInput" }
+      responses:
+        "200":
+          description: The updated draft
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Prescription" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` (not the author, or not a doctor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_signed` (only drafts are editable) or `visit_closed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [prescriptions]
+      operationId: deletePrescription
+      summary: Delete a draft
+      description: |
+        The author only. A draft is deleted for good (it never left the doctor). Audited as `rx.delete`.
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_signed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/{id}/sign:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: signPrescription
+      summary: Sign a draft (paper copy) or sign and send it to a pharmacy
+      description: |
+        The author only. The doctor proves the signature with the signing PIN: send either a `signing_token` from
+        `POST /me/signing-pin/verify` (single use, preferred) or the `signing_pin`; one of them is required
+        (403 `invalid_pin`, 409 `signing_pin_not_set`, 423 `signing_locked`). The token is consumed only after every
+        other check passed, so a rejected request keeps it.
+        `destination.kind` `paper` gives status `signed`; `pharmacy` gives `sent_to_pharmacy` and needs a `pharmacy_id` the
+        caller may send to (422 `pharmacy_not_found`; there is no pharmacy directory yet, so every `pharmacy_id` is unknown
+        until the pharmacy hand-off exists). The safety check runs on the server; a stop-level issue blocks signing (422
+        `safety_check_failed`, details keyed by line), warnings do not and are stored with the prescription. Until the safety
+        engine exists the check finds nothing.
+        The number `RX-yy-nnnnnn` is allocated here, per facility and year, unique and gapless also under concurrency. A
+        signed prescription is immutable. `complete_visit` (default false) then completes the linked visit through the
+        appointments service as the signing doctor (422 when there is no visit); if that step fails the response is 409
+        `visit_not_completed` although the prescription is signed (complete the visit with `POST /visits/{id}/complete`).
+        Supports `Idempotency-Key`. Audited as `rx.sign` and, when sent, `rx.send` (ids, destination kind, line count).
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RxSign" }
+      responses:
+        "200":
+          description: The signed prescription
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RxSigned" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` (not the author) or `invalid_pin`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_signed`, `rx_changed` (the draft was edited while signing: review and sign again), `signing_pin_not_set` or `visit_not_completed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request`, `safety_check_failed` or `pharmacy_not_found`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "423":
+          description: "`signing_locked` (`details.retry_after_seconds`, `Retry-After`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`signing_unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/{id}/void:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: voidPrescription
+      summary: Void a signed prescription that was not collected
+      description: |
+        The author or an admin. `reason` is required (at most 200 characters) and is kept with the prescription, not in the
+        audit row. Allowed from `signed`, `sent_to_pharmacy` and `returned_to_doctor`. Voiding a void prescription changes
+        nothing and succeeds. Audited as `rx.void`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: The void prescription
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_not_signed` (a draft is deleted, not voided), `rx_collected` or `rx_in_preparation` (the pharmacy must return it first)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422": { $ref: "#/components/responses/Error" }
+  /patients/{id}/medications:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [prescriptions]
+      operationId: getPatientMedications
+      summary: Current medicines of a patient
+      description: |
+        Role doctor. One entry per line of the signed, not void prescriptions of the last 90 days (drafts and void are
+        excluded), newest first. `since` is the facility-local day of signing; `ends_on` is `since` plus the duration when it
+        reads like "3 days", "2 weeks" or "1 month", otherwise `null`. `badge` is `new` (signed in the last 7 days),
+        `as_needed` (frequency or duration says as needed) or `active`. The chart summary shows the same list. Audited as
+        `medication.read` (patient id). The JSON is `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: The medicines
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Medication" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -6357,8 +6635,8 @@ components:
               since: { type: string, format: date }
         current_medicines:
           type: array
-          description: Always empty until the prescriptions module exists
-          items: { type: object }
+          description: Same entries as `GET /patients/{id}/medications`
+          items: { $ref: "#/components/schemas/Medication" }
         recent_visits:
           type: array
           description: The last four notes
@@ -7108,3 +7386,199 @@ components:
         date: { type: string, format: date, description: Facility-local day of the result }
         flag: { type: string, enum: [normal, abnormal], nullable: true }
         reviewed: { type: boolean }
+    RxStatus:
+      type: string
+      enum: [draft, signed, sent_to_pharmacy, preparing, ready_for_pickup, returned_to_doctor, collected, void]
+    Compound:
+      type: object
+      required: [form, ingredients]
+      properties:
+        form: { type: string, enum: [powder_packets, capsules, syrup_mix, ointment_or_cream] }
+        ingredients:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: object
+            required: [name, amount]
+            properties:
+              agent_code: { type: string, pattern: "^[A-Z0-9_]{1,40}$" }
+              name: { type: string, minLength: 1, maxLength: 80 }
+              amount: { type: string, example: "120", description: "Positive decimal string: mg per packet, capsule or dose; percent (at most 100) for ointment_or_cream" }
+    RxItemInput:
+      type: object
+      required: [name, dose, frequency, duration]
+      properties:
+        medicine_code: { type: string, pattern: "^[A-Z0-9_]{1,40}$", description: "Advisory formulary code; free text lines omit it" }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        strength: { type: string, maxLength: 80 }
+        dose: { type: string, minLength: 1, maxLength: 80 }
+        frequency: { type: string, minLength: 1, maxLength: 120 }
+        doses_per_day: { type: integer, minimum: 1, maximum: 24 }
+        duration: { type: string, minLength: 1, maxLength: 80 }
+        quantity: { type: string, maxLength: 80 }
+        quantity_count: { type: integer, minimum: 1, maximum: 10000 }
+        instructions: { type: string, maxLength: 500 }
+        compound: { type: object, allOf: [{ $ref: "#/components/schemas/Compound" }], nullable: true }
+    RxItem:
+      type: object
+      required: [id, medicine_code, name, strength, dose, frequency, doses_per_day, duration, quantity, quantity_count, instructions, compound]
+      properties:
+        id: { type: string, format: uuid }
+        medicine_code: { type: string, nullable: true }
+        name: { type: string }
+        strength: { type: string, nullable: true }
+        dose: { type: string }
+        frequency: { type: string }
+        doses_per_day: { type: integer, nullable: true }
+        duration: { type: string }
+        quantity: { type: string, nullable: true }
+        quantity_count: { type: integer, nullable: true }
+        instructions: { type: string, nullable: true }
+        compound: { type: object, allOf: [{ $ref: "#/components/schemas/Compound" }], nullable: true }
+    PrescriptionInput:
+      type: object
+      required: [items]
+      properties:
+        patient_id: { type: string, format: uuid, description: "Required on create, not allowed on update" }
+        visit_id: { type: string, format: uuid, nullable: true }
+        weight_kg: { type: number, minimum: 0.3, maximum: 400, nullable: true }
+        weight_source: { type: string, enum: [measured, estimated, manual], description: "Required with `weight_kg`" }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: "#/components/schemas/RxItemInput" }
+    RxDestination:
+      type: object
+      required: [kind, pharmacy_id, pharmacy_name]
+      properties:
+        kind: { type: string, enum: [pharmacy, paper] }
+        pharmacy_id: { type: string, format: uuid, nullable: true }
+        pharmacy_name: { type: string, nullable: true }
+    Prescription:
+      type: object
+      required: [id, number, status, patient, visit_id, doctor, weight_kg, weight_source, items, destination, created_at, updated_at, signed_at]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, nullable: true, example: RX-26-004517, description: "Allocated at signing" }
+        status: { $ref: "#/components/schemas/RxStatus" }
+        patient:
+          type: object
+          required: [id, full_name, mrn, birth_date]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+            mrn: { type: string }
+            birth_date: { type: string, format: date }
+        visit_id: { type: string, format: uuid, nullable: true }
+        doctor:
+          type: object
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        weight_kg: { type: number, nullable: true }
+        weight_source: { type: string, enum: [measured, estimated, manual], nullable: true }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/RxItem" }
+        destination: { type: object, allOf: [{ $ref: "#/components/schemas/RxDestination" }], nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        signed_at: { type: string, format: date-time, nullable: true }
+    PrescriptionDetail:
+      allOf:
+        - $ref: "#/components/schemas/Prescription"
+        - type: object
+          required: [status_history, voided_at, void_reason, verified_by_name, verified_at, ready_at, return_reason, pharmacy_note, collected_by]
+          properties:
+            status_history:
+              type: array
+              items:
+                type: object
+                required: [status, at]
+                properties:
+                  status: { $ref: "#/components/schemas/RxStatus" }
+                  at: { type: string, format: date-time }
+            voided_at: { type: string, format: date-time, nullable: true }
+            void_reason: { type: string, nullable: true }
+            verified_by_name: { type: string, nullable: true }
+            verified_at: { type: string, format: date-time, nullable: true }
+            ready_at: { type: string, format: date-time, nullable: true }
+            return_reason: { type: string, nullable: true }
+            pharmacy_note: { type: string, nullable: true }
+            collected_by: { type: string, nullable: true }
+    PrescriptionSummary:
+      type: object
+      required: [id, number, status, patient, items_summary, signed_at, destination, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, nullable: true }
+        status: { $ref: "#/components/schemas/RxStatus" }
+        patient:
+          type: object
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        items_summary: { type: string, example: "Paracetamol, Cetirizine" }
+        signed_at: { type: string, format: date-time, nullable: true }
+        destination: { type: string, nullable: true, description: "Pharmacy name, or null for a paper copy or a draft" }
+        created_at: { type: string, format: date-time }
+    PrescriptionPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/PrescriptionSummary" }
+        next_cursor: { type: string, nullable: true }
+    RxSign:
+      type: object
+      required: [destination]
+      properties:
+        destination:
+          type: object
+          required: [kind]
+          properties:
+            kind: { type: string, enum: [pharmacy, paper] }
+            pharmacy_id: { type: string, format: uuid, description: "Required for pharmacy" }
+        complete_visit: { type: boolean, default: false }
+        signing_token: { type: string, example: sgn_Q2w3E4r5T6y7U8i9O0p1 }
+        signing_pin: { type: string, minLength: 6, maxLength: 6, description: "Instead of signing_token" }
+    RxSigned:
+      type: object
+      required: [id, number, status, signed_at, destination, safety]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: RX-26-004517 }
+        status: { type: string, enum: [signed, sent_to_pharmacy] }
+        signed_at: { type: string, format: date-time }
+        destination: { $ref: "#/components/schemas/RxDestination" }
+        safety:
+          type: object
+          required: [ok, issues]
+          properties:
+            ok: { type: boolean }
+            issues:
+              type: array
+              items:
+                type: object
+                required: [item_index, level, code, message]
+                properties:
+                  item_index: { type: integer, description: "Zero based line, -1 for the whole prescription" }
+                  level: { type: string, enum: [stop, warning] }
+                  code: { type: string }
+                  message: { type: string }
+    Medication:
+      type: object
+      required: [name, strength, detail, since, ends_on, badge, prescription_id]
+      properties:
+        name: { type: string }
+        strength: { type: string, nullable: true }
+        detail: { type: string, example: "5 mL, 3 times a day, after meals" }
+        since: { type: string, format: date }
+        ends_on: { type: string, format: date, nullable: true }
+        badge: { type: string, enum: [new, active, as_needed] }
+        prescription_id: { type: string, format: uuid }

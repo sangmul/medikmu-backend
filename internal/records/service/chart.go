@@ -13,10 +13,10 @@ type Alert struct{ Kind, Text string }
 
 // Chart is the aggregated read behind the chart header, the Summary and Medicines tabs and the printable summary.
 //
-// Parts owned by modules that are not built yet are empty: current medicines (prescriptions) and immunizations (the
-// mobile immunization module). They are not fields here because they have no source; the HTTP layer answers `[]` and
-// null for them, and the module that adds a source extends this struct. Recent and pending lab results come from the
-// optional labs port (WithLabChart).
+// Parts owned by modules that are not built yet are empty: immunizations (the mobile immunization module). It is not a
+// field here because it has no source; the HTTP layer answers null for it, and the module that adds a source extends
+// this struct. Recent and pending lab results come from the optional labs port (WithLabChart), current medicines from
+// the optional prescriptions port (WithMedicines).
 type Chart struct {
 	Patient      domain.PatientProfile
 	Alerts       []Alert
@@ -26,6 +26,7 @@ type Chart struct {
 	RecentVisits []domain.RecordSummary
 	RecentLabs   []domain.LabBrief // the newest resulted tests (labs port; empty without it)
 	PendingLabs  int               // tests still waiting for a result (labs port; 0 without it)
+	Medicines    []domain.Medicine // current medicines (prescriptions port; empty without it)
 }
 
 // ChartSummary assembles the chart of a patient: one call per source (patients, appointments, vitals, diagnoses,
@@ -74,6 +75,13 @@ func (s *Service) ChartSummary(ctx context.Context, who authctx.Principal, patie
 		if c.PendingLabs, err = s.labChart.PendingLabs(ctx, who.FacilityID, patientID); err != nil {
 			return Chart{}, fmt.Errorf("pending labs: %w", err)
 		}
+	}
+	c.Medicines = []domain.Medicine{}
+	if s.medicines != nil {
+		if c.Medicines, err = s.medicines.CurrentMedicines(ctx, who.FacilityID, patientID); err != nil {
+			return Chart{}, fmt.Errorf("current medicines: %w", err)
+		}
+		c.Medicines = c.Medicines[:min(len(c.Medicines), domain.ChartMedicines)]
 	}
 	if err := s.record(ctx, who, "record.chart_read", "patient", patientID, patientID, nil); err != nil {
 		return Chart{}, err

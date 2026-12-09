@@ -31,17 +31,18 @@ type Store interface {
 
 // Service holds the records use cases.
 type Service struct {
-	store    Store
-	audit    audit.Recorder
-	visits   domain.Visits
-	patients domain.Patients
-	doctors  domain.Doctors
-	links    domain.VisitLinks
-	files    domain.SketchFiles
-	ecgFiles domain.EcgFiles
-	labs     domain.LabSeries
-	labChart domain.LabChart
-	now      func() time.Time
+	store     Store
+	audit     audit.Recorder
+	visits    domain.Visits
+	patients  domain.Patients
+	doctors   domain.Doctors
+	links     domain.VisitLinks
+	files     domain.SketchFiles
+	ecgFiles  domain.EcgFiles
+	labs      domain.LabSeries
+	labChart  domain.LabChart
+	medicines domain.Medicines
+	now       func() time.Time
 }
 
 // Option customises a Service.
