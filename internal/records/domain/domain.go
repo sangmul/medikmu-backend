@@ -18,7 +18,7 @@ const (
 	roleStaff  = "staff"
 )
 
-// Role rules. Notes (#17) will be doctor only; vitals are clinical data shared by the care team.
+// Role rules. Notes (#17, see CanUseNotes) are doctor only; vitals are clinical data shared by the care team.
 
 // CanWriteVitals reports whether a role may measure a patient (the front desk cannot).
 func CanWriteVitals(role string) bool { return role == roleNurse || role == roleDoctor }
@@ -106,10 +106,17 @@ type Visits interface {
 	Visit(ctx context.Context, facilityID, id string) (VisitRef, error)
 	// LocalDate returns the facility-local calendar day (YYYY-MM-DD) of t: "today" for defaults such as `since`.
 	LocalDate(ctx context.Context, facilityID string, t time.Time) (string, error)
+	// OpenVisit returns the visit the patient is in right now (checked in, not done), or nil.
+	OpenVisit(ctx context.Context, facilityID, patientID string) (*OpenVisit, error)
+	// Complete moves the visit to done on behalf of the signing doctor. A visit that is already done is not an error.
+	Complete(ctx context.Context, facilityID, doctorID, visitID string) error
 }
 
 // Patients is the consumer-side port to the patients module (an adapter in cmd/api): does the patient belong to the
 // facility.
 type Patients interface {
 	Exists(ctx context.Context, facilityID, id string) (bool, error)
+	// Profile returns the patient projection of the chart header (ErrNotFound for another facility). It does not audit:
+	// the records service audits its own read.
+	Profile(ctx context.Context, facilityID, id string) (PatientProfile, error)
 }

@@ -53,3 +53,45 @@ adapters in `cmd/api/records.go`.
 `records/service.VitalsForVisits`, one query for the whole page). `newClinicalStack` builds schedule, appointments,
 patients and records and connects them; main and `cmd/api/records_wiring_test.go` both use it. Lab counts stay `0/0`
 until the labs module (#20) adds its half to the same adapter.
+
+## Visit notes and chart summary (#17)
+
+Files: `domain/notes.go` (types, allow-list, `NotesStore` port, consumer ports `Doctors`, `VisitLinks`), `service/notes.go` and
+`service/chart.go`, `store/notes.go`, `http/notes.go`, fakes in `recordstest/notes.go`. Migration `000022_records_notes`
+(`encounters`, `encounter_addenda`, `encounter_revisions`).
+
+Decisions taken for the open questions of #17:
+
+- **Who reads**: any doctor of the facility, always audited (`record.read`, `record.list`, `record.chart_read`). Only the
+  author edits or signs; any doctor may add an addendum. The admin gets 403 (no break-glass flow yet).
+- **Diagnosis on sign**: not required. The client warns; the billing/claim side enforces it.
+- **No hard delete**: nothing deletes an encounter. The database enforces it: a signed `encounters` row rejects UPDATE and DELETE
+  (trigger), `encounter_addenda` and `encounter_revisions` are append-only. Retention length is for legal to confirm.
+- **Version lock**: `PATCH` and `sign` are one guarded `UPDATE ... WHERE version = $n AND status = 'draft'`; no read-then-write.
+  Sign bumps the version (so `signed` is version n+1). A repeated sign with the same version is a replay: it returns the signed
+  record and (when asked) retries finishing the visit, with no second audit row.
+- **Sign and complete the visit**: the issue allows "same transaction or compensates". The visit belongs to the appointments
+  module, so it is two steps through the `Visits.Complete` port (adapter in `cmd/api/records.go` calls
+  `appointments/service.Complete` as the signing doctor). The signature is never rolled back; if finishing the visit fails the
+  response is 409 `visit_not_completed` and repeating the same sign request retries only the visit. A visit that is already
+  done counts as completed. The visit's own doctor rule of the appointments service applies: a doctor who signs a note on
+  a colleague's visit gets `visit_not_completed` (use `complete_visit: false` for that case).
+- **Revisions**: one row on sign and on every 10th version (`domain.RevisionEvery`), written in the same transaction as the update.
+- **Autosave audit throttle**: `encounters.last_audit_at` is claimed with a conditional UPDATE, so at most one `record.update` row
+  per record per minute holds even with several app instances. Sign, create, addendum and reads are always audited.
+- **Draft count** is not audited (own work counts, no patient data, polled by the dashboard).
+- **`date`** of a history row is the facility-local day of the visit (of the note when it has no visit).
+- **Title**: primary diagnosis title, else the first line of the chief-complaint section, cut to 80 characters. The store returns
+  the section text (first 500 characters); the service builds the title.
+- **`active_diagnoses`** in the chart summary lists every non-removed diagnosis (resolved ones included, as in the issue's
+  example), newest first, at most 20.
+
+What the chart summary and `GET /records/{id}` cannot fill yet (they answer empty, not an error):
+
+| Field | Needs | How it plugs in |
+|---|---|---|
+| `current_medicines` | prescriptions module | add a consumer port to `Service`, extend `service.Chart` and the handler |
+| `recent_lab_results`, `pending_lab_results`, `open_visit.waiting_for_labs` | labs module (#20) | same; the `OpenVisit` adapter in `cmd/api/records.go` is where the lab count joins |
+| `immunizations` (`null`) | mobile immunization module | same |
+| `prescription_ids`, `lab_order_ids`, `sketch_ids` of `GET /records/{id}` | prescriptions, labs, sketches (#18) | implement `domain.VisitLinks` and pass it with `service.WithVisitLinks` |
+| `alerts` | only allergies of the patient profile | other kinds (interaction, condition) come with prescriptions |

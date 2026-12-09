@@ -532,3 +532,23 @@ func validateTemplate(field, tpl string, fields map[string]string) {
 		}
 	}
 }
+
+// OpenVisit returns the visit a patient is in right now (checked in and not done, started within a day of now), the
+// latest one if there are several, or nil. It is the port the records module uses for the chart header; the caller
+// authorizes and audits its own access.
+func (s *Service) OpenVisit(ctx context.Context, facilityID, patientID string) (*domain.Appointment, error) {
+	now := s.now()
+	rows, err := s.store.List(ctx, facilityID, domain.ListFilter{
+		From: now.Add(-36 * time.Hour), To: now.Add(36 * time.Hour), PatientID: patientID,
+		Statuses: []string{domain.StatusWaiting, domain.StatusInRoom, domain.StatusAtLab, domain.StatusBackFromLab},
+		Kinds:    []string{domain.KindInPerson, domain.KindNew}, Limit: 20,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	a := rows[len(rows)-1] // ordered by start: the latest (a patient is rarely in two visits at once)
+	return &a, nil
+}

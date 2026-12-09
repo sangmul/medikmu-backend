@@ -30,6 +30,14 @@ type Records interface {
 	ListDiagnoses(ctx context.Context, who authctx.Principal, patientID string, q service.DiagnosisQuery) (service.DiagnosisPage, error)
 	UpdateDiagnosis(ctx context.Context, who authctx.Principal, id string, p service.DiagnosisPatch) (domain.Diagnosis, error)
 	RemoveDiagnosis(ctx context.Context, who authctx.Principal, id, reason string) error
+	CreateRecord(ctx context.Context, who authctx.Principal, patientID string, in service.RecordInput) (domain.Record, error)
+	GetRecord(ctx context.Context, who authctx.Principal, id string) (service.RecordView, error)
+	PatchRecord(ctx context.Context, who authctx.Principal, id string, version int, sections map[string]*string) (domain.Record, error)
+	SignRecord(ctx context.Context, who authctx.Principal, id string, version int, completeVisit bool) (domain.Record, error)
+	AddAddendum(ctx context.Context, who authctx.Principal, id, text string) (domain.Addendum, error)
+	PatientRecords(ctx context.Context, who authctx.Principal, patientID string, q service.RecordQuery) (service.RecordPage, error)
+	DraftCount(ctx context.Context, who authctx.Principal) (domain.DraftCount, error)
+	ChartSummary(ctx context.Context, who authctx.Principal, patientID string) (service.Chart, error)
 }
 
 // Handler serves the records endpoints.
@@ -53,6 +61,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/patients/{id}/diagnoses", auth(http.HandlerFunc(h.listDiagnoses)))
 	mux.Handle("PATCH /api/v1/diagnoses/{id}", auth(http.HandlerFunc(h.updateDiagnosis)))
 	mux.Handle("DELETE /api/v1/diagnoses/{id}", auth(http.HandlerFunc(h.removeDiagnosis)))
+	h.mountNotes(mux, auth)
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -380,6 +389,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
+	case writeNoteError(w, err): // before the generic cases: ErrVisitNotCompleted wraps a cause such as ErrNotFound
 	case errors.Is(err, domain.ErrUnknownIcd10):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "unknown_icd10", "Kode ICD-10 tidak ada dalam katalog.", map[string]string{"code": "not in the catalog"})
 	case errors.Is(err, domain.ErrNotFound):

@@ -3557,6 +3557,286 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/records:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: createRecord
+      summary: Start a visit note (draft)
+      description: |
+        Role doctor only (the nurse, front desk, admin and every other role get 403). `specialty` defaults to the
+        doctor's profile specialty; `sections` are checked against the allow-list of the specialty (each text at most 4000
+        characters, blank sections are not stored). `visit_id` is optional (a note without a visit, such as a phone
+        consultation) and the visit must be the patient's; at most one record per visit. Audited as `record.create`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordCreate" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Record" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility, or the visit belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`record_exists`: the visit already has a record (details `{\"record_id\":\"...\"}`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (details `{\"sections.xx\":\"unknown section for pediatrics\",\"sections.s\":\"must be 4000 characters or less\"}`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: listPatientRecords
+      summary: Visit history of a patient, newest first
+      description: |
+        Role doctor (any doctor of the facility). `title` is the primary diagnosis title if any, else the first line of the
+        chief-complaint section cut to 80 characters. `date` is the facility-local day of the visit. Audited as
+        `record.list`.
+      parameters:
+        - { name: from, in: query, description: Inclusive visit day, schema: { type: string, format: date } }
+        - { name: to, in: query, description: Inclusive visit day, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, signed] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of the visit history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordListPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad from, to, status, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/chart-summary:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getChartSummary
+      summary: One read for the chart header, Summary and Medicines tabs and the printable summary
+      description: |
+        Role doctor. Assembled from the owning modules' services (patients, appointments, vitals, diagnoses, records), one
+        call each, so the cost does not grow with the history. Not yet backed by a module, and therefore always empty:
+        `current_medicines` (prescriptions), `recent_lab_results` and `pending_lab_results` (labs), `immunizations`
+        (`null` until the immunization module exposes a service). `alerts` are the patient's allergies for now.
+        `active_diagnoses` lists every diagnosis on the chart that is not removed (the web filters by `status`), newest first,
+        at most 20. `open_visit.waiting_for_labs` is 0 until labs exist. Audited as `record.chart_read` (patient id only).
+      responses:
+        "200":
+          description: The chart summary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChartSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /records/draft-count:
+    get:
+      tags: [records]
+      operationId: getRecordDraftCount
+      summary: The doctor's own unsigned notes ("Notes to sign")
+      description: |
+        Role doctor. `older_than_today` counts drafts created before today in the facility time zone. Counts of the
+        caller's own work only, no patient data, not audited (the dashboard polls it).
+      responses:
+        "200":
+          description: Counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [drafts, older_than_today]
+                properties:
+                  drafts: { type: integer }
+                  older_than_today: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /records/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getRecord
+      summary: A visit note with the clinical context of its visit
+      description: |
+        Role doctor (any doctor of the facility: second opinion and cover). Adds the visit's vitals and diagnoses (from the
+        records module) and the ids of prescriptions, lab orders and sketches attached to the visit (empty until those
+        modules exist). Audited as `record.read`.
+      responses:
+        "200":
+          description: The record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    patch:
+      tags: [records]
+      operationId: patchRecord
+      summary: Autosave a draft note
+      description: |
+        Only the doctor who wrote the record (`not_record_author` for others). Partial update of `sections`: omitted sections
+        stay, `null` (or blank text) clears one. `version` is the optimistic lock; the response carries the incremented
+        version. A signed record cannot change (`record_signed`, use addenda). Audited as `record.update`, at most one
+        audit row per record per minute for autosave. A revision row is kept on every 10th version.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecordPatch" }
+      responses:
+        "200":
+          description: The record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Record" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: Not a doctor, or not the author (`not_record_author`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`version_conflict` (stale `version`; details `{\"current_version\":\"3\"}`) or `record_signed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (unknown section, text too long, no sections or no version)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /records/{id}/sign:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: signRecord
+      summary: Sign the note ("Sign and close")
+      description: |
+        Only the author. At least one section must have text (`record_empty`). The record is signed first and never rolled
+        back; when `complete_visit` is true (default) and the record has a visit, the visit then moves to `done` through
+        the appointments service (separate module, so a separate step). If that step fails the response is 409
+        `visit_not_completed` although the record is signed; repeating the same request retries only the visit. Repeating
+        a sign request with the version it was first sent with is idempotent (200, no second audit row). Signing bumps the
+        version and keeps a revision. Audited as `record.sign`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                complete_visit: { type: boolean, default: true }
+      responses:
+        "200":
+          description: The signed record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Record" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: Not a doctor, or not the author (`not_record_author`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`record_signed` (another version), `version_conflict`, or `visit_not_completed` (signed, visit still open)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`record_empty` or `invalid_request` (no version)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /records/{id}/addenda:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: addRecordAddendum
+      summary: Add an addendum to a signed note
+      description: |
+        Role doctor (the author or any other doctor of the facility). Append-only; the signed sections stay as they were.
+        Audited as `record.addendum` (the text is never logged).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Addendum" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`record_not_signed`: edit the draft instead"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (text empty or over 4000 characters)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -4992,3 +5272,194 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Diagnosis" }
         next_cursor: { type: string, nullable: true }
+    NoteSections:
+      type: object
+      description: |
+        Section texts by key, at most 4000 characters each. Allowed keys per specialty: pediatrics `s o a p`;
+        general_practice `cc ex as pl`; internal_medicine `ih as pl`; cardiology `pp as pl`; obgyn `co ex ap`;
+        dentistry `co fi dp`; dermatology `hi sk dp`; ophthalmology `co fi ap`; psychiatry `pr as pl`; ent `co fi ap`;
+        neurology `co ex ap`; orthopedics `co ex ap`. Labels stay in the client.
+      additionalProperties: { type: string, maxLength: 4000 }
+    RecordCreate:
+      type: object
+      properties:
+        visit_id: { type: string, format: uuid }
+        specialty:
+          type: string
+          description: Defaults to the doctor's profile specialty
+          enum: [pediatrics, general_practice, internal_medicine, cardiology, obgyn, dentistry, dermatology, ophthalmology, psychiatry, ent, neurology, orthopedics]
+        sections: { $ref: "#/components/schemas/NoteSections" }
+    RecordPatch:
+      type: object
+      required: [version, sections]
+      properties:
+        version: { type: integer, minimum: 1, description: The version the client last saw }
+        sections:
+          type: object
+          description: Sections to change; `null` clears one
+          additionalProperties: { type: string, nullable: true, maxLength: 4000 }
+    Addendum:
+      type: object
+      required: [id, text, added_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        text: { type: string }
+        added_by: { $ref: "#/components/schemas/VitalsPerson" }
+        created_at: { type: string, format: date-time }
+    Record:
+      type: object
+      required: [id, patient_id, visit_id, specialty, status, version, sections, doctor, signed_at, signed_by, addenda, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        specialty: { type: string }
+        status: { type: string, enum: [draft, signed] }
+        version: { type: integer }
+        sections: { $ref: "#/components/schemas/NoteSections" }
+        doctor: { $ref: "#/components/schemas/VitalsPerson" }
+        signed_at: { type: string, format: date-time, nullable: true }
+        signed_by:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/VitalsPerson"
+        addenda:
+          type: array
+          items: { $ref: "#/components/schemas/Addendum" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RecordDetail:
+      allOf:
+        - $ref: "#/components/schemas/Record"
+        - type: object
+          required: [vitals, diagnoses, prescription_ids, lab_order_ids, sketch_ids]
+          properties:
+            vitals:
+              type: object
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/VitalsRow"
+            diagnoses:
+              type: array
+              items: { $ref: "#/components/schemas/Diagnosis" }
+            prescription_ids: { type: array, items: { type: string, format: uuid } }
+            lab_order_ids: { type: array, items: { type: string, format: uuid } }
+            sketch_ids: { type: array, items: { type: string, format: uuid } }
+    RecordListItem:
+      type: object
+      required: [id, visit_id, date, specialty, status, title, subtitle, doctor, primary_diagnosis]
+      properties:
+        id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        date: { type: string, format: date }
+        specialty: { type: string }
+        status: { type: string, enum: [draft, signed] }
+        title: { type: string }
+        subtitle: { type: string, description: The doctor's name }
+        doctor: { $ref: "#/components/schemas/VitalsPerson" }
+        primary_diagnosis:
+          type: object
+          nullable: true
+          allOf:
+            - type: object
+              required: [code, title]
+              properties:
+                code: { type: string, description: Empty for a working diagnosis }
+                title: { type: string }
+    RecordListPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/RecordListItem" }
+        next_cursor: { type: string, nullable: true }
+    ChartSummary:
+      type: object
+      required: [patient, alerts, open_visit, latest_vitals, active_diagnoses, current_medicines, recent_visits, recent_lab_results, pending_lab_results, immunizations]
+      properties:
+        patient:
+          type: object
+          required: [id, mrn, full_name, sex, birth_date, guardian_name, phone, payment_type, bpjs_number, allergies]
+          properties:
+            id: { type: string, format: uuid }
+            mrn: { type: string }
+            full_name: { type: string }
+            sex: { type: string }
+            birth_date: { type: string, format: date }
+            guardian_name: { type: string, nullable: true }
+            phone: { type: string }
+            payment_type: { type: string }
+            bpjs_number: { type: string, nullable: true }
+            allergies: { type: array, items: { type: string } }
+        alerts:
+          type: array
+          items:
+            type: object
+            required: [kind, text]
+            properties:
+              kind: { type: string, enum: [allergy] }
+              text: { type: string }
+        open_visit:
+          type: object
+          nullable: true
+          allOf:
+            - type: object
+              required: [visit_id, status, waiting_for_labs]
+              properties:
+                visit_id: { type: string, format: uuid }
+                status: { type: string }
+                waiting_for_labs: { type: integer }
+        latest_vitals:
+          type: object
+          nullable: true
+          allOf:
+            - type: object
+              required: [date, weight_kg, height_cm, temp_c, hr_bpm, spo2_pct, bp_sys, bp_dia, measured_by]
+              properties:
+                date: { type: string, format: date }
+                weight_kg: { type: number }
+                height_cm: { type: number, nullable: true }
+                temp_c: { type: number, nullable: true }
+                hr_bpm: { type: integer, nullable: true }
+                spo2_pct: { type: integer, nullable: true }
+                bp_sys: { type: integer, nullable: true }
+                bp_dia: { type: integer, nullable: true }
+                measured_by: { type: string }
+        active_diagnoses:
+          type: array
+          items:
+            type: object
+            required: [id, code, title, status, since]
+            properties:
+              id: { type: string, format: uuid }
+              code: { type: string }
+              title: { type: string }
+              status: { type: string, enum: [active, workup, resolved] }
+              since: { type: string, format: date }
+        current_medicines:
+          type: array
+          description: Always empty until the prescriptions module exists
+          items: { type: object }
+        recent_visits:
+          type: array
+          description: The last four notes
+          items:
+            type: object
+            required: [record_id, date, title, doctor_name]
+            properties:
+              record_id: { type: string, format: uuid }
+              date: { type: string, format: date }
+              title: { type: string }
+              doctor_name: { type: string }
+        recent_lab_results:
+          type: array
+          description: Always empty until the labs module exists
+          items: { type: object }
+        pending_lab_results: { type: integer, description: Always 0 until the labs module exists }
+        immunizations:
+          type: array
+          nullable: true
+          description: "`null` until the immunization module exposes a service"
+          items: { type: object }

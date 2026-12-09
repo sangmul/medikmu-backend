@@ -9,9 +9,13 @@ import (
 
 	appointmentsdomain "github.com/sangmul/medikmu-backend/internal/appointments/domain"
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
+	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
+	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
+	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
 	recordsstore "github.com/sangmul/medikmu-backend/internal/records/store"
@@ -33,7 +37,9 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, appointmentOpts ..
 	extras := &visitExtras{}
 	sch := newScheduling(pool, rec, nil, append([]appointmentsservice.Option{appointmentsservice.WithVisitExtras(extras)}, appointmentOpts...))
 	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}))
-	records := recordsservice.New(recordsstore.New(pool), rec, recordsVisits{sch.appointments}, recordsPatients{patients})
+	doctors := doctorsservice.New(doctorsstore.New(pool), rec)
+	records := recordsservice.New(recordsstore.New(pool), rec, recordsVisits{sch.appointments}, recordsPatients{patients},
+		recordsservice.WithDoctors(recordsDoctors{doctors}))
 	extras.records = records
 	return clinicalStack{scheduling: sch, patients: patients, records: records}
 }
@@ -65,6 +71,39 @@ func (v recordsVisits) LocalDate(ctx context.Context, facilityID string, t time.
 	return v.svc.LocalDate(ctx, facilityID, t)
 }
 
+// OpenVisit is the visit the patient is in now. waiting_for_labs stays 0 until the labs module (#20) exists.
+func (v recordsVisits) OpenVisit(ctx context.Context, facilityID, patientID string) (*recordsdomain.OpenVisit, error) {
+	a, err := v.svc.OpenVisit(ctx, facilityID, patientID)
+	if err != nil || a == nil {
+		return nil, err
+	}
+	return &recordsdomain.OpenVisit{VisitID: a.ID, Status: a.Status}, nil
+}
+
+// Complete finishes the visit as the signing doctor (the appointments service applies its own own-visit rule). A visit
+// that is already done counts as completed, so a repeated sign request is harmless.
+func (v recordsVisits) Complete(ctx context.Context, facilityID, doctorID, visitID string) error {
+	_, err := v.svc.Complete(ctx, authctx.Principal{UserID: doctorID, FacilityID: facilityID, Role: "doctor"}, visitID)
+	var invalid *appointmentsdomain.InvalidTransitionError
+	if errors.As(err, &invalid) && invalid.From == appointmentsdomain.StatusDone {
+		return nil
+	}
+	return err
+}
+
+// recordsDoctors adapts the doctors service to the records module's Doctors port (the default specialty of a note).
+type recordsDoctors struct{ svc *doctorsservice.Service }
+
+var _ recordsdomain.Doctors = recordsDoctors{}
+
+func (d recordsDoctors) Specialty(ctx context.Context, facilityID, doctorID string) (string, error) {
+	doc, err := d.svc.Get(ctx, authctx.Principal{UserID: doctorID, FacilityID: facilityID, Role: "doctor"}, doctorID)
+	if err != nil {
+		return "", err
+	}
+	return doc.Specialty, nil
+}
+
 // recordsPatients adapts the patients service to the records module's Patients port.
 type recordsPatients struct{ svc *patientsservice.Service }
 
@@ -72,6 +111,19 @@ var _ recordsdomain.Patients = recordsPatients{}
 
 func (p recordsPatients) Exists(ctx context.Context, facilityID, id string) (bool, error) {
 	return p.svc.Exists(ctx, facilityID, id)
+}
+
+// Profile is the chart header projection of a patient.
+func (p recordsPatients) Profile(ctx context.Context, facilityID, id string) (recordsdomain.PatientProfile, error) {
+	pt, err := p.svc.Profile(ctx, facilityID, id)
+	if err != nil {
+		if errors.Is(err, patientsdomain.ErrNotFound) {
+			return recordsdomain.PatientProfile{}, recordsdomain.ErrNotFound
+		}
+		return recordsdomain.PatientProfile{}, err
+	}
+	return recordsdomain.PatientProfile{ID: pt.ID, MRN: pt.MRN, FullName: pt.FullName, Sex: pt.Sex, BirthDate: pt.BirthDate.Format("2006-01-02"),
+		GuardianName: pt.GuardianName, Phone: pt.Phone, PaymentType: pt.PaymentType, BPJSNumber: pt.BPJSNumber, Allergies: pt.Allergies}, nil
 }
 
 // visitExtras adapts the records service to the appointments module's VisitExtras port: the vitals badge of the

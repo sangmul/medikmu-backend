@@ -114,6 +114,15 @@ func (s *Service) Exists(ctx context.Context, facilityID, id string) (bool, erro
 	return true, nil
 }
 
+// Profile returns a patient of the facility for the records module's chart header. Like Exists it writes no audit row:
+// the calling module audits its own read.
+func (s *Service) Profile(ctx context.Context, facilityID, id string) (domain.Patient, error) {
+	if !uuidRe.MatchString(id) {
+		return domain.Patient{}, domain.ErrNotFound
+	}
+	return s.store.Get(ctx, facilityID, id)
+}
+
 // Update replaces the editable fields of a patient.
 func (s *Service) Update(ctx context.Context, who authctx.Principal, id string, in Input) (domain.Patient, error) {
 	if !who.HasFacility() || !domain.CanWrite(who.Role) {

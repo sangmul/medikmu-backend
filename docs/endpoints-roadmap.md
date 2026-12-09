@@ -32,7 +32,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☐ Booking (mobile): `POST /bookings`, `GET /bookings`, `PATCH /bookings/{id}/cancel`
 - ☑ Visits and queue (implemented in `internal/appointments`, #14, migration 000018): `GET /visits`, `POST /visits/{id}/check-in|call|back-from-lab|complete`, `GET /queue/board` (ETag/304, short names only), `GET|PUT /queue/call-settings`. Vitals and lab counts on `GET /visits` plug in through `service.WithVisitExtras` when records and labs exist; the lab transitions `in_room to at_lab` run through the status endpoint until the labs module calls the service
 - ☑ Records, visit vitals and diagnoses (implemented in `internal/records`, #16, migrations 000020-000021): `PUT|GET /visits/{id}/vitals`, `GET /patients/{id}/vitals`, `GET /icd10`, `GET /icd10/{code}`, `POST|GET /patients/{id}/diagnoses`, `PATCH|DELETE /diagnoses/{id}`; the ICD-10 seed is a curated set, the full WHO list is a follow-up; the `GET /visits` vitals badge is wired through `WithVisitExtras` (see `docs/design/records.md`)
-- ☐ Records, the rest: `GET|POST /patients/{id}/records` (#17), `/sketches` (#18), `/odontograms`, `/ecg` (#19)
+- ☑ Records, visit notes and chart summary (implemented in `internal/records`, #17, migration 000022): `POST|GET /patients/{id}/records`, `GET|PATCH /records/{id}`, `POST /records/{id}/sign|addenda`, `GET /records/draft-count`, `GET /patients/{id}/chart-summary`; medicines, labs and immunizations in the chart summary are empty until those modules exist (see `docs/design/records.md`)
+- ☐ Records, the rest: `/sketches` (#18), `/odontograms`, `/ecg` (#19)
 - ☐ Prescriptions: `POST /prescriptions`, `GET /prescriptions/{id}`, print PDF, compounds
 - ☐ Labs: `GET|POST /lab-orders`, `GET /lab-results/{id}`, report PDF
 

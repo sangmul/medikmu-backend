@@ -22,6 +22,7 @@ type Store interface {
 	domain.VitalsStore
 	domain.DiagnosisStore
 	domain.Icd10Store
+	domain.NotesStore
 }
 
 // Service holds the records use cases.
@@ -30,6 +31,8 @@ type Service struct {
 	audit    audit.Recorder
 	visits   domain.Visits
 	patients domain.Patients
+	doctors  domain.Doctors
+	links    domain.VisitLinks
 	now      func() time.Time
 }
 
@@ -38,6 +41,13 @@ type Option func(*Service)
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithDoctors supplies the doctors module's port: the specialty a note defaults to. Without it a note must name one.
+func WithDoctors(d domain.Doctors) Option { return func(s *Service) { s.doctors = d } }
+
+// WithVisitLinks supplies what prescriptions, lab orders and sketches (modules that read this one) attached to a
+// visit, shown on the note screen. Without it those lists are empty.
+func WithVisitLinks(l domain.VisitLinks) Option { return func(s *Service) { s.links = l } }
 
 // New builds a Service. visits and patients are the consumer-side ports to the appointments and patients modules.
 func New(store Store, rec audit.Recorder, visits domain.Visits, patients domain.Patients, opts ...Option) *Service {
