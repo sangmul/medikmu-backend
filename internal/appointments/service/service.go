@@ -744,6 +744,30 @@ func (s *Service) Booked(ctx context.Context, facilityID, doctorID string, from,
 	return s.store.Booked(ctx, facilityID, doctorID, from, to)
 }
 
+// Visit returns one appointment of the facility for another module (records). It neither audits nor applies the
+// doctor-sees-own-visits rule: the calling module authorizes and audits its own access. Date and Time are filled.
+func (s *Service) Visit(ctx context.Context, facilityID, id string) (domain.Appointment, error) {
+	a, err := s.store.Get(ctx, facilityID, id)
+	if err != nil {
+		return domain.Appointment{}, err
+	}
+	loc, err := s.location(ctx, facilityID)
+	if err != nil {
+		return domain.Appointment{}, err
+	}
+	a.Date, a.Time = localDate(a.StartsAt, loc)
+	return a, nil
+}
+
+// LocalDate returns the facility-local calendar day (YYYY-MM-DD) of t.
+func (s *Service) LocalDate(ctx context.Context, facilityID string, t time.Time) (string, error) {
+	loc, err := s.location(ctx, facilityID)
+	if err != nil {
+		return "", err
+	}
+	return t.In(loc).Format(dateLayout), nil
+}
+
 // PatientVisits returns the next appointment and last visit date of many patients in one query, for the patient list.
 func (s *Service) PatientVisits(ctx context.Context, facilityID string, patientIDs []string) (map[string]domain.PatientVisits, error) {
 	if len(patientIDs) == 0 {

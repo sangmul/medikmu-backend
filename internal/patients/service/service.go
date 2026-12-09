@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -95,6 +96,22 @@ func (s *Service) Get(ctx context.Context, who authctx.Principal, id string) (do
 		return domain.Patient{}, err
 	}
 	return p, nil
+}
+
+// Exists reports whether the patient belongs to the facility. It is the port other modules (records) use to scope a
+// patient id to the caller's facility; it reads no patient data beyond that and so writes no audit row (the calling
+// module audits its own access).
+func (s *Service) Exists(ctx context.Context, facilityID, id string) (bool, error) {
+	if !uuidRe.MatchString(id) {
+		return false, nil
+	}
+	if _, err := s.store.Get(ctx, facilityID, id); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // Update replaces the editable fields of a patient.

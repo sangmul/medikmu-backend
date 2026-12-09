@@ -31,7 +31,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Appointment requests (implemented in `internal/appointments`, #15, migration 000019): `GET /appointment-requests` (with `pending_total`), `POST /appointment-requests/{id}/approve|decline`; the patient app creates requests with `appointments/service.CreateRequest` (#27) and the expiry job runs in-process every 10 minutes. The push to the parent plugs in with `service.WithRequestNotifier`
 - ☐ Booking (mobile): `POST /bookings`, `GET /bookings`, `PATCH /bookings/{id}/cancel`
 - ☑ Visits and queue (implemented in `internal/appointments`, #14, migration 000018): `GET /visits`, `POST /visits/{id}/check-in|call|back-from-lab|complete`, `GET /queue/board` (ETag/304, short names only), `GET|PUT /queue/call-settings`. Vitals and lab counts on `GET /visits` plug in through `service.WithVisitExtras` when records and labs exist; the lab transitions `in_room to at_lab` run through the status endpoint until the labs module calls the service
-- ☐ Records: `GET|POST /patients/{id}/records`, `/vitals`, `/diagnoses` (ICD-10), `/sketches`, `/odontograms`, `/ecg`
+- ☑ Records, visit vitals and diagnoses (implemented in `internal/records`, #16, migrations 000020-000021): `PUT|GET /visits/{id}/vitals`, `GET /patients/{id}/vitals`, `GET /icd10`, `GET /icd10/{code}`, `POST|GET /patients/{id}/diagnoses`, `PATCH|DELETE /diagnoses/{id}`; the ICD-10 seed is a curated set, the full WHO list is a follow-up; the `GET /visits` vitals badge is wired through `WithVisitExtras` (see `docs/design/records.md`)
+- ☐ Records, the rest: `GET|POST /patients/{id}/records` (#17), `/sketches` (#18), `/odontograms`, `/ecg` (#19)
 - ☐ Prescriptions: `POST /prescriptions`, `GET /prescriptions/{id}`, print PDF, compounds
 - ☐ Labs: `GET|POST /lab-orders`, `GET /lab-results/{id}`, report PDF
 

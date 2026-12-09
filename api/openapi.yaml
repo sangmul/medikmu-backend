@@ -30,6 +30,7 @@ tags:
   - name: appointments
   - name: visits
   - name: appointment-requests
+  - name: records
 paths:
   /auth/register:
     post:
@@ -3065,8 +3066,8 @@ paths:
         Roles admin, doctor (own only: another `doctor_id` returns an empty list), nurse, staff. A visit is the
         appointment row with the same id. Excludes `open` blocks and `cancelled`. Ordered: `back_from_lab` first,
         then by `starts_at`. `patient.allergies` is included for every role (safety); diagnoses and notes never are.
-        `vitals` and `labs` come from the records and labs modules through optional ports and show
-        `{recorded:false}` and `{pending:0,total:0}` until those modules are connected. Audited (`visit.list`,
+        `vitals` comes from the records module (`recorded`, weight, who and when; the full set is
+        `GET /visits/{id}/vitals`); `labs` shows `{pending:0,total:0}` until the labs module exists. Audited (`visit.list`,
         filters only).
       parameters:
         - { name: date, in: query, description: "Facility-local day, default today", schema: { type: string, format: date } }
@@ -3279,6 +3280,280 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422":
           description: "`invalid_request`, details such as `{\"speech_template\":\"unknown variable {pasien}; allowed: {nama}, {dokter}, {ruang}\",\"repeat\":\"must be 1 to 5\"}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits/{id}/vitals:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [records]
+      operationId: putVisitVitals
+      summary: Record the vitals of a visit (replaces the earlier set)
+      description: |
+        Roles nurse and doctor (front desk `staff` and `admin` cannot measure). Only `weight_kg` is required (it feeds
+        dose checks); blood pressure needs both values or neither; systolic must be higher than diastolic. Saving
+        again for the same visit replaces the set (201 the first time, 200 after); the replaced set is kept in an
+        append-only history. `flags` are derived with adult thresholds (children's age bands are a follow-up).
+        The visit must be checked in to a registered patient. Audited as `vitals.write` (visit and patient ids).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VitalsInput" }
+      responses:
+        "200":
+          description: Replaced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VitalsRecord" }
+        "201":
+          description: First set for this visit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VitalsRecord" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Visit not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`visit_closed` (done, cancelled or no_show; corrections go through an amendment, post-MVP) or `visit_no_patient` (no registered patient yet: check in first)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request`, details keyed by field, e.g. `{\"weight_kg\":\"Weight should be 1 to 250 kg.\",\"bp_sys\":\"Systolic must be higher than diastolic.\"}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: getVisitVitals
+      summary: The vitals recorded at a visit
+      description: Roles nurse, doctor, admin. Audited as `vitals.read`.
+      responses:
+        "200":
+          description: The vitals
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VitalsRecord" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Visit not found in this facility, or no vitals recorded yet (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/vitals:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: listPatientVitals
+      summary: Vitals history of a patient, newest first
+      description: |
+        Roles doctor and nurse. Feeds the latest-vitals tiles, dose checks and trend charts. `from` and `to` are
+        facility-local visit dates (inclusive). Audited as `vitals.read` (patient id).
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of vitals
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VitalsPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad date, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /icd10:
+    get:
+      tags: [records]
+      operationId: searchIcd10
+      summary: Search the ICD-10 catalog
+      description: |
+        Any staff role. The catalog is global public reference data (not tenant data, no audit). Ranking: exact code
+        (dots and spaces ignored), then code prefix, then name prefix, then every typed word contained in the name;
+        ties by code. The name of the chosen `lang` is searched; both names are always returned. The shipped catalog
+        is a curated set of commonly used codes; the full WHO list is a follow-up.
+      parameters:
+        - { name: q, in: query, required: true, description: "2 or more characters", schema: { type: string, minLength: 2 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 8 } }
+        - { name: lang, in: query, schema: { type: string, enum: [en, id], default: en } }
+      responses:
+        "200":
+          description: Matches, best first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Icd10List" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (q shorter than 2 characters, bad limit or lang)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /icd10/{code}:
+    parameters:
+      - { name: code, in: path, required: true, description: "With or without the dot, any case", schema: { type: string, example: J06.9 } }
+    get:
+      tags: [records]
+      operationId: getIcd10
+      summary: One ICD-10 entry (validates a typed code)
+      description: Any staff role.
+      responses:
+        "200":
+          description: The entry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Icd10Entry" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not in the catalog (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/diagnoses:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: createDiagnosis
+      summary: Add a diagnosis to a patient's chart
+      description: |
+        Role doctor. `code` may be empty: a working diagnosis without ICD-10 is stored with `has_code: false`.
+        A non-empty code must be well formed and exist in the catalog. `since` defaults to today (facility-local).
+        At most one non-removed `primary` diagnosis per visit. Audited as `diagnosis.create`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagnosisInput" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Diagnosis" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility, or the visit belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`primary_exists`: the visit already has a primary diagnosis"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (details `{\"code\":\"not a valid ICD-10 code\",\"title\":\"required\"}`) or `unknown_icd10` (well formed, not in the catalog)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: listDiagnoses
+      summary: Diagnoses of a patient, newest first
+      description: |
+        Roles doctor, nurse, admin. Removed diagnoses are hidden unless `include_removed=true`. Audited as
+        `diagnosis.read` (patient id).
+      parameters:
+        - { name: status, in: query, description: "Comma list of `active`, `workup`, `resolved`", schema: { type: string } }
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: include_removed, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of diagnoses
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagnosisPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad status, visit_id, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /diagnoses/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [records]
+      operationId: updateDiagnosis
+      summary: Change a diagnosis (status, resolution, note, title, kind or code)
+      description: |
+        Role doctor (any doctor of the facility; the creator stays recorded). Only the fields present change.
+        Moving to `resolved` sets `resolved_on` (default today); moving away from it clears `resolved_on`.
+        Audited as `diagnosis.update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DiagnosisPatch" }
+      responses:
+        "200":
+          description: The diagnosis
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Diagnosis" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility, or removed (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`primary_exists`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` or `unknown_icd10`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    delete:
+      tags: [records]
+      operationId: removeDiagnosis
+      summary: "Remove a diagnosis (soft, kept with who and why)"
+      description: |
+        Role doctor. Medical records are not hard-deleted: the row gets `removed_at`, `removed_by` and the optional
+        `reason`, and disappears from lists unless `include_removed=true`. Audited as `diagnosis.remove`.
+      parameters:
+        - { name: reason, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility, or already removed (`not_found`)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4600,3 +4875,120 @@ components:
         screen_template: { type: string, maxLength: 300, example: "Silakan masuk ke {ruang}, {dokter}" }
         room: { type: string, maxLength: 50, example: ruang praktik }
         repeat: { type: integer, minimum: 1, maximum: 5 }
+    VitalsInput:
+      type: object
+      required: [weight_kg]
+      properties:
+        weight_kg: { type: number, minimum: 1, maximum: 250, example: 11.8 }
+        height_cm: { type: number, minimum: 30, maximum: 230, example: 86 }
+        temp_c: { type: number, minimum: 33, maximum: 43, example: 36.8 }
+        hr_bpm: { type: integer, minimum: 30, maximum: 220, example: 112 }
+        spo2_pct: { type: integer, minimum: 50, maximum: 100, example: 98 }
+        bp_sys: { type: integer, minimum: 60, maximum: 260, example: 98 }
+        bp_dia: { type: integer, minimum: 30, maximum: 160, example: 62 }
+    VitalsFlags:
+      type: object
+      required: [bp, temp, spo2]
+      properties:
+        bp: { type: string, nullable: true, enum: [watch, high], description: "`watch` (>=130/80) or `high` (>=140/90); null otherwise" }
+        temp: { type: string, nullable: true, enum: [watch, high], description: ">=37.5 watch, >=38 high" }
+        spo2: { type: string, nullable: true, enum: [watch, low], description: "<95 watch, <92 low" }
+    VitalsPerson:
+      type: object
+      required: [id, full_name]
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+    VitalsRow:
+      type: object
+      required: [visit_id, date, weight_kg, measured_at, measured_by]
+      properties:
+        visit_id: { type: string, format: uuid }
+        date: { type: string, format: date, description: Facility-local date of the visit }
+        weight_kg: { type: number }
+        height_cm: { type: number, nullable: true }
+        temp_c: { type: number, nullable: true }
+        hr_bpm: { type: integer, nullable: true }
+        spo2_pct: { type: integer, nullable: true }
+        bp_sys: { type: integer, nullable: true }
+        bp_dia: { type: integer, nullable: true }
+        measured_at: { type: string, format: date-time }
+        measured_by: { $ref: "#/components/schemas/VitalsPerson" }
+    VitalsRecord:
+      allOf:
+        - $ref: "#/components/schemas/VitalsRow"
+        - type: object
+          required: [patient_id, flags]
+          properties:
+            patient_id: { type: string, format: uuid }
+            flags: { $ref: "#/components/schemas/VitalsFlags" }
+    VitalsPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/VitalsRow" }
+        next_cursor: { type: string, nullable: true }
+    Icd10Entry:
+      type: object
+      required: [code, name, name_id, group]
+      properties:
+        code: { type: string, example: J06.9 }
+        name: { type: string, example: "Acute upper respiratory infection, unspecified" }
+        name_id: { type: string, example: "Infeksi saluran napas atas akut, tidak spesifik" }
+        group: { type: string, example: Diseases of the respiratory system }
+    Icd10List:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Icd10Entry" }
+    DiagnosisInput:
+      type: object
+      required: [title]
+      properties:
+        visit_id: { type: string, format: uuid, description: Optional; the visit must belong to this patient }
+        code: { type: string, description: "ICD-10 code or empty (working diagnosis)", example: J06.9 }
+        title: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [primary, secondary], default: secondary }
+        status: { type: string, enum: [active, workup, resolved], default: active }
+        note: { type: string, maxLength: 1000 }
+        since: { type: string, format: date, description: Default today }
+    DiagnosisPatch:
+      type: object
+      properties:
+        code: { type: string, description: "Empty string removes the code" }
+        title: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [primary, secondary] }
+        status: { type: string, enum: [active, workup, resolved] }
+        resolved_on: { type: string, format: date }
+        note: { type: string, maxLength: 1000 }
+    Diagnosis:
+      type: object
+      required: [id, patient_id, visit_id, code, has_code, title, kind, status, note, since, resolved_on, added_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        code: { type: string, description: Empty when there is none }
+        has_code: { type: boolean }
+        title: { type: string }
+        kind: { type: string, enum: [primary, secondary] }
+        status: { type: string, enum: [active, workup, resolved] }
+        note: { type: string }
+        since: { type: string, format: date }
+        resolved_on: { type: string, format: date, nullable: true }
+        added_by: { $ref: "#/components/schemas/VitalsPerson" }
+        created_at: { type: string, format: date-time }
+        removed_at: { type: string, format: date-time, description: Only with `include_removed=true` }
+        removed_reason: { type: string, description: Only on removed entries }
+    DiagnosisPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Diagnosis" }
+        next_cursor: { type: string, nullable: true }

@@ -44,8 +44,6 @@ import (
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
 	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
-	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
-	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
@@ -56,6 +54,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
+	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
@@ -142,7 +141,10 @@ func run() error {
 		settingsservice.WithFiles(settingsFiles{filesSvc}), settingsservice.WithDirectory(userDirectory{authSvc}),
 		settingsservice.WithNotifier(licenceNotices{facilities: facilitiesSvc, notifications: notifSvc}))
 	// Schedule (hours, leave, slots) and appointments depend on each other through adapters (scheduling.go).
-	sched := newScheduling(pool, auditor, nil, nil)
+	// Schedule (hours, leave, slots), appointments, patients and records depend on each other through adapters
+	// (scheduling.go, records.go); the stack connects them.
+	stack := newClinicalStack(pool, auditor)
+	sched, patientsSvc, recordsSvc := stack.scheduling, stack.patients, stack.records
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
@@ -157,10 +159,7 @@ func run() error {
 			authhttp.WithTrustProxy(cfg.TrustProxy),
 			authhttp.WithSecurity(authSvc),
 		).Mount,
-		patientshttp.New(
-			patientsservice.New(patientsstore.New(pool), auditor, patientsservice.WithVisits(patientVisits{appointmentsSvc})),
-			authSvc.VerifyAccessToken,
-		).Mount,
+		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
 	mounts = append(mounts, doctorshttp.New(
@@ -169,12 +168,14 @@ func run() error {
 	).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
-	// Visits, queue board and call settings are the same service; vitals and lab counts plug in with WithVisitExtras
-	// once the records and labs modules exist.
+	// Visits, queue board and call settings are the same service; the vitals badge comes from the records module
+	// through WithVisitExtras (visitExtras adapter), lab counts stay 0/0 until the labs module (#20) joins it.
 	mounts = append(mounts, appointmentshttp.NewVisits(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Requests to confirm (#15). The patient app creates them with appointmentsSvc.CreateRequest (#27); the parent
 	// push on approve, decline and expiry plugs in with appointmentsservice.WithRequestNotifier once it is built.
 	mounts = append(mounts, appointmentshttp.NewRequests(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Records (#16): visit vitals, diagnoses and the ICD-10 catalog. Notes, sketches and ECG extend the same module.
+	mounts = append(mounts, recordshttp.New(recordsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
