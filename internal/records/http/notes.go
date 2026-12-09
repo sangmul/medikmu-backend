@@ -243,7 +243,7 @@ type chartBody struct {
 	ActiveDiagnoses []chartDx       `json:"active_diagnoses"`
 	CurrentMeds     []struct{}      `json:"current_medicines"`
 	RecentVisits    []chartVisit    `json:"recent_visits"`
-	RecentLabs      []struct{}      `json:"recent_lab_results"`
+	RecentLabs      []chartLab      `json:"recent_lab_results"`
 	PendingLabs     int             `json:"pending_lab_results"`
 	Immunizations   any             `json:"immunizations"`
 }
@@ -259,6 +259,15 @@ type chartPatient struct {
 	PaymentType  string   `json:"payment_type"`
 	BPJSNumber   *string  `json:"bpjs_number"`
 	Allergies    []string `json:"allergies"`
+}
+
+type chartLab struct {
+	ResultID string  `json:"result_id"`
+	TestCode string  `json:"test_code"`
+	TestName string  `json:"test_name"`
+	Date     string  `json:"date"`
+	Flag     *string `json:"flag"`
+	Reviewed bool    `json:"reviewed"`
 }
 
 type chartAlert struct {
@@ -316,7 +325,11 @@ func (h *Handler) chartSummary(w http.ResponseWriter, r *http.Request) {
 			Phone: p.Phone, PaymentType: p.PaymentType, BPJSNumber: optional(p.BPJSNumber), Allergies: allergies},
 		Alerts: make([]chartAlert, 0, len(c.Alerts)), ActiveDiagnoses: make([]chartDx, 0, len(c.Diagnoses)),
 		RecentVisits: make([]chartVisit, 0, len(c.RecentVisits)),
-		CurrentMeds:  []struct{}{}, RecentLabs: []struct{}{}, // no source yet: prescriptions and labs modules
+		CurrentMeds:  []struct{}{}, // no source yet: the prescriptions module
+		RecentLabs:   make([]chartLab, 0, len(c.RecentLabs)), PendingLabs: c.PendingLabs,
+	}
+	for _, l := range c.RecentLabs {
+		out.RecentLabs = append(out.RecentLabs, chartLab{ResultID: l.ResultID, TestCode: l.TestCode, TestName: l.TestName, Date: l.Date, Flag: optional(l.Flag), Reviewed: l.Reviewed})
 	}
 	for _, a := range c.Alerts {
 		out.Alerts = append(out.Alerts, chartAlert{Kind: a.Kind, Text: a.Text})

@@ -110,3 +110,21 @@ type LabPoint struct {
 type LabSeries interface {
 	LabResults(ctx context.Context, facilityID, patientID, analyteCode, from, to string, limit int) ([]LabPoint, error)
 }
+
+// LabBrief is a resulted lab test on the chart summary.
+type LabBrief struct {
+	ResultID, TestCode, TestName string
+	Date                         string // facility-local day of the result
+	Flag                         string // normal | abnormal | "" (none)
+	Reviewed                     bool
+}
+
+// LabChart is the optional consumer-side port to the labs module for the chart summary: the newest resulted tests and
+// the number of tests still waiting. Without one the summary shows none and 0.
+type LabChart interface {
+	RecentLabs(ctx context.Context, facilityID, patientID string, limit int) ([]LabBrief, error)
+	PendingLabs(ctx context.Context, facilityID, patientID string) (int, error)
+}
+
+// ChartRecentLabs is how many resulted tests the chart summary shows.
+const ChartRecentLabs = 5

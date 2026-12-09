@@ -40,6 +40,7 @@ type Service struct {
 	files    domain.SketchFiles
 	ecgFiles domain.EcgFiles
 	labs     domain.LabSeries
+	labChart domain.LabChart
 	now      func() time.Time
 }
 

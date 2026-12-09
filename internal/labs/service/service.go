@@ -29,6 +29,7 @@ type Service struct {
 	patients domain.Patients
 	billing  domain.Billing  // optional
 	notifier domain.Notifier // optional
+	files    domain.Files    // optional
 	now      func() time.Time
 }
 

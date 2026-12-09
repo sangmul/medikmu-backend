@@ -25,6 +25,10 @@ const (
 // WithLabSeries supplies the labs module's port (lab:<code> metrics). Without it those metrics answer an empty series.
 func WithLabSeries(l domain.LabSeries) Option { return func(s *Service) { s.labs = l } }
 
+// WithLabChart supplies the labs module's chart-summary port (recent and pending lab results). Without it the summary
+// shows none and 0.
+func WithLabChart(l domain.LabChart) Option { return func(s *Service) { s.labChart = l } }
+
 // TrendQuery selects a series. From and To are facility-local days (inclusive); the default is the last 12 months.
 type TrendQuery struct {
 	Metric   string

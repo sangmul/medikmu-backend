@@ -47,8 +47,15 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	recordsStore := recordsstore.New(pool)
 	// Labs (#20) sits beside records: it needs appointments (hold the visit at the lab) and patients, and both the queue
 	// badge and the note's lab_order_ids read it back.
-	labs := labsservice.New(labsstore.New(pool), rec, labsVisits{sch.appointments}, labsPatients{patients})
-	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore, labs})}
+	// Results (#21) need the files module for an outside lab's document. Billing and the notifier stay unwired.
+	var labOpts []labsservice.Option
+	if files != nil {
+		labOpts = append(labOpts, labsservice.WithFiles(labsFiles{files}))
+	}
+	labs := labsservice.New(labsstore.New(pool), rec, labsVisits{sch.appointments}, labsPatients{patients}, labOpts...)
+	// The records trend charts (lab:<code>) and the chart summary read lab values through the labs service.
+	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore, labs}),
+		recordsservice.WithLabSeries(recordsLabs{labs}), recordsservice.WithLabChart(recordsLabs{labs})}
 	if files != nil {
 		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}), recordsservice.WithEcgFiles(recordsEcgFiles{recordsFiles{files}}))
 	}
@@ -57,6 +64,10 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		// Who may download the image of a sketch is the records module's decision (doctors of the sketch's facility).
 		files.RegisterAuthorizer(sketchAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
 			return records.CanReadSketchFile(ctx, who, f.AttachedToID)
+		})
+		// The document of an outside lab's result: the staff roles that may read results, of the result's facility.
+		files.RegisterAuthorizer(labResultAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
+			return labs.CanReadResultFile(ctx, who, f.AttachedToID)
 		})
 		// The device printout of an ECG: doctors of the recording's facility.
 		files.RegisterAuthorizer(ecgAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
