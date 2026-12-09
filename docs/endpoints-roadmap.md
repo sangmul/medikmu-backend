@@ -36,7 +36,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Records, sketches and odontogram (implemented in `internal/records`, #18, migration 000023): `POST|GET /patients/{id}/sketches`, `GET|DELETE /sketches/{id}`, `GET|PUT /patients/{id}/odontogram`, `GET /patients/{id}/odontogram/revisions`; sketch images are files of the files module, `sketch_ids` on `GET /records/{id}` is wired (see `docs/design/records.md`)
 - ☑ Records, ECG, trends and specialty data (implemented in `internal/records`, #19, migration 000024): `POST|GET /patients/{id}/ecg`, `GET|PATCH /ecg/{id}`, `POST /ecg/{id}/review`, `GET /patients/{id}/trends`, `POST|GET /patients/{id}/specialty-data`; `lab:*` trends answer an empty series until the labs module (#20) implements `domain.LabSeries` (see `docs/design/records.md`)
 - ☐ Prescriptions: `POST /prescriptions`, `GET /prescriptions/{id}`, print PDF, compounds
-- ☐ Labs: `GET|POST /lab-orders`, `GET /lab-results/{id}`, report PDF
+- ☑ Labs, catalog and orders (implemented in `internal/labs`, #20, migration 000025): `GET /lab-catalog`, `GET|POST /lab-destinations`, `POST|GET /lab-orders`, `GET /lab-orders/{id}`, `POST /lab-orders/{id}/cancel`; `GET /visits` lab counts, `waiting_for_labs` and the note's `lab_order_ids` are wired (see `docs/design/labs.md`)
+- ☐ Labs, results and review (#21): `GET /lab-results`, `GET /lab-results/{id}`, report PDF
 
 ## Phase 3 — Patient app
 - ☑ `PUT /me/profile` (name, phone, avatar, language; `phone_verified` resets when the phone changes and is set by `/me/phone/verify`)

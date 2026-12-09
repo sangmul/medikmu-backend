@@ -39,6 +39,7 @@ import (
 	fileshttp "github.com/sangmul/medikmu-backend/internal/files/http"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
+	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
 	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
@@ -144,7 +145,7 @@ func run() error {
 	// Schedule (hours, leave, slots), appointments, patients and records depend on each other through adapters
 	// (scheduling.go, records.go); the stack connects them.
 	stack := newClinicalStack(pool, auditor, filesSvc)
-	sched, patientsSvc, recordsSvc := stack.scheduling, stack.patients, stack.records
+	sched, patientsSvc, recordsSvc, labsSvc := stack.scheduling, stack.patients, stack.records, stack.labs
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
@@ -169,13 +170,15 @@ func run() error {
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
 	// Visits, queue board and call settings are the same service; the vitals badge comes from the records module
-	// through WithVisitExtras (visitExtras adapter), lab counts stay 0/0 until the labs module (#20) joins it.
+	// and the lab counts from the labs module, both through WithVisitExtras (visitExtras adapter).
 	mounts = append(mounts, appointmentshttp.NewVisits(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Requests to confirm (#15). The patient app creates them with appointmentsSvc.CreateRequest (#27); the parent
 	// push on approve, decline and expiry plugs in with appointmentsservice.WithRequestNotifier once it is built.
 	mounts = append(mounts, appointmentshttp.NewRequests(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Records (#16): visit vitals, diagnoses and the ICD-10 catalog. Notes, sketches and ECG extend the same module.
 	mounts = append(mounts, recordshttp.New(recordsSvc, authSvc.VerifyAccessToken).Mount)
+	// Labs (#20): catalog, outside-lab suggestions and orders. Results and review extend the same module.
+	mounts = append(mounts, labshttp.New(labsSvc, authSvc.VerifyAccessToken, labshttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

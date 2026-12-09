@@ -13,6 +13,8 @@ import (
 	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
 	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
+	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
+	labsstore "github.com/sangmul/medikmu-backend/internal/labs/store"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -31,6 +33,7 @@ type clinicalStack struct {
 	scheduling
 	patients *patientsservice.Service
 	records  *recordsservice.Service
+	labs     *labsservice.Service
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
@@ -42,11 +45,14 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}))
 	doctors := doctorsservice.New(doctorsstore.New(pool), rec)
 	recordsStore := recordsstore.New(pool)
-	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore})}
+	// Labs (#20) sits beside records: it needs appointments (hold the visit at the lab) and patients, and both the queue
+	// badge and the note's lab_order_ids read it back.
+	labs := labsservice.New(labsstore.New(pool), rec, labsVisits{sch.appointments}, labsPatients{patients})
+	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore, labs})}
 	if files != nil {
 		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}), recordsservice.WithEcgFiles(recordsEcgFiles{recordsFiles{files}}))
 	}
-	records := recordsservice.New(recordsStore, rec, recordsVisits{sch.appointments}, recordsPatients{patients}, recordOpts...)
+	records := recordsservice.New(recordsStore, rec, recordsVisits{sch.appointments, labs}, recordsPatients{patients}, recordOpts...)
 	if files != nil {
 		// Who may download the image of a sketch is the records module's decision (doctors of the sketch's facility).
 		files.RegisterAuthorizer(sketchAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
@@ -57,12 +63,15 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 			return records.CanReadEcgFile(ctx, who, f.AttachedToID)
 		})
 	}
-	extras.records = records
-	return clinicalStack{scheduling: sch, patients: patients, records: records}
+	extras.records, extras.labs = records, labs
+	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
-type recordsVisits struct{ svc *appointmentsservice.Service }
+type recordsVisits struct {
+	svc  *appointmentsservice.Service
+	labs *labsservice.Service
+}
 
 var _ recordsdomain.Visits = recordsVisits{}
 
@@ -88,13 +97,19 @@ func (v recordsVisits) LocalDate(ctx context.Context, facilityID string, t time.
 	return v.svc.LocalDate(ctx, facilityID, t)
 }
 
-// OpenVisit is the visit the patient is in now. waiting_for_labs stays 0 until the labs module (#20) exists.
+// OpenVisit is the visit the patient is in now, with the number of its lab orders still waiting for a result.
 func (v recordsVisits) OpenVisit(ctx context.Context, facilityID, patientID string) (*recordsdomain.OpenVisit, error) {
 	a, err := v.svc.OpenVisit(ctx, facilityID, patientID)
 	if err != nil || a == nil {
 		return nil, err
 	}
-	return &recordsdomain.OpenVisit{VisitID: a.ID, Status: a.Status}, nil
+	open := &recordsdomain.OpenVisit{VisitID: a.ID, Status: a.Status}
+	counts, err := v.labs.VisitCounts(ctx, facilityID, []string{a.ID})
+	if err != nil {
+		return nil, err
+	}
+	open.WaitingForLabs = counts[a.ID].Pending
+	return open, nil
 }
 
 // Complete finishes the visit as the signing doctor (the appointments service applies its own own-visit rule). A visit
@@ -143,25 +158,38 @@ func (p recordsPatients) Profile(ctx context.Context, facilityID, id string) (re
 		GuardianName: pt.GuardianName, Phone: pt.Phone, PaymentType: pt.PaymentType, BPJSNumber: pt.BPJSNumber, Allergies: pt.Allergies}, nil
 }
 
-// visitExtras adapts the records service to the appointments module's VisitExtras port: the vitals badge of the
-// queue. Lab counts stay 0/0 until the labs module (#20) is built. records is set after construction because the
-// records service itself needs the appointments service (recordsVisits).
-type visitExtras struct{ records *recordsservice.Service }
+// visitExtras adapts the records and labs services to the appointments module's VisitExtras port: the vitals badge and
+// the lab counts of the queue. They are set after construction because both services themselves need the appointments
+// service (recordsVisits, labsVisits).
+type visitExtras struct {
+	records *recordsservice.Service
+	labs    *labsservice.Service
+}
 
 var _ appointmentsdomain.VisitExtras = (*visitExtras)(nil)
 
 func (e *visitExtras) VisitExtras(ctx context.Context, facilityID string, appointmentIDs []string) (map[string]appointmentsdomain.VisitExtra, error) {
-	if e.records == nil {
-		return nil, nil
+	out := map[string]appointmentsdomain.VisitExtra{}
+	if e.records != nil {
+		sets, err := e.records.VitalsForVisits(ctx, facilityID, appointmentIDs)
+		if err != nil {
+			return nil, err
+		}
+		for id, v := range sets {
+			w, at := v.WeightKg, v.MeasuredAt
+			out[id] = appointmentsdomain.VisitExtra{Vitals: appointmentsdomain.VisitVitals{Recorded: true, WeightKg: &w, MeasuredAt: &at, MeasuredBy: v.MeasuredBy.FullName}}
+		}
 	}
-	sets, err := e.records.VitalsForVisits(ctx, facilityID, appointmentIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]appointmentsdomain.VisitExtra, len(sets))
-	for id, v := range sets {
-		w, at := v.WeightKg, v.MeasuredAt
-		out[id] = appointmentsdomain.VisitExtra{Vitals: appointmentsdomain.VisitVitals{Recorded: true, WeightKg: &w, MeasuredAt: &at, MeasuredBy: v.MeasuredBy.FullName}}
+	if e.labs != nil {
+		counts, err := e.labs.VisitCounts(ctx, facilityID, appointmentIDs)
+		if err != nil {
+			return nil, err
+		}
+		for id, c := range counts {
+			x := out[id]
+			x.Labs = appointmentsdomain.VisitLabs{Pending: c.Pending, Total: c.Total}
+			out[id] = x
+		}
 	}
 	return out, nil
 }
@@ -227,9 +255,12 @@ func (f recordsEcgFiles) Attach(ctx context.Context, userID, fileID, ecgID strin
 	return nil
 }
 
-// recordsLinks answers VisitLinks for the part this module owns: the sketches of a visit. Prescriptions and lab orders
-// join when their modules exist (compose them here).
-type recordsLinks struct{ store *recordsstore.Postgres }
+// recordsLinks answers VisitLinks: the sketches of a visit from the records store and its lab orders from the labs
+// service. Prescriptions join when their module exists (compose them here).
+type recordsLinks struct {
+	store *recordsstore.Postgres
+	labs  *labsservice.Service
+}
 
 var _ recordsdomain.VisitLinks = recordsLinks{}
 
@@ -238,5 +269,9 @@ func (l recordsLinks) LinksForVisit(ctx context.Context, facilityID, visitID str
 	if err != nil {
 		return recordsdomain.Links{}, err
 	}
-	return recordsdomain.Links{SketchIDs: ids}, nil
+	orders, err := l.labs.OrderIDsForVisit(ctx, facilityID, visitID)
+	if err != nil {
+		return recordsdomain.Links{}, err
+	}
+	return recordsdomain.Links{SketchIDs: ids, LabOrderIDs: orders}, nil
 }

@@ -51,8 +51,8 @@ adapters in `cmd/api/records.go`.
 
 `appointments/service.WithVisitExtras` is implemented by `visitExtras` in `cmd/api/records.go` (it calls
 `records/service.VitalsForVisits`, one query for the whole page). `newClinicalStack` builds schedule, appointments,
-patients and records and connects them; main and `cmd/api/records_wiring_test.go` both use it. Lab counts stay `0/0`
-until the labs module (#20) adds its half to the same adapter.
+patients and records and connects them; main and `cmd/api/records_wiring_test.go` both use it. The same adapter also
+answers the lab counts (`labs/service.VisitCounts`, #20).
 
 ## Visit notes and chart summary (#17)
 
@@ -91,9 +91,9 @@ What the chart summary and `GET /records/{id}` cannot fill yet (they answer empt
 | Field | Needs | How it plugs in |
 |---|---|---|
 | `current_medicines` | prescriptions module | add a consumer port to `Service`, extend `service.Chart` and the handler |
-| `recent_lab_results`, `pending_lab_results`, `open_visit.waiting_for_labs` | labs module (#20) | same; the `OpenVisit` adapter in `cmd/api/records.go` is where the lab count joins |
+| `recent_lab_results`, `pending_lab_results` | labs results (#21) | same (`open_visit.waiting_for_labs` is wired by #20 in the `OpenVisit` adapter) |
 | `immunizations` (`null`) | mobile immunization module | same |
-| `prescription_ids`, `lab_order_ids` of `GET /records/{id}` | prescriptions, labs | extend `recordsLinks` in `cmd/api/records.go` (it already answers `sketch_ids`, #18) |
+| `prescription_ids` of `GET /records/{id}` | prescriptions | extend `recordsLinks` in `cmd/api/records.go` (it answers `sketch_ids` #18 and `lab_order_ids` #20) |
 | `alerts` | only allergies of the patient profile | other kinds (interaction, condition) come with prescriptions |
 
 ## Sketches and odontogram (#18)
