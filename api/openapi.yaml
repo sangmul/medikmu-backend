@@ -3452,7 +3452,7 @@ components:
       properties:
         date: { type: string, format: date }
         working: { type: boolean }
-        leave: { allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
+        leave: { type: object, allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
         hours:
           type: array
           items:
@@ -3471,7 +3471,7 @@ components:
         timezone: { type: string }
         doctor_id: { type: string, format: uuid }
         working: { type: boolean }
-        leave: { allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
+        leave: { type: object, allOf: [{ $ref: "#/components/schemas/LeaveRef" }], nullable: true }
         hours:
           type: array
           items: { $ref: "#/components/schemas/HoursRange" }

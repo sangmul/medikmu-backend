@@ -311,7 +311,9 @@ func TestListLeavesDefaultsToToday(t *testing.T) {
 	if _, err := e.svc.CreateLeave(ctx, admin, drAnin, service.LeaveInput{From: "2026-12-01", To: "2026-12-01", Type: "sick"}); err != nil {
 		t.Fatal(err)
 	}
-	e.store.CreateLeave(ctx, domain.Leave{FacilityID: facA, DoctorID: drAnin, From: "2026-11-01", To: "2026-11-05", Type: "annual"})
+	if _, err := e.store.CreateLeave(ctx, domain.Leave{FacilityID: facA, DoctorID: drAnin, From: "2026-11-01", To: "2026-11-05", Type: "annual"}); err != nil {
+		t.Fatal(err)
+	}
 	ls, _ := e.svc.ListLeaves(ctx, admin, drAnin, service.LeaveQuery{})
 	if len(ls) != 1 {
 		t.Fatalf("default: %+v", ls)
