@@ -33,6 +33,7 @@ type MemStore struct {
 	users    map[string]string
 	rows     map[string]*row
 	callSeq  map[string]int64
+	requests map[string]*domain.Request
 	settings map[string]domain.CallSettings
 }
 
@@ -41,7 +42,7 @@ var _ domain.Store = (*MemStore)(nil)
 // NewMemStore returns an empty store.
 func NewMemStore() *MemStore {
 	return &MemStore{tz: map[string]string{}, doctors: map[key]domain.Person{}, patients: map[key]domain.PatientRef{},
-		users: map[string]string{}, rows: map[string]*row{}, callSeq: map[string]int64{},
+		users: map[string]string{}, rows: map[string]*row{}, callSeq: map[string]int64{}, requests: map[string]*domain.Request{},
 		settings: map[string]domain.CallSettings{}}
 }
 
@@ -139,6 +140,11 @@ func (m *MemStore) conflict(facilityID, doctorID string, start time.Time, minute
 func (m *MemStore) Create(_ context.Context, a domain.Appointment, actorID string) (domain.Appointment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.createLocked(a, actorID)
+}
+
+// createLocked is Create with m.mu held.
+func (m *MemStore) createLocked(a domain.Appointment, actorID string) (domain.Appointment, error) {
 	if _, ok := m.doctors[key{a.FacilityID, a.Doctor.ID}]; !ok {
 		return domain.Appointment{}, domain.ErrDoctorNotFound
 	}

@@ -285,6 +285,8 @@ type Change struct {
 // Store is the persistence port. Every method is scoped to a facility: a row of another facility is
 // indistinguishable from a missing one (ErrNotFound).
 type Store interface {
+	RequestStore
+
 	// Timezone returns the IANA time zone of the facility.
 	Timezone(ctx context.Context, facilityID string) (string, error)
 	// Doctor returns the doctor member (role doctor) of the facility, or ErrDoctorNotFound.
