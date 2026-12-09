@@ -351,7 +351,13 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
 	var taken *domain.SlotTakenError
 	var leave *domain.DoctorOnLeaveError
+	var invalid *domain.InvalidTransitionError
 	switch {
+	case errors.As(err, &invalid):
+		httpx.ErrorDetails(w, http.StatusConflict, "invalid_transition", "Status kunjungan tidak dapat diubah dari kondisi saat ini.",
+			map[string]string{"from": invalid.From, "to": invalid.To})
+	case errors.Is(err, domain.ErrPatientRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "patient_required", "Pasien harus didaftarkan dan dipilih sebelum check-in.")
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
 	case errors.As(err, &taken):

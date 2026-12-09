@@ -32,6 +32,8 @@ type MemStore struct {
 	patients map[key]domain.PatientRef
 	users    map[string]string
 	rows     map[string]*row
+	callSeq  map[string]int64
+	settings map[string]domain.CallSettings
 }
 
 var _ domain.Store = (*MemStore)(nil)
@@ -39,7 +41,8 @@ var _ domain.Store = (*MemStore)(nil)
 // NewMemStore returns an empty store.
 func NewMemStore() *MemStore {
 	return &MemStore{tz: map[string]string{}, doctors: map[key]domain.Person{}, patients: map[key]domain.PatientRef{},
-		users: map[string]string{}, rows: map[string]*row{}}
+		users: map[string]string{}, rows: map[string]*row{}, callSeq: map[string]int64{},
+		settings: map[string]domain.CallSettings{}}
 }
 
 // AddFacility registers a facility and its time zone.

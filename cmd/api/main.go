@@ -168,6 +168,9 @@ func run() error {
 	).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
+	// Visits, queue board and call settings are the same service; vitals and lab counts plug in with WithVisitExtras
+	// once the records and labs modules exist.
+	mounts = append(mounts, appointmentshttp.NewVisits(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

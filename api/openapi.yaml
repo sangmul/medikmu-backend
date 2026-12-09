@@ -28,6 +28,7 @@ tags:
   - name: settings
   - name: doctors
   - name: appointments
+  - name: visits
 paths:
   /auth/register:
     post:
@@ -2898,6 +2899,276 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointments/{id}/status:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [visits]
+      operationId: setAppointmentStatus
+      summary: Correct a visit's status (no-show, undo check-in, cancel, and the other allowed transitions)
+      description: |
+        Roles admin, staff, and doctor for their own visits (nurse: 403; a doctor's colleague visit: 404). Allowed
+        transitions (service state machine): `booked` to `waiting | cancelled | no_show`; `waiting` to
+        `in_room | booked | cancelled`; `in_room` to `at_lab | done | waiting`; `at_lab` to
+        `back_from_lab | in_room | done`; `back_from_lab` to `in_room | done`; `done`, `cancelled` and `no_show` are
+        terminal. `booked` to `waiting` needs a linked patient (422 `patient_required`; use check-in to link one).
+        Applied atomically (`UPDATE ... WHERE status = from`): of two simultaneous changes exactly one wins and the
+        other gets 409. Audited as `visit.status` (from and to, ids only); `reason` (200 characters) goes to the
+        status history, not to the audit row.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VisitStatusChange" }
+      responses:
+        "200":
+          description: The appointment after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Appointment" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`invalid_transition`, details `{\"from\":\"done\",\"to\":\"booked\"}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (unknown status, reason too long) or `patient_required`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits:
+    get:
+      tags: [visits]
+      operationId: listVisits
+      summary: Today's queue (visits of one day)
+      description: |
+        Roles admin, doctor (own only: another `doctor_id` returns an empty list), nurse, staff. A visit is the
+        appointment row with the same id. Excludes `open` blocks and `cancelled`. Ordered: `back_from_lab` first,
+        then by `starts_at`. `patient.allergies` is included for every role (safety); diagnoses and notes never are.
+        `vitals` and `labs` come from the records and labs modules through optional ports and show
+        `{recorded:false}` and `{pending:0,total:0}` until those modules are connected. Audited (`visit.list`,
+        filters only).
+      parameters:
+        - { name: date, in: query, description: "Facility-local day, default today", schema: { type: string, format: date } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, description: "Comma list of `ApptStatus` values (`cancelled` is never returned)", schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 200 } }
+      responses:
+        "200":
+          description: The visits
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: Bad date, status or limit (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits/{id}/check-in:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [visits]
+      operationId: checkInVisit
+      summary: Check a patient in (booked to waiting)
+      description: |
+        Roles admin, doctor (own visits), nurse, staff. `patient_id` is required only when the appointment has no
+        linked patient (a patient-app booking: register the patient with `POST /patients` first, prefilled from
+        `requested_patient`); it links the patient atomically with the status change. Allowed from the appointment
+        day, one day early or one day late. Of two simultaneous check-ins exactly one wins, the other gets 409.
+        Audited as `visit.check_in`. Deviation from the issue: the response is the visit state, not the whole visit.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VisitCheckIn" }
+      responses:
+        "200":
+          description: Checked in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitState" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Visit (or the given patient) not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`invalid_transition`, details `{\"from\":\"done\",\"to\":\"waiting\"}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`patient_required`, or `invalid_request` (details `{\"date\":\"appointment is not today\"}`, open block, patient already linked)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits/{id}/call:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [visits]
+      operationId: callVisit
+      summary: Call the patient into the room (or call again)
+      description: |
+        Roles doctor (own visit; another doctor's visit is 403), nurse, admin; `staff` (front desk) cannot call.
+        `waiting`, `back_from_lab` and `at_lab` move to `in_room`; a visit already `in_room` is called again (only
+        `call_count` and `called_at` change). The announcement is rendered server-side from the facility call settings.
+        `call_seq` (see `/queue/board`) is assigned in the same transaction. Audited as `visit.call`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: Called
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitCallResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`invalid_transition` (for example from `booked`: the patient has not checked in, or from `done`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits/{id}/back-from-lab:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [visits]
+      operationId: visitBackFromLab
+      summary: The patient is back from the lab (at_lab to back_from_lab)
+      description: Roles admin, doctor (own visits), nurse, staff. Audited as `visit.back_from_lab`.
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitState" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Only from `at_lab` (`invalid_transition`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /visits/{id}/complete:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [visits]
+      operationId: completeVisit
+      summary: Complete the visit (done)
+      description: |
+        Roles doctor (own visit; another doctor's is 403) and admin; nurse and staff get 403. Allowed from `in_room`,
+        `waiting`, `at_lab`, `back_from_lab`. Audited as `visit.complete`.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VisitState" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Not from `booked`, `cancelled`, `no_show` or `done` (`invalid_transition`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /queue/board:
+    get:
+      tags: [visits]
+      operationId: queueBoard
+      summary: Waiting-room display feed (public-TV safe)
+      description: |
+        Roles admin, doctor, nurse, staff (the screen runs under a signed-in staff session in the MVP). Contains short
+        names only ("Salsabila N."): never a full name, MRN, reason or date of birth. The `speech` text on the board is
+        rendered with the short name too (the response of `POST /visits/{id}/call` has the full-name text for the caller). Today's visits in the facility
+        time zone. Supports `ETag` and `If-None-Match` (304) so a screen can poll every 3 to 5 seconds. It is not
+        audited per request (it would write a row every few seconds per screen); the short names are the only patient
+        data in it. `now_calling` is the in-room visit with the highest `call_seq` (a facility-wide counter that
+        grows with every call, also a repeated one), `null` if nothing was called today.
+      parameters:
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: The board
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueBoard" }
+        "304": { description: Not modified }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /queue/call-settings:
+    get:
+      tags: [visits]
+      operationId: getQueueCallSettings
+      summary: Facility call announcement settings
+      description: Roles admin, doctor, nurse, staff. Defaults apply until an admin saves settings.
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueCallSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [visits]
+      operationId: putQueueCallSettings
+      summary: Save the facility call announcement settings
+      description: |
+        Role admin. Templates may use `{nama}`, `{dokter}` and `{ruang}` only (at most 300 characters). Voice and speech
+        rate stay in the browser. Audited as `queue.call_settings_update`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QueueCallSettings" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueCallSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request`, details such as `{\"speech_template\":\"unknown variable {pasien}; allowed: {nama}, {dokter}, {ruang}\",\"repeat\":\"must be 1 to 5\"}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -4004,3 +4275,142 @@ components:
             properties:
               date: { type: string, format: date }
               count: { type: integer }
+    VisitStatusChange:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/ApptStatus" }
+        reason: { type: string, maxLength: 200 }
+    VisitCheckIn:
+      type: object
+      properties:
+        patient_id: { type: string, format: uuid, description: Required only when the appointment has no linked patient }
+    VisitState:
+      type: object
+      required: [id, status, checked_in_at, called_at, call_count, completed_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/ApptStatus" }
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        called_at: { type: string, format: date-time, nullable: true }
+        call_count: { type: integer }
+        completed_at: { type: string, format: date-time, nullable: true }
+    CallAnnouncement:
+      type: object
+      required: [speech, screen, short_name, repeat]
+      properties:
+        speech: { type: string, example: "Pasien atas nama Salsabila Nur, silakan masuk ke ruang praktik, dr. Anindya." }
+        screen: { type: string, example: "Silakan masuk ke ruang praktik, dr. Anindya" }
+        short_name: { type: string, example: "Salsabila N." }
+        repeat: { type: integer, minimum: 1, maximum: 5 }
+    VisitCallResult:
+      allOf:
+        - $ref: "#/components/schemas/VisitState"
+        - type: object
+          required: [call_seq, announcement]
+          properties:
+            call_seq: { type: integer, format: int64 }
+            announcement: { $ref: "#/components/schemas/CallAnnouncement" }
+    VisitPatient:
+      allOf:
+        - $ref: "#/components/schemas/ApptPatient"
+        - type: object
+          required: [allergies]
+          properties:
+            allergies:
+              type: array
+              items: { type: string }
+    VisitVitals:
+      type: object
+      required: [recorded]
+      properties:
+        recorded: { type: boolean }
+        weight_kg: { type: number, nullable: true }
+        measured_at: { type: string, format: date-time, nullable: true }
+        measured_by: { type: string, nullable: true }
+    Visit:
+      type: object
+      required: [id, doctor, patient, requested_patient, starts_at, time, minutes, kind, status, reason, checked_in_at,
+        called_at, call_count, wait_minutes, vitals, labs]
+      properties:
+        id: { type: string, format: uuid }
+        doctor: { $ref: "#/components/schemas/ApptPerson" }
+        patient:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/VisitPatient"
+        requested_patient:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RequestedPatient"
+        starts_at: { type: string, format: date-time }
+        time: { type: string, example: "10:00" }
+        minutes: { type: integer }
+        kind: { $ref: "#/components/schemas/ApptKind" }
+        status: { $ref: "#/components/schemas/ApptStatus" }
+        reason: { type: string }
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        called_at: { type: string, format: date-time, nullable: true }
+        call_count: { type: integer }
+        wait_minutes:
+          type: integer
+          nullable: true
+          description: Minutes from check-in to now (or to `called_at`); null before check-in
+        vitals: { $ref: "#/components/schemas/VisitVitals" }
+        labs:
+          type: object
+          required: [pending, total]
+          properties:
+            pending: { type: integer }
+            total: { type: integer }
+    VisitList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Visit" }
+    BoardEntry:
+      type: object
+      required: [id, short_name, doctor_name]
+      properties:
+        id: { type: string, format: uuid }
+        short_name: { type: string }
+        doctor_name: { type: string }
+        time: { type: string, example: "10:30" }
+        status: { $ref: "#/components/schemas/ApptStatus" }
+    QueueBoard:
+      type: object
+      required: [date, now_calling, waiting, in_room]
+      properties:
+        date: { type: string, format: date }
+        now_calling:
+          type: object
+          nullable: true
+          required: [id, short_name, doctor_name, screen, speech, called_at, call_seq, repeat]
+          properties:
+            id: { type: string, format: uuid }
+            short_name: { type: string }
+            doctor_name: { type: string }
+            screen: { type: string }
+            speech: { type: string }
+            called_at: { type: string, format: date-time }
+            call_seq: { type: integer, format: int64 }
+            repeat: { type: integer }
+        waiting:
+          type: array
+          description: "`waiting` and `back_from_lab`; back from lab first, then by time"
+          items: { $ref: "#/components/schemas/BoardEntry" }
+        in_room:
+          type: array
+          items: { $ref: "#/components/schemas/BoardEntry" }
+    QueueCallSettings:
+      type: object
+      required: [speech_template, screen_template, room, repeat]
+      properties:
+        speech_template: { type: string, maxLength: 300, example: "Pasien atas nama {nama}, silakan masuk ke {ruang}, {dokter}." }
+        screen_template: { type: string, maxLength: 300, example: "Silakan masuk ke {ruang}, {dokter}" }
+        room: { type: string, maxLength: 50, example: ruang praktik }
+        repeat: { type: integer, minimum: 1, maximum: 5 }
