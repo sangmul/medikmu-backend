@@ -45,6 +45,14 @@ type Records interface {
 	Odontogram(ctx context.Context, who authctx.Principal, patientID string) (domain.Odontogram, error)
 	SaveOdontogram(ctx context.Context, who authctx.Principal, patientID string, in service.OdontogramInput) (domain.Odontogram, error)
 	OdontogramRevisions(ctx context.Context, who authctx.Principal, patientID string, limit int, cursor *domain.Cursor) (service.OdontogramPage, error)
+	CreateEcg(ctx context.Context, who authctx.Principal, patientID string, in domain.EcgInput) (service.EcgView, error)
+	EcgOfPatient(ctx context.Context, who authctx.Principal, patientID string, limit int, cursor *domain.Cursor) (service.EcgPage, error)
+	GetEcg(ctx context.Context, who authctx.Principal, id string) (service.EcgView, error)
+	UpdateEcg(ctx context.Context, who authctx.Principal, id string, interpretation *string) (service.EcgView, error)
+	ReviewEcg(ctx context.Context, who authctx.Principal, id string) (service.EcgView, error)
+	Trend(ctx context.Context, who authctx.Principal, patientID string, q service.TrendQuery) (domain.Trend, error)
+	CreateSpecialty(ctx context.Context, who authctx.Principal, patientID string, in service.SpecialtyInput) (domain.SpecialtyEntry, error)
+	SpecialtyOfPatient(ctx context.Context, who authctx.Principal, patientID, kind string, limit int, cursor *domain.Cursor) (service.SpecialtyPage, error)
 }
 
 // Handler serves the records endpoints.
@@ -70,6 +78,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/v1/diagnoses/{id}", auth(http.HandlerFunc(h.removeDiagnosis)))
 	h.mountNotes(mux, auth)
 	h.mountSketches(mux, auth)
+	h.mountEcg(mux, auth)
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -399,6 +408,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
 	case writeNoteError(w, err): // before the generic cases: ErrVisitNotCompleted wraps a cause such as ErrNotFound
 	case writeSketchError(w, err):
+	case writeEcgError(w, err):
 	case errors.Is(err, domain.ErrUnknownIcd10):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "unknown_icd10", "Kode ICD-10 tidak ada dalam katalog.", map[string]string{"code": "not in the catalog"})
 	case errors.Is(err, domain.ErrNotFound):

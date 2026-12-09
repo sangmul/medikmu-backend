@@ -34,7 +34,7 @@ type clinicalStack struct {
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
-// exercises the connections production runs with. files is the files module (sketch images); nil leaves sketches
+// exercises the connections production runs with. files is the files module (sketch images, ECG device files); nil leaves sketches
 // unavailable (503 files_unavailable). appointmentOpts lets tests inject a clock.
 func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservice.Service, appointmentOpts ...appointmentsservice.Option) clinicalStack {
 	extras := &visitExtras{}
@@ -44,13 +44,17 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	recordsStore := recordsstore.New(pool)
 	recordOpts := []recordsservice.Option{recordsservice.WithDoctors(recordsDoctors{doctors}), recordsservice.WithVisitLinks(recordsLinks{recordsStore})}
 	if files != nil {
-		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}))
+		recordOpts = append(recordOpts, recordsservice.WithSketchFiles(recordsFiles{files}), recordsservice.WithEcgFiles(recordsEcgFiles{recordsFiles{files}}))
 	}
 	records := recordsservice.New(recordsStore, rec, recordsVisits{sch.appointments}, recordsPatients{patients}, recordOpts...)
 	if files != nil {
 		// Who may download the image of a sketch is the records module's decision (doctors of the sketch's facility).
 		files.RegisterAuthorizer(sketchAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
 			return records.CanReadSketchFile(ctx, who, f.AttachedToID)
+		})
+		// The device printout of an ECG: doctors of the recording's facility.
+		files.RegisterAuthorizer(ecgAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
+			return records.CanReadEcgFile(ctx, who, f.AttachedToID)
 		})
 	}
 	extras.records = records
@@ -202,6 +206,25 @@ func (f recordsFiles) URL(ctx context.Context, facilityID, userID, role, fileID 
 		return "", time.Time{}, err
 	}
 	return d.URL, d.ExpiresAt, nil
+}
+
+// ecgAttachedType is the files module's attached_to_type of an ECG device file (uploaded as a medical_document).
+const ecgAttachedType = "ecg"
+
+// recordsEcgFiles adapts the files service to the records module's EcgFiles port: the same checks as for sketch images,
+// bound to a different kind of resource.
+type recordsEcgFiles struct{ recordsFiles }
+
+var _ recordsdomain.EcgFiles = recordsEcgFiles{}
+
+func (f recordsEcgFiles) Attach(ctx context.Context, userID, fileID, ecgID string) error {
+	if err := f.svc.Attach(ctx, userID, fileID, ecgAttachedType, ecgID); err != nil {
+		if notFound(err) {
+			return recordsdomain.ErrNotFound
+		}
+		return err
+	}
+	return nil
 }
 
 // recordsLinks answers VisitLinks for the part this module owns: the sketches of a visit. Prescriptions and lab orders

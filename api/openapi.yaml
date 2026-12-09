@@ -4058,6 +4058,270 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/ecg:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: createEcg
+      summary: Record an ECG (measures, interpretation, optional device file)
+      description: |
+        Role doctor only. `recorded_at` defaults to now and may be at most 5 minutes ahead of the server clock. `visit_id` is
+        optional and must belong to the patient. `source_file_id` is a device printout uploaded first with `POST /files`
+        (purpose `medical_document`, PDF, PNG or JPEG); it must be the caller's own ready, unused file. Creating the
+        recording claims it (one file, one recording) and only doctors of this facility can then download it. Every file
+        problem is the same 422 on `source_file_id`. The web draws the waveform from the five measures; raw samples are not stored.
+        `source_file_url` is a short-lived signed URL. The JSON is `Cache-Control: no-store`. Audited as `ecg.create`
+        (ids only, never measures or the interpretation).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EcgCreate" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ecg" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility, or the visit belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `invalid_request` (details such as `{"rate_bpm":"must be 20 to 300","inverted_t_leads[0]":"unknown lead"}`).
+            Ranges: rate 20-300, PR 50-400, QRS 40-250, QTc 250-700 (whole numbers), rhythm 1-40 characters, interpretation at most 2000.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`files_unavailable`: a `source_file_id` was sent but the files module is not configured"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: listPatientEcg
+      summary: A patient's ECG recordings, newest first
+      description: |
+        Role doctor (any doctor of the facility). Newest `recorded_at` first. The client computes "change against the previous
+        recording" from the next item. Audited as `ecg.read`.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of recordings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EcgPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (bad limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /ecg/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getEcg
+      summary: One ECG recording
+      description: Role doctor (any doctor of the facility). Audited as `ecg.read`.
+      responses:
+        "200":
+          description: The recording
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ecg" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    patch:
+      tags: [records]
+      operationId: updateEcg
+      summary: Change the interpretation
+      description: |
+        Role doctor. Only `interpretation` can change. It stays possible after the review: the review and its reviewer are kept,
+        and the change is audited as `ecg.update` (with whether the recording was reviewed).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EcgPatch" }
+      responses:
+        "200":
+          description: The updated recording
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ecg" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (`interpretation` missing or over 2000 characters)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /ecg/{id}/review:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: reviewEcg
+      summary: Mark an ECG as reviewed (once)
+      description: |
+        Role doctor: any doctor of the facility, not only the one who recorded it. Single shot: the first review wins (one guarded
+        UPDATE, also under concurrency) and a second one is 409. Audited as `ecg.review`. The body is `{}` (or empty).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        "200":
+          description: The reviewed recording
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ecg" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`already_reviewed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/trends:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [records]
+      operationId: getPatientTrend
+      summary: A chart series (blood pressure, weight, HbA1c, eye pressure, ...)
+      description: |
+        Roles doctor (every metric) and nurse (the vitals metrics only; `lab:*` and `iop` are 403). Computed on every request
+        from stored data, nothing is cached; points are oldest first, one per visit or result, and a reading a visit lacks
+        adds no point to that line only. `from` and `to` are facility-local days (inclusive), default the last 12 months;
+        `limit` keeps the newest points. A lab series whose results use more than one unit is refused (422 `unit_mismatch`);
+        `hba1c` is `%` with target 7.0. Lab metrics answer an empty series until the labs module is connected. Audited as
+        `record.trend_read` (the metric name only).
+      parameters:
+        - name: metric
+          in: query
+          required: true
+          description: "`bp`, `weight`, `height`, `temp`, `hr`, `spo2` (visit vitals), `lab:<analyte_code>` such as `lab:hba1c`, or `iop` (from `eye_exam` entries)"
+          schema: { type: string, example: "bp" }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 24 } }
+      responses:
+        "200":
+          description: The series
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trend" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`unknown_metric`, `unit_mismatch`, or `invalid_request` (metric missing, bad from, to or limit)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/specialty-data:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [records]
+      operationId: createSpecialtyData
+      summary: Append a structured specialty panel (lesion map, eye exam, mental status, ...)
+      description: |
+        Role doctor only. Entries are append-only and immutable (the database refuses UPDATE and DELETE): a change is a new
+        entry, and the newest entry of a kind is the current one. `kind` selects the schema of `data`, validated on the server
+        (unknown fields are refused, so what is stored is what is specified). The kind is not tied to the doctor's specialty.
+        `visit_id` is optional and must belong to the patient. `photo_file_ids` of a lesion map are only checked for shape
+        (the photo timeline is a follow-up). Audited as `specialty_data.create` (ids and the kind; never the content).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SpecialtyCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpecialtyEntry" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility, or the visit belongs to another patient (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `invalid_request` (details such as `{"kind":"unknown kind","data.lesions[0].severity":"must be mild, moderate or severe"}`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [records]
+      operationId: listSpecialtyData
+      summary: A patient's entries of one kind, newest first
+      description: Role doctor (any doctor of the facility). The first item is the current panel. Audited as `specialty_data.read` (the kind and a count).
+      parameters:
+        - { name: kind, in: query, required: true, schema: { $ref: "#/components/schemas/SpecialtyKind" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SpecialtyEntryPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (kind missing or unknown, bad limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 components:
   securitySchemes:
     bearerAuth:
@@ -5790,4 +6054,350 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/OdontogramRevision" }
+        next_cursor: { type: string, nullable: true }
+    EcgLead:
+      type: string
+      enum: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]
+    EcgCreate:
+      type: object
+      required: [rate_bpm, pr_ms, qrs_ms, qtc_ms, rhythm]
+      properties:
+        visit_id: { type: string, format: uuid, nullable: true }
+        recorded_at: { type: string, format: date-time, description: "Defaults to now; at most 5 minutes in the future" }
+        rate_bpm: { type: integer, minimum: 20, maximum: 300 }
+        pr_ms: { type: integer, minimum: 50, maximum: 400 }
+        qrs_ms: { type: integer, minimum: 40, maximum: 250 }
+        qtc_ms: { type: integer, minimum: 250, maximum: 700 }
+        rhythm: { type: string, minLength: 1, maxLength: 40 }
+        inverted_t_leads:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/EcgLead" }
+        interpretation: { type: string, maxLength: 2000 }
+        source_file_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: "A completed `medical_document` upload of the caller (PDF, PNG or JPEG)"
+    Ecg:
+      type: object
+      required: [id, patient_id, visit_id, recorded_at, rate_bpm, pr_ms, qrs_ms, qtc_ms, rhythm, inverted_t_leads, interpretation, reviewed, reviewed_by, reviewed_at, source_file_url, created_by]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        recorded_at: { type: string, format: date-time }
+        rate_bpm: { type: integer }
+        pr_ms: { type: integer }
+        qrs_ms: { type: integer }
+        qtc_ms: { type: integer }
+        rhythm: { type: string }
+        inverted_t_leads:
+          type: array
+          items: { $ref: "#/components/schemas/EcgLead" }
+        interpretation: { type: string }
+        reviewed: { type: boolean }
+        reviewed_by:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/VitalsPerson"
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        source_file_url: { type: string, nullable: true, description: "Signed, short-lived URL of the device file; fetch a fresh one with GET" }
+        created_by: { $ref: "#/components/schemas/VitalsPerson" }
+    EcgPatch:
+      type: object
+      required: [interpretation]
+      properties:
+        interpretation: { type: string, maxLength: 2000 }
+    EcgPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Ecg" }
+        next_cursor: { type: string, nullable: true }
+    TrendPoint:
+      type: object
+      required: [date, value]
+      properties:
+        date: { type: string, format: date, description: "Facility-local day" }
+        value: { type: number }
+    TrendSeries:
+      type: object
+      required: [name, points]
+      properties:
+        name: { type: string }
+        points:
+          type: array
+          description: Oldest first
+          items: { $ref: "#/components/schemas/TrendPoint" }
+    TrendReference:
+      type: object
+      required: [label, value]
+      properties:
+        label: { type: string }
+        value: { type: number }
+        series: { type: string, description: "The line the threshold belongs to; absent when it applies to the whole chart" }
+    Trend:
+      type: object
+      required: [metric, unit, reference, series]
+      properties:
+        metric: { type: string }
+        unit: { type: string }
+        reference:
+          type: array
+          items: { $ref: "#/components/schemas/TrendReference" }
+        series:
+          type: array
+          items: { $ref: "#/components/schemas/TrendSeries" }
+    SpecialtyKind:
+      type: string
+      enum: [lesion_map, eye_exam, tests_ordered, mental_status, safety_plan, risk_scores, care_plan, treatment_plan]
+    LesionMapData:
+      type: object
+      additionalProperties: false
+      required: [lesions]
+      properties:
+        lesions:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [n, site, type, count, severity]
+            properties:
+              n: { type: integer, minimum: 1, maximum: 50 }
+              site: { type: string, minLength: 1, maxLength: 80 }
+              type: { type: string, minLength: 1, maxLength: 120 }
+              count: { type: integer, minimum: 0, maximum: 1000 }
+              severity: { type: string, enum: [mild, moderate, severe] }
+        iga_score: { type: integer, minimum: 0, maximum: 4 }
+        total_count: { type: integer, minimum: 0, maximum: 10000 }
+        photo_file_ids:
+          type: array
+          maxItems: 20
+          items: { type: string, format: uuid }
+    EyeMeasures:
+      type: object
+      additionalProperties: false
+      properties:
+        va_without: { type: string, maxLength: 20 }
+        va_with: { type: string, maxLength: 20 }
+        pinhole: { type: string, maxLength: 20 }
+        iop_mmhg: { type: number, minimum: 0, maximum: 80 }
+        cup_disc: { type: number, minimum: 0, maximum: 1 }
+    EyeExamData:
+      type: object
+      additionalProperties: false
+      description: At least one eye (`od` right, `os` left)
+      minProperties: 1
+      properties:
+        od: { $ref: "#/components/schemas/EyeMeasures" }
+        os: { $ref: "#/components/schemas/EyeMeasures" }
+    TestsOrderedData:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, status]
+            properties:
+              title: { type: string, minLength: 1, maxLength: 120 }
+              sub: { type: string, maxLength: 120 }
+              status: { type: string, enum: [ordered, scheduled, done] }
+    MentalStatusData:
+      type: object
+      additionalProperties: false
+      required: [areas]
+      properties:
+        areas:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [area, finding]
+            properties:
+              area: { type: string, minLength: 1, maxLength: 60 }
+              finding: { type: string, minLength: 1, maxLength: 300 }
+        phq9: { type: integer, minimum: 0, maximum: 27 }
+        gad7: { type: integer, minimum: 0, maximum: 21 }
+    SafetyPlanData:
+      type: object
+      additionalProperties: false
+      required: [risk_level]
+      properties:
+        risk_level: { type: string, enum: [low, moderate, high] }
+        updated_on: { type: string, format: date }
+        emergency_contacts:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, phone]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 100 }
+              phone: { type: string, pattern: '^\+?[0-9][0-9 ()-]{5,19}$' }
+        crisis_line: { type: string, maxLength: 60 }
+    RiskScoresData:
+      type: object
+      additionalProperties: false
+      description: At least one score
+      minProperties: 1
+      properties:
+        heart_risk_10y_pct: { type: number, minimum: 0, maximum: 100 }
+        echo_ef_pct: { type: number, minimum: 0, maximum: 100 }
+        echo_on: { type: string, format: date }
+    CarePlanData:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [title, status]
+            properties:
+              title: { type: string, minLength: 1, maxLength: 120 }
+              last_done_on: { type: string, format: date }
+              status: { type: string, enum: [ok, due, do_today, order] }
+    TreatmentPlanData:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [tooth, treatment, visit_label, cost_idr]
+            properties:
+              tooth: { type: string, minLength: 1, maxLength: 10, description: "FDI number or `All`" }
+              treatment: { type: string, minLength: 1, maxLength: 200 }
+              visit_label: { type: string, minLength: 1, maxLength: 40 }
+              cost_idr: { type: integer, minimum: 0, maximum: 1000000000, description: "Integer rupiah" }
+    SpecialtyCreateLesionMap:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [lesion_map] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/LesionMapData" }
+    SpecialtyCreateEyeExam:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [eye_exam] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/EyeExamData" }
+    SpecialtyCreateTestsOrdered:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [tests_ordered] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/TestsOrderedData" }
+    SpecialtyCreateMentalStatus:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [mental_status] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/MentalStatusData" }
+    SpecialtyCreateSafetyPlan:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [safety_plan] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/SafetyPlanData" }
+    SpecialtyCreateRiskScores:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [risk_scores] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/RiskScoresData" }
+    SpecialtyCreateCarePlan:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [care_plan] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/CarePlanData" }
+    SpecialtyCreateTreatmentPlan:
+      type: object
+      required: [kind, data]
+      properties:
+        kind: { type: string, enum: [treatment_plan] }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data: { $ref: "#/components/schemas/TreatmentPlanData" }
+    SpecialtyCreate:
+      description: One request body per `kind`; `kind` selects the schema of `data`.
+      oneOf:
+        - $ref: "#/components/schemas/SpecialtyCreateLesionMap"
+        - $ref: "#/components/schemas/SpecialtyCreateEyeExam"
+        - $ref: "#/components/schemas/SpecialtyCreateTestsOrdered"
+        - $ref: "#/components/schemas/SpecialtyCreateMentalStatus"
+        - $ref: "#/components/schemas/SpecialtyCreateSafetyPlan"
+        - $ref: "#/components/schemas/SpecialtyCreateRiskScores"
+        - $ref: "#/components/schemas/SpecialtyCreateCarePlan"
+        - $ref: "#/components/schemas/SpecialtyCreateTreatmentPlan"
+      discriminator:
+        propertyName: kind
+        mapping:
+          lesion_map: "#/components/schemas/SpecialtyCreateLesionMap"
+          eye_exam: "#/components/schemas/SpecialtyCreateEyeExam"
+          tests_ordered: "#/components/schemas/SpecialtyCreateTestsOrdered"
+          mental_status: "#/components/schemas/SpecialtyCreateMentalStatus"
+          safety_plan: "#/components/schemas/SpecialtyCreateSafetyPlan"
+          risk_scores: "#/components/schemas/SpecialtyCreateRiskScores"
+          care_plan: "#/components/schemas/SpecialtyCreateCarePlan"
+          treatment_plan: "#/components/schemas/SpecialtyCreateTreatmentPlan"
+    SpecialtyEntry:
+      type: object
+      required: [id, patient_id, kind, visit_id, data, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/SpecialtyKind" }
+        visit_id: { type: string, format: uuid, nullable: true }
+        data:
+          description: The stored document; its schema follows `kind`
+          oneOf:
+            - $ref: "#/components/schemas/LesionMapData"
+            - $ref: "#/components/schemas/EyeExamData"
+            - $ref: "#/components/schemas/TestsOrderedData"
+            - $ref: "#/components/schemas/MentalStatusData"
+            - $ref: "#/components/schemas/SafetyPlanData"
+            - $ref: "#/components/schemas/RiskScoresData"
+            - $ref: "#/components/schemas/CarePlanData"
+            - $ref: "#/components/schemas/TreatmentPlanData"
+        created_by: { $ref: "#/components/schemas/VitalsPerson" }
+        created_at: { type: string, format: date-time }
+    SpecialtyEntryPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SpecialtyEntry" }
         next_cursor: { type: string, nullable: true }

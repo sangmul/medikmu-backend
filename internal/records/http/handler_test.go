@@ -37,6 +37,7 @@ type env struct {
 	audit     *audit.Memory
 	visits    *recordstest.Visits
 	files     *recordstest.Files
+	labs      *recordstest.Labs
 }
 
 func newEnv(t *testing.T) *env {
@@ -58,9 +59,10 @@ func newEnv(t *testing.T) *env {
 	visits.Add(facB, domain.VisitRef{ID: visBob, PatientID: patBob, Status: "in_room", Date: "2026-12-01"})
 	au := &audit.Memory{}
 	files := recordstest.NewFiles()
-	svc := service.New(st, au, visits, patients, service.WithDoctors(recordstest.NewDoctors()), service.WithSketchFiles(files), service.WithClock(func() time.Time { return time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC) }))
+	labs := &recordstest.Labs{}
+	svc := service.New(st, au, visits, patients, service.WithDoctors(recordstest.NewDoctors()), service.WithSketchFiles(files), service.WithEcgFiles(files), service.WithLabSeries(labs), service.WithClock(func() time.Time { return time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC) }))
 	h := recordshttp.New(svc, auth.VerifyAccessToken)
-	return &env{srv: httpx.NewRouter(config.Config{}, h.Mount), authStore: as, auth: auth, store: st, audit: au, visits: visits, files: files}
+	return &env{srv: httpx.NewRouter(config.Config{}, h.Mount), authStore: as, auth: auth, store: st, audit: au, visits: visits, files: files, labs: labs}
 }
 
 func (e *env) login(t *testing.T, email, facility, role, name string) string {

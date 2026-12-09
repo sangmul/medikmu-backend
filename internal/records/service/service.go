@@ -25,6 +25,8 @@ type Store interface {
 	domain.NotesStore
 	domain.SketchStore
 	domain.OdontogramStore
+	domain.EcgStore
+	domain.SpecialtyStore
 }
 
 // Service holds the records use cases.
@@ -36,6 +38,8 @@ type Service struct {
 	doctors  domain.Doctors
 	links    domain.VisitLinks
 	files    domain.SketchFiles
+	ecgFiles domain.EcgFiles
+	labs     domain.LabSeries
 	now      func() time.Time
 }
 
