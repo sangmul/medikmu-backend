@@ -7,7 +7,7 @@ and the ICD-10 catalog. Later issues extend the same module instead of adding ne
 |---|---|---|
 | #17 notes and chart summary | notes and addenda, the aggregated chart read | new `domain/notes.go`, `service/notes.go`, `store/notes.go`, new routes in `http`; the summary calls `VitalsForVisits`, `ListDiagnoses` and `PatientVitals` of the same service |
 | #18 sketches | sketch records | same layout; files go through a consumer-side port like `Visits` |
-| #19 ECG | ECG records | same layout |
+| #19 ECG, trends, specialty data | ECG records, chart series, specialty entries | same layout (`domain/ecg.go`, `trends.go`, `specialty.go`; `service/ecg.go`, `trends.go`, `specialty.go`; `store/ecg.go`; `http/ecg.go`) |
 | #30 patient-app reads (`/me/...`) | `...ForSelf` service methods | follow `docs/api-conventions.md` (separate method, relationship check, audit, isolation test); never reuse the facility-scoped methods |
 
 Conventions to keep: the service owns role checks, facility scoping and audit rows (`Service.record`, ids only);
@@ -131,3 +131,37 @@ Decisions taken for the open questions of #18:
 - **VisitLinks**: `recordsLinks` in `cmd/api/records.go` implements `domain.VisitLinks` for `sketch_ids` (reads `SketchIDsForVisit` of the
   records store; wiring test `cmd/api/sketches_wiring_test.go`). Prescriptions and lab orders join in the same adapter later.
 - **No files module wired** (`newClinicalStack(..., files=nil)`): sketch endpoints answer 503 `files_unavailable`; the odontogram works.
+
+## ECG, trends and specialty data (#19)
+
+Files: `domain/ecg.go`, `domain/trends.go`, `domain/specialty.go`, `service/ecg.go`, `service/trends.go`, `service/specialty.go`, `store/ecg.go`
+(ECG and specialty entries), `http/ecg.go` (all eight endpoints), fakes in `recordstest/ecg.go`. Migration `000024_records_ecg_specialty`
+(`ecg_recordings`, `specialty_entries`). The `Store` got two more ports (`EcgStore`, `SpecialtyStore`); `Service` got two optional ports
+(`EcgFiles`, `LabSeries`). Nothing else was restructured. Doctors only everywhere, except `GET /patients/{id}/trends` (nurse: vitals metrics).
+
+Decisions taken for the open questions of #19:
+
+- **Raw samples**: not stored; only measures plus an optional device file (`source_file_id`).
+- **Who reviews**: any doctor of the facility. Review is one guarded `UPDATE ... WHERE reviewed_at IS NULL` (no transaction): of N simultaneous
+  reviews exactly one wins, the rest are 409 `already_reviewed`. A CHECK keeps `reviewed_by` and `reviewed_at` together. `PATCH` of the
+  interpretation stays possible after the review (flag and reviewer kept) and writes `ecg.update` with `reviewed: true`.
+- **ECG device file**: the files module has no ECG purpose, so the printout is a `medical_document` upload (PDF, PNG or JPEG, audited downloads),
+  claimed with `attached_to_type = 'ecg'` through the consumer-side port `domain.EcgFiles` (adapter `recordsEcgFiles` in `cmd/api/records.go`);
+  main registers `records.CanReadEcgFile` as the files Authorizer for type `ecg` (a doctor of the recording's facility). Same insert-then-claim
+  order as sketches; a lost race discards the row. Every file problem is one 422 on `source_file_id`. No files module wired: a recording
+  without a file still works, one naming a file is 503 `files_unavailable`. `label` of the issue example is omitted (clients format `recorded_at`).
+- **`recorded_at`** defaults to now and may be at most 5 minutes ahead; stored to the microsecond so keyset paging is stable.
+- **Specialty data**: one table, `kind` + `data jsonb`, append-only (trigger refuses UPDATE and DELETE), newest entry is current. The contract is
+  `domain.specialtyKinds` (hand written validators, error keys like `data.lesions[0].severity`); the OpenAPI document repeats it as a `oneOf` per
+  kind. Unknown fields are refused. Choices where the issue gave only an example: `tests_ordered.status` is `ordered|scheduled|done`,
+  `safety_plan.risk_level` is `low|moderate|high`, `iga_score` 0-4, PHQ-9 0-27, GAD-7 0-21, `cost_idr` 0 to 1e9 integer rupiah, at most 32 KB and
+  at most 50 list items. `photo_file_ids` are only checked for shape (no attach, no URL) until the photo timeline kind exists. Audit rows carry
+  the kind and ids, never the content. A GP may record any kind.
+- **Trends**: nothing is stored or cached. Vitals come from `PatientVitals`, eye pressure from the newest `eye_exam` entries (read with one day of
+  slack each side, then cut by facility-local day through `Visits.LocalDate`; at most the newest 100 exams are scanned), labs from the optional
+  port `domain.LabSeries` (`LabResults`). Each line of a chart is built on its own, so a missing systolic does not drop the diastolic. A lab
+  series with more than one unit is `422 unit_mismatch` (hba1c is fixed to `%`, target 7.0; other analytes take the unit of their results).
+  Without a labs port `lab:*` answers an empty series: the labs module (#20) implements `LabSeries` and passes `service.WithLabSeries`.
+  An unknown metric is `422 unknown_metric`; a nurse asking `lab:*` or `iop` is 403. Defaults: last 12 months, 24 points, at most 200.
+  Temperature unit is the string `°C`.
+- **Audit**: `ecg.create|read|update|review`, `specialty_data.create|read`, `record.trend_read` (metric name only). Lists audit once per request.

@@ -30,6 +30,8 @@ type Store struct {
 	sketches  map[key]*sketchRow
 	odonto    map[key][]domain.OdontogramRevision // patient -> revisions, oldest first
 	odontoCur map[key][]map[string]domain.Tooth   // patient -> teeth per revision
+	ecgs      map[key]*domain.Ecg
+	specialty []*specialtyRow
 	// VisitDates maps a visit to its facility-local date, filled by tests (default "2026-12-01").
 	VisitDates map[string]string
 }
@@ -275,6 +277,8 @@ type Visits struct {
 	visits map[string]Visit
 	// Today is the facility-local day returned by LocalDate.
 	Today string
+	// DayOf, when set, maps an instant to its local day instead of Today (time zone tests).
+	DayOf func(time.Time) string
 	// CompleteErr, when set, is returned by Complete (the visit stays as it is).
 	CompleteErr error
 	// Completed lists the visits Complete moved to done, in order.
@@ -308,8 +312,13 @@ func (v *Visits) Visit(_ context.Context, facilityID, id string) (domain.VisitRe
 	return x.VisitRef, nil
 }
 
-// LocalDate returns Today.
-func (v *Visits) LocalDate(context.Context, string, time.Time) (string, error) { return v.Today, nil }
+// LocalDate returns DayOf(t) when set, else Today.
+func (v *Visits) LocalDate(_ context.Context, _ string, t time.Time) (string, error) {
+	if v.DayOf != nil {
+		return v.DayOf(t), nil
+	}
+	return v.Today, nil
+}
 
 // Patients is a fake domain.Patients.
 type Patients struct {
