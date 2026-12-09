@@ -146,6 +146,7 @@ func run() error {
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
+	go expireAppointmentRequests(ctx, appointmentsSvc)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
 		familyhttp.New(familySvc, authSvc.VerifyAccessToken).Mount,
@@ -171,6 +172,9 @@ func run() error {
 	// Visits, queue board and call settings are the same service; vitals and lab counts plug in with WithVisitExtras
 	// once the records and labs modules exist.
 	mounts = append(mounts, appointmentshttp.NewVisits(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Requests to confirm (#15). The patient app creates them with appointmentsSvc.CreateRequest (#27); the parent
+	// push on approve, decline and expiry plugs in with appointmentsservice.WithRequestNotifier once it is built.
+	mounts = append(mounts, appointmentshttp.NewRequests(appointmentsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

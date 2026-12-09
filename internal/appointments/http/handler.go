@@ -356,6 +356,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &invalid):
 		httpx.ErrorDetails(w, http.StatusConflict, "invalid_transition", "Status kunjungan tidak dapat diubah dari kondisi saat ini.",
 			map[string]string{"from": invalid.From, "to": invalid.To})
+	case errors.Is(err, domain.ErrRequestResolved):
+		httpx.Error(w, http.StatusConflict, "request_resolved", "Permintaan sudah disetujui, ditolak atau kedaluwarsa.")
+	case errors.Is(err, domain.ErrDoctorRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "doctor_required", "Pilih dokter untuk permintaan ini.")
 	case errors.Is(err, domain.ErrPatientRequired):
 		httpx.Error(w, http.StatusUnprocessableEntity, "patient_required", "Pasien harus didaftarkan dan dipilih sebelum check-in.")
 	case errors.As(err, &ve):

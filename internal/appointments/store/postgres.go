@@ -120,23 +120,8 @@ func (s *Postgres) Doctor(ctx context.Context, facilityID, doctorID string) (dom
 // Create inserts the appointment and its first event in one transaction. The insert itself checks that the doctor is
 // a doctor member of the facility and that the patient belongs to it and is not archived.
 func (s *Postgres) Create(ctx context.Context, a domain.Appointment, actorID string) (domain.Appointment, error) {
-	if !uuidRe.MatchString(a.Doctor.ID) {
-		return domain.Appointment{}, domain.ErrDoctorNotFound
-	}
-	var patientID *string
-	if a.Patient != nil {
-		if !uuidRe.MatchString(a.Patient.ID) {
-			return domain.Appointment{}, domain.ErrPatientNotFound
-		}
-		patientID = nullable(a.Patient.ID)
-	}
-	var requested []byte
-	if a.RequestedPatient != nil {
-		b, err := json.Marshal(a.RequestedPatient)
-		if err != nil {
-			return domain.Appointment{}, fmt.Errorf("encode requested patient: %w", err)
-		}
-		requested = b
+	if err := validateIDs(a); err != nil {
+		return domain.Appointment{}, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -144,30 +129,12 @@ func (s *Postgres) Create(ctx context.Context, a domain.Appointment, actorID str
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var id string
-	err = tx.QueryRow(ctx, `
-		INSERT INTO appointments (facility_id, doctor_user_id, patient_id, requested_patient, booked_by_user_id, family_member_id,
-			starts_at, minutes, kind, visit_type, reason, note, room, booking_code, source, reminder_requested, created_by)
-		SELECT $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
-		WHERE EXISTS (SELECT 1 FROM memberships WHERE facility_id = $1 AND role = 'doctor' AND user_id = $2)
-		  AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM patients WHERE id = $3 AND facility_id = $1 AND archived_at IS NULL))
-		RETURNING id::text`,
-		a.FacilityID, a.Doctor.ID, patientID, requested, nullable(a.BookedByUserID), nullable(a.FamilyMemberID),
-		a.StartsAt, a.Minutes, a.Kind, a.VisitType, a.Reason, a.Note, nullable(a.Room), nullable(a.BookingCode), a.Source,
-		a.ReminderRequested, nullable(actorID)).Scan(&id)
+	id, err := insertAppointment(ctx, tx, a, actorID)
 	// The follow-up lookups below use the pool: release this transaction's connection first, or concurrent
 	// conflicts each hold one connection while waiting for a second and a small pool deadlocks.
-	if errors.Is(err, pgx.ErrNoRows) {
-		_ = tx.Rollback(ctx)
-		return domain.Appointment{}, s.whyNotInserted(ctx, a)
-	}
 	if err != nil {
 		_ = tx.Rollback(ctx)
-		return domain.Appointment{}, s.mapWriteErr(ctx, err, "insert appointment", a.FacilityID, a.Doctor.ID, a.StartsAt, a.Minutes, "")
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO appointment_events (facility_id, appointment_id, status, at, actor_id)
-		VALUES ($1, $2, 'booked', now(), $3)`, a.FacilityID, id, nullable(actorID)); err != nil {
-		return domain.Appointment{}, fmt.Errorf("insert appointment event: %w", err)
+		return domain.Appointment{}, s.mapInsertErr(ctx, err, a)
 	}
 	created, err := scan(tx.QueryRow(ctx, selectCols+` WHERE a.facility_id = $1 AND a.id = $2`, a.FacilityID, id))
 	if err != nil {
@@ -177,6 +144,61 @@ func (s *Postgres) Create(ctx context.Context, a domain.Appointment, actorID str
 		return domain.Appointment{}, fmt.Errorf("commit: %w", err)
 	}
 	return created, nil
+}
+
+func validateIDs(a domain.Appointment) error {
+	if !uuidRe.MatchString(a.Doctor.ID) {
+		return domain.ErrDoctorNotFound
+	}
+	if a.Patient != nil && !uuidRe.MatchString(a.Patient.ID) {
+		return domain.ErrPatientNotFound
+	}
+	return nil
+}
+
+// insertAppointment inserts the row and its first event on tx and returns the new id. It returns the raw error
+// (pgx.ErrNoRows when a guard refused, or a pg error) so the caller can end the transaction before mapping it:
+// mapping uses the pool.
+func insertAppointment(ctx context.Context, tx pgx.Tx, a domain.Appointment, actorID string) (string, error) {
+	var patientID *string
+	if a.Patient != nil {
+		patientID = nullable(a.Patient.ID)
+	}
+	var requested []byte
+	if a.RequestedPatient != nil {
+		b, err := json.Marshal(a.RequestedPatient)
+		if err != nil {
+			return "", fmt.Errorf("encode requested patient: %w", err)
+		}
+		requested = b
+	}
+	var id string
+	err := tx.QueryRow(ctx, `
+		INSERT INTO appointments (facility_id, doctor_user_id, patient_id, requested_patient, booked_by_user_id, family_member_id,
+			starts_at, minutes, kind, visit_type, reason, note, room, booking_code, source, reminder_requested, created_by)
+		SELECT $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+		WHERE EXISTS (SELECT 1 FROM memberships WHERE facility_id = $1 AND role = 'doctor' AND user_id = $2)
+		  AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM patients WHERE id = $3 AND facility_id = $1 AND archived_at IS NULL))
+		RETURNING id::text`,
+		a.FacilityID, a.Doctor.ID, patientID, requested, nullable(a.BookedByUserID), nullable(a.FamilyMemberID),
+		a.StartsAt, a.Minutes, a.Kind, a.VisitType, a.Reason, a.Note, nullable(a.Room), nullable(a.BookingCode), a.Source,
+		a.ReminderRequested, nullable(actorID)).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO appointment_events (facility_id, appointment_id, status, at, actor_id)
+		VALUES ($1, $2, 'booked', now(), $3)`, a.FacilityID, id, nullable(actorID)); err != nil {
+		return "", fmt.Errorf("insert appointment event: %w", err)
+	}
+	return id, nil
+}
+
+// mapInsertErr maps the error of insertAppointment to a domain error. Call it with no transaction open.
+func (s *Postgres) mapInsertErr(ctx context.Context, err error, a domain.Appointment) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.whyNotInserted(ctx, a)
+	}
+	return s.mapWriteErr(ctx, err, "insert appointment", a.FacilityID, a.Doctor.ID, a.StartsAt, a.Minutes, "")
 }
 
 // whyNotInserted tells which guard of the insert refused: the doctor or the patient.

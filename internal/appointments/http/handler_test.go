@@ -37,6 +37,7 @@ type env struct {
 	store     *appointmentstest.MemStore
 	sched     *appointmentstest.Schedule
 	audit     *audit.Memory
+	svc       *service.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -56,7 +57,8 @@ func newEnv(t *testing.T) *env {
 	st.AddPatient(facB, domain.PatientRef{ID: patBob, FullName: "Bob", MRN: "RM-000001", BirthDate: time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), Sex: "M"})
 	svc := service.New(st, au, service.WithSchedule(sc), service.WithClock(func() time.Time { return clock }))
 	h := appointmentshttp.New(svc, auth.VerifyAccessToken, appointmentshttp.WithIdempotency(idempotency.NewMemory()))
-	return &env{srv: httpx.NewRouter(config.Config{}, h.Mount), authStore: as, auth: auth, store: st, sched: sc, audit: au}
+	rh := appointmentshttp.NewRequests(svc, auth.VerifyAccessToken)
+	return &env{srv: httpx.NewRouter(config.Config{}, h.Mount, rh.Mount), authStore: as, auth: auth, store: st, sched: sc, audit: au, svc: svc}
 }
 
 // login registers a user who is a member of facility with role (a doctor of the store when role is doctor) and returns

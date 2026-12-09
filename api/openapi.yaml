@@ -29,6 +29,7 @@ tags:
   - name: doctors
   - name: appointments
   - name: visits
+  - name: appointment-requests
 paths:
   /auth/register:
     post:
@@ -2943,6 +2944,118 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointment-requests:
+    get:
+      tags: [appointment-requests]
+      operationId: listAppointmentRequests
+      summary: Requests to confirm (patient-app bookings that need approval)
+      description: |
+        Roles admin, doctor, nurse, staff (pharmacist and finance: 403). A doctor sees the requests addressed to them
+        and those addressed to nobody. Ordered oldest first (keyset on `created_at`, `id`). `pending_total` always
+        counts the pending requests of the whole facility, independent of the filter, the page and the doctor scope
+        (one `COUNT` query, never derived from the page). `contact_phone` is PII, returned to staff only. A request
+        is created by the patient app through `appointments/service.CreateRequest` (#27); pending requests expire
+        to `expired` when the preferred time has passed or after 7 days. Audited (`appointment_request.list`,
+        filters only).
+      parameters:
+        - { name: status, in: query, description: "Default `pending`", schema: { type: string, enum: [pending, approved, declined, expired, all], default: pending } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The requests
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentRequestPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: Bad status, limit or cursor (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointment-requests/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [appointment-requests]
+      operationId: approveAppointmentRequest
+      summary: "Accept a request (creates the appointment)"
+      description: |
+        Roles admin, nurse, staff, and doctor (a request addressed to another doctor is 404; a doctor cannot assign
+        the visit to a colleague: 403). The body may be omitted. `doctor_id` is required when the request has none
+        (a doctor caller defaults to themself); `starts_at` defaults to `preferred_starts_at`; `minutes` to 30;
+        `patient_id` links an existing patient, otherwise the appointment carries `requested_patient` and the patient
+        is registered at check-in. The status change and the appointment are one transaction: any failure leaves the
+        request pending. Of two simultaneous approvals exactly one succeeds, the other gets 409 `request_resolved`.
+        The appointment follows the booking rules of `POST /appointments` (past start, leave blocks, working hours
+        warn). Audited as `appointment_request.approve` and `appointment.create` (ids only).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentRequestApprove" }
+      responses:
+        "201":
+          description: Approved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentRequestApproved" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`), also an unknown doctor or patient
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`request_resolved` (already approved, declined or expired) or `slot_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`doctor_required`, `doctor_on_leave` or `invalid_request` (start in the past, bad minutes)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /appointment-requests/{id}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [appointment-requests]
+      operationId: declineAppointmentRequest
+      summary: Decline a request
+      description: |
+        Same roles and visibility as approve. `reason` is optional (at most 300 characters) and is shown to the
+        parent in the patient app; it is never written to the audit log. Audited as `appointment_request.decline`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentRequestDecline" }
+      responses:
+        "200":
+          description: Declined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentRequestDeclined" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: Already approved, declined or expired (`request_resolved`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: Reason too long (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
   /visits:
     get:
       tags: [visits]
@@ -4275,6 +4388,79 @@ components:
             properties:
               date: { type: string, format: date }
               count: { type: integer }
+    AppointmentRequest:
+      type: object
+      required: [id, status, requested_patient, doctor, preferred_starts_at, date, time, visit_type, reason, why_request,
+        contact_phone, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, declined, expired] }
+        requested_patient: { $ref: "#/components/schemas/RequestedPatient" }
+        doctor:
+          type: object
+          nullable: true
+          description: Null when the patient did not choose a doctor
+          allOf:
+            - $ref: "#/components/schemas/ApptPerson"
+        preferred_starts_at: { type: string, format: date-time }
+        date: { type: string, format: date, description: Local day in the facility time zone }
+        time: { type: string, example: "10:00" }
+        visit_type: { $ref: "#/components/schemas/ApptVisitType" }
+        reason: { type: string }
+        why_request: { type: string, enum: [outside_working_hours, new_patient, no_slot_chosen] }
+        contact_phone: { type: string, description: "PII, staff only" }
+        created_at: { type: string, format: date-time }
+    AppointmentRequestPage:
+      type: object
+      required: [data, next_cursor, pending_total]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AppointmentRequest" }
+        next_cursor: { type: string, nullable: true }
+        pending_total: { type: integer, description: Pending requests of the facility }
+    AppointmentRequestApprove:
+      type: object
+      properties:
+        doctor_id: { type: string, format: uuid, nullable: true }
+        starts_at: { type: string, format: date-time, nullable: true }
+        minutes: { type: integer, minimum: 10, maximum: 240, default: 30 }
+        patient_id: { type: string, format: uuid, nullable: true }
+    AppointmentRequestApproved:
+      type: object
+      required: [request, appointment, warnings]
+      properties:
+        request:
+          type: object
+          required: [id, status, resolved_at, appointment_id]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [approved] }
+            resolved_at: { type: string, format: date-time }
+            appointment_id: { type: string, format: uuid }
+        appointment:
+          type: object
+          required: [id, status, source, starts_at, booking_code]
+          properties:
+            id: { type: string, format: uuid }
+            status: { $ref: "#/components/schemas/ApptStatus" }
+            source: { type: string, enum: [request] }
+            starts_at: { type: string, format: date-time }
+            booking_code: { type: string, nullable: true }
+        warnings:
+          type: array
+          items: { type: string, enum: [outside_working_hours] }
+    AppointmentRequestDecline:
+      type: object
+      properties:
+        reason: { type: string, maxLength: 300, nullable: true }
+    AppointmentRequestDeclined:
+      type: object
+      required: [id, status, resolved_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [declined] }
+        resolved_at: { type: string, format: date-time }
     VisitStatusChange:
       type: object
       required: [status]

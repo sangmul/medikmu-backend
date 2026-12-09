@@ -1,7 +1,7 @@
 # Design: doctors, schedules, appointments and booking
 
 Status: **proposal**, section 6 decided (defaults in bold). Doctors (#11), schedule (#12) and the staff calendar (#13: `internal/appointments`,
-migration 000017) are implemented; booking from the patient app, requests and the status flow are not.
+migration 000017), visits (#14) and appointment requests (#15) are implemented; booking from the patient app (`/bookings`) is not.
 
 Decisions taken in #13: status values are snake_case on the wire (`in_room`, `back_from_lab`, `no_show`); `open` walk-in blocks are
 accepted by `POST /appointments` and never block booking; `reason` (200) and `note` (500) are separate fields; the overlap constraint
@@ -19,6 +19,22 @@ complete a visit, a doctor calling or completing a colleague's visit gets 403 (o
 (ETag/304) and, deliberately, renders the announcement with the patient's short name ("Salsabila N.") so no full name is on a public
 screen, which differs from the sample in the issue. It is not audited per poll. Check-in of a patient-app booking links the registered
 patient (`patient_id` in the body) atomically with the status change; the date window is the appointment day plus or minus one day.
+
+Decisions taken in #15 (appointment requests, migration 000019, in `internal/appointments`): a request is a row of `appointment_requests`
+(not an appointment with a pending status), so the calendar, the overlap constraint and the queue never see a request. Defaults applied to the
+issue's open questions: instant booking stays the default and requests are only for `outside_working_hours`, `new_patient` and `no_slot_chosen`;
+the decline reason is optional (300 characters), shown to the parent and never audited; staff cannot create a request on a caller's behalf (they
+use `POST /appointments`). `service.CreateRequest` is the entry point the patient app's `POST /bookings` (#27) calls; like `Book` it performs no
+role check, the caller authorizes the account. Approve is one transaction (the guarded `UPDATE ... WHERE status = 'pending'` takes the row lock,
+then the appointment insert with its first event, then the link): any failure (slot taken, leave, unknown patient) rolls the status back, and two
+simultaneous approvals give one 201 and one 409 `request_resolved`. The booking rules are those of `Book` (`prepareBook`): a start in the past is
+refused, leave blocks, working hours only warn. A new-patient request becomes an appointment of kind `new`. A doctor sees requests addressed to
+them or to nobody and can approve either, but cannot hand the visit to a colleague; a colleague's request is 404. `pending_total` is one `COUNT`
+of the facility's pending requests, independent of the doctor scope, the filter and the page. Requests expire (job every 10 minutes,
+`ExpireRequests`, the one deliberately cross-facility query) when the preferred time has passed or after 7 days; expiry is audited as
+`appointment_request.expire` with the system as actor. The parent is told through the optional `service.WithRequestNotifier` port (approve,
+decline, expire); no delivery exists yet. `contact_phone` is returned to staff only and kept out of the audit log; the requested-patient snapshot
+in responses omits the phone.
 
 ## 1. What the two apps expect
 

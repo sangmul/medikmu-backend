@@ -120,3 +120,22 @@ func purgeIdempotency(ctx context.Context, store idempotency.Store) {
 		}
 	}
 }
+
+// expireAppointmentRequests runs the request expiry job: pending requests whose preferred time has passed, or that are
+// older than seven days, become expired (and the parent is told through the service's notifier, when connected).
+func expireAppointmentRequests(ctx context.Context, svc *appointmentsservice.Service) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if n, err := svc.ExpireRequests(ctx); err != nil {
+				slog.Error("appointment request expiry failed", "error", err)
+			} else if n > 0 {
+				slog.Info("expired appointment requests", "count", n)
+			}
+		}
+	}
+}

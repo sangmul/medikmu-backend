@@ -38,7 +38,9 @@ type Service struct {
 	audit  audit.Recorder
 	sched  domain.Schedule    // nil: no leave, always within working hours
 	extras domain.VisitExtras // nil: no vitals and lab counts on the queue
-	now    func() time.Time
+	// notifier is nil: the parent is not pushed about resolved requests.
+	notifier domain.RequestNotifier
+	now      func() time.Time
 }
 
 // Option customises a Service.
@@ -94,8 +96,38 @@ type Result struct {
 // *domain.ValidationError, domain.ErrDoctorNotFound, domain.ErrPatientNotFound, *domain.DoctorOnLeaveError,
 // *domain.SlotTakenError.
 func (s *Service) Book(ctx context.Context, in BookInput) (Result, error) {
+	a, warnings, loc, err := s.prepareBook(ctx, in)
+	if err != nil {
+		return Result{}, err
+	}
+	created, err := s.insert(ctx, a, in.ActorID)
+	if err != nil {
+		return Result{}, err
+	}
+	return s.bookedResult(ctx, in, created, warnings, loc)
+}
+
+// bookedResult audits a created appointment and shapes the result.
+func (s *Service) bookedResult(ctx context.Context, in BookInput, created domain.Appointment, warnings []string, loc *time.Location) (Result, error) {
+	meta := map[string]any{"doctor_id": created.Doctor.ID, "kind": created.Kind, "source": created.Source,
+		"starts_at": created.StartsAt.UTC().Format(time.RFC3339)}
+	if created.Patient != nil {
+		meta["patient_id"] = created.Patient.ID
+	}
+	if err := s.record(ctx, in.FacilityID, in.ActorID, in.ActorRole, "appointment.create", created, meta); err != nil {
+		return Result{}, err
+	}
+	created.Date, created.Time = localDate(created.StartsAt, loc)
+	return Result{Appointment: created, Warnings: warnings}, nil
+}
+
+// prepareBook applies defaults, validates the input and every booking rule except the overlap, which the database
+// decides (leave, working hours, room, doctor membership), and returns the appointment to insert, the warnings and the
+// facility time zone. It writes nothing: Book inserts the result, approving a request inserts it inside the request's
+// own transaction.
+func (s *Service) prepareBook(ctx context.Context, in BookInput) (domain.Appointment, []string, *time.Location, error) {
 	if in.FacilityID == "" {
-		return Result{}, domain.ErrForbidden
+		return domain.Appointment{}, nil, nil, domain.ErrForbidden
 	}
 	if in.Kind == "" {
 		in.Kind = domain.KindInPerson
@@ -110,19 +142,19 @@ func (s *Service) Book(ctx context.Context, in BookInput) (Result, error) {
 	now := s.now()
 	fields := validateBook(in, now)
 	if len(fields) > 0 {
-		return Result{}, &domain.ValidationError{Fields: fields}
+		return domain.Appointment{}, nil, nil, &domain.ValidationError{Fields: fields}
 	}
 	loc, err := s.location(ctx, in.FacilityID)
 	if err != nil {
-		return Result{}, err
+		return domain.Appointment{}, nil, nil, err
 	}
 	doc, err := s.store.Doctor(ctx, in.FacilityID, in.DoctorID)
 	if err != nil {
-		return Result{}, err
+		return domain.Appointment{}, nil, nil, err
 	}
 	warnings, room, err := s.checkTime(ctx, in.FacilityID, doc.ID, in.StartsAt, in.Minutes, loc)
 	if err != nil {
-		return Result{}, err
+		return domain.Appointment{}, nil, nil, err
 	}
 
 	a := domain.Appointment{
@@ -141,27 +173,27 @@ func (s *Service) Book(ctx context.Context, in BookInput) (Result, error) {
 		r := *in.Requested
 		a.RequestedPatient = &r
 	}
-	created, err := s.insert(ctx, a, in.ActorID)
-	if err != nil {
-		return Result{}, err
-	}
-	meta := map[string]any{"doctor_id": created.Doctor.ID, "kind": created.Kind, "source": created.Source,
-		"starts_at": created.StartsAt.UTC().Format(time.RFC3339)}
-	if created.Patient != nil {
-		meta["patient_id"] = created.Patient.ID
-	}
-	if err := s.record(ctx, in.FacilityID, in.ActorID, in.ActorRole, "appointment.create", created, meta); err != nil {
-		return Result{}, err
-	}
-	created.Date, created.Time = localDate(created.StartsAt, loc)
-	return Result{Appointment: created, Warnings: warnings}, nil
+	return a, warnings, loc, nil
 }
 
 // insert stores the appointment, allocating a booking code for real visits. The code is AP- plus four random digits,
 // unique per facility; after repeated clashes (a busy facility) a fifth digit is added.
 func (s *Service) insert(ctx context.Context, a domain.Appointment, actorID string) (domain.Appointment, error) {
-	if a.Kind == domain.KindOpen {
-		return s.store.Create(ctx, a, actorID)
+	var created domain.Appointment
+	err := withBookingCode(a.Kind, func(code string) error {
+		a.BookingCode = code
+		var err error
+		created, err = s.store.Create(ctx, a, actorID)
+		return err
+	})
+	return created, err
+}
+
+// withBookingCode calls try with a fresh booking code until it does not fail with domain.ErrCodeTaken (open blocks have
+// no code: try runs once with ""). The caller's write must be all or nothing so a retry starts clean.
+func withBookingCode(kind string, try func(code string) error) error {
+	if kind == domain.KindOpen {
+		return try("")
 	}
 	for attempt := 0; attempt < 30; attempt++ {
 		digits := 4
@@ -170,15 +202,13 @@ func (s *Service) insert(ctx context.Context, a domain.Appointment, actorID stri
 		}
 		code, err := randomCode(digits)
 		if err != nil {
-			return domain.Appointment{}, err
+			return err
 		}
-		a.BookingCode = code
-		created, err := s.store.Create(ctx, a, actorID)
-		if err == nil || !errors.Is(err, domain.ErrCodeTaken) {
-			return created, err
+		if err := try(code); err == nil || !errors.Is(err, domain.ErrCodeTaken) {
+			return err
 		}
 	}
-	return domain.Appointment{}, fmt.Errorf("allocate booking code: exhausted attempts")
+	return fmt.Errorf("allocate booking code: exhausted attempts")
 }
 
 func randomCode(digits int) (string, error) {
