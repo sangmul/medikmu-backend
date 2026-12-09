@@ -31,6 +31,7 @@ tags:
   - name: visits
   - name: appointment-requests
   - name: records
+  - name: labs
 paths:
   /auth/register:
     post:
@@ -3067,7 +3068,7 @@ paths:
         appointment row with the same id. Excludes `open` blocks and `cancelled`. Ordered: `back_from_lab` first,
         then by `starts_at`. `patient.allergies` is included for every role (safety); diagnoses and notes never are.
         `vitals` comes from the records module (`recorded`, weight, who and when; the full set is
-        `GET /visits/{id}/vitals`); `labs` shows `{pending:0,total:0}` until the labs module exists. Audited (`visit.list`,
+        `GET /visits/{id}/vitals`); `labs` counts the visit's lab orders (`total`: not cancelled; `pending`: still waiting for a result). Audited (`visit.list`,
         filters only).
       parameters:
         - { name: date, in: query, description: "Facility-local day, default today", schema: { type: string, format: date } }
@@ -3644,7 +3645,7 @@ paths:
         `current_medicines` (prescriptions), `recent_lab_results` and `pending_lab_results` (labs), `immunizations`
         (`null` until the immunization module exposes a service). `alerts` are the patient's allergies for now.
         `active_diagnoses` lists every diagnosis on the chart that is not removed (the web filters by `status`), newest first,
-        at most 20. `open_visit.waiting_for_labs` is 0 until labs exist. Audited as `record.chart_read` (patient id only).
+        at most 20. `open_visit.waiting_for_labs` is the number of the open visit's lab orders still waiting for a result. Audited as `record.chart_read` (patient id only).
       responses:
         "200":
           description: The chart summary
@@ -4319,6 +4320,233 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           description: "`invalid_request` (kind missing or unknown, bad limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-catalog:
+    get:
+      tags: [labs]
+      operationId: listLabCatalog
+      summary: Lab tests the facility can order
+      description: |
+        Roles admin, doctor, nurse, staff. The catalog is global reference data seeded with the eight tests of the web app;
+        a facility may switch a test off or set its own price (`facility_lab_tests`), and `price_idr` is the facility's
+        effective price. `q` searches code, name and label (case-insensitive). `quick_tat_minutes` (60) is the turnaround
+        at or under which the client offers "wait for the result in this visit". An empty `analytes` list means the test
+        is read by eye (staff mark the result normal or abnormal).
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        "200":
+          description: Tests ordered by the catalog's own order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabCatalog" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (bad `q` or `limit`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-destinations:
+    get:
+      tags: [labs]
+      operationId: listLabDestinations
+      summary: Outside-lab suggestions
+      description: |
+        Roles admin, doctor, nurse, staff. The global suggestions first (`global:prodia`, `global:pramita`,
+        `global:kimia-farma`), then the labs the facility's admin added by name. The order accepts free text too.
+      responses:
+        "200":
+          description: Suggestions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LabDestination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [labs]
+      operationId: createLabDestination
+      summary: Add an outside lab to the facility's suggestions
+      description: Role admin. Names are unique per facility ignoring case, 1 to 80 characters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabDestination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`name_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (name missing or too long)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-orders:
+    post:
+      tags: [labs]
+      operationId: createLabOrder
+      summary: Order lab tests for a patient
+      description: |
+        Role doctor only. 1 to 20 distinct catalog codes. `external_lab_name` is required (at most 80 characters) for an
+        `external` order. `reason` is at most 500 characters and shown to the lab.
+        `wait_for_visit` is honoured only for an `internal` order on the doctor's own visit while it is `in_room`: the
+        visit then moves `in_room` to `at_lab` through the appointments service. Otherwise the order is still created with
+        `wait_for_visit: false`; when a wait was requested for an internal order, `warnings` holds `visit_not_in_room`.
+        An outside lab order never touches the visit or the bill. Internal orders with a visit add one lab line per test
+        to the visit bill through the billing port (not connected yet: nothing is billed); BPJS coverage on an item is the
+        test's `bpjs_covered` for a BPJS patient. Items are `waiting_for_sample` (internal) or `sent_external`.
+        Order numbers `ORD-yy-nnnnnn` and accession numbers `LAB-yy-nnnnnn` are unique and gapless per facility and year,
+        also under concurrency. Supports `Idempotency-Key`. Audited as `lab.order.create` (ids, test codes, priority and
+        destination; never the reason). The JSON is `Cache-Control: no-store`.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LabOrderCreate" }
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabOrderCreated" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient or visit not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`visit_closed` (the visit is done, cancelled or a no-show)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `invalid_request` (details such as `{"tests":"add at least one test","tests[1]":"unknown test code XYZ","external_lab_name":"required for an outside lab","patient_id":"required","visit_id":"does not belong to this patient"}`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    get:
+      tags: [labs]
+      operationId: listLabOrders
+      summary: Lab orders of the facility, newest first
+      description: |
+        Roles doctor, nurse, admin (a doctor sees the orders of the whole facility; staff get 403). `status` is `open`,
+        `completed` or `cancelled`. `from` and `to` are facility-local days (`to` inclusive). Audited as `lab.order.list`
+        (the filters used and a count). The JSON is `Cache-Control: no-store`.
+      parameters:
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [open, completed, cancelled] } }
+        - { name: destination, in: query, schema: { type: string, enum: [internal, external] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of orders
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabOrderPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (bad filter, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-orders/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [labs]
+      operationId: getLabOrder
+      summary: One lab order
+      description: |
+        Roles doctor, nurse, admin and staff (staff print the requisition; no result values are in this response).
+        Audited as `lab.order.read`.
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabOrder" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-orders/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [labs]
+      operationId: cancelLabOrder
+      summary: Cancel a lab order that has no result yet
+      description: |
+        Roles doctor (the ordering doctor only; another doctor gets 403) and admin. Only while every item is still pending.
+        Items become `cancelled`, the visit the order held returns from `at_lab` to `in_room` (unless another open order still
+        holds it) and billing lines are voided through the billing port. Cancelling an order that is already cancelled
+        succeeds and changes nothing. Audited as `lab.order.cancel` (ids and test codes; never the reason).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The cancelled order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabOrder" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`order_has_results`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (reason too long)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -6400,4 +6628,119 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/SpecialtyEntry" }
+        next_cursor: { type: string, nullable: true }
+    LabAnalyte:
+      type: object
+      required: [code, name, unit, ref_low, ref_high]
+      properties:
+        code: { type: string, example: HGB }
+        name: { type: string, example: Hemoglobin }
+        unit: { type: string, example: g/dL }
+        ref_low: { type: number }
+        ref_high: { type: number }
+    LabTest:
+      type: object
+      required: [code, name, label, sample, tube, tat_minutes, fasting_required, bpjs_covered, price_idr, analytes]
+      properties:
+        code: { type: string, example: CBC }
+        name: { type: string, example: Complete blood count }
+        label: { type: string, nullable: true, description: Optional long display name }
+        sample: { type: string, enum: [blood, urine, stool, other] }
+        tube: { type: string }
+        tat_minutes: { type: integer }
+        fasting_required: { type: boolean }
+        bpjs_covered: { type: boolean }
+        price_idr: { type: integer, format: int64, description: "The facility's effective price in rupiah" }
+        analytes:
+          type: array
+          description: Empty when the test is read by eye
+          items: { $ref: "#/components/schemas/LabAnalyte" }
+    LabCatalog:
+      type: object
+      required: [data, quick_tat_minutes]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/LabTest" }
+        quick_tat_minutes: { type: integer, example: 60 }
+    LabDestination:
+      type: object
+      required: [id, name, scope]
+      properties:
+        id: { type: string, description: "`global:<slug>` for a global suggestion, a uuid for a facility one" }
+        name: { type: string }
+        scope: { type: string, enum: [global, facility] }
+    LabOrderCreate:
+      type: object
+      required: [patient_id, tests, priority, destination]
+      properties:
+        patient_id: { type: string, format: uuid }
+        visit_id: { type: string, format: uuid, nullable: true }
+        tests:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string }
+        priority: { type: string, enum: [routine, urgent] }
+        destination: { type: string, enum: [internal, external] }
+        external_lab_name: { type: string, nullable: true, maxLength: 80 }
+        wait_for_visit: { type: boolean, default: false }
+        reason: { type: string, maxLength: 500 }
+    LabOrderItem:
+      type: object
+      required: [result_id, test_code, test_name, accession, status, bpjs_covered]
+      properties:
+        result_id: { type: string, format: uuid }
+        test_code: { type: string }
+        test_name: { type: string }
+        accession: { type: string, example: LAB-26-000001 }
+        status: { type: string, enum: [waiting_for_sample, sent_external, resulted, cancelled] }
+        bpjs_covered: { type: boolean }
+    LabOrder:
+      type: object
+      required: [id, order_number, status, patient, visit_id, ordered_by, priority, destination, external_lab_name, wait_for_visit, reason, fasting_required, ordered_at, items]
+      properties:
+        id: { type: string, format: uuid }
+        order_number: { type: string, example: ORD-26-000231 }
+        status: { type: string, enum: [open, completed, cancelled] }
+        patient:
+          type: object
+          required: [id, full_name, mrn]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+            mrn: { type: string }
+        visit_id: { type: string, format: uuid, nullable: true }
+        ordered_by:
+          type: object
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        priority: { type: string, enum: [routine, urgent] }
+        destination: { type: string, enum: [internal, external] }
+        external_lab_name: { type: string, nullable: true }
+        wait_for_visit: { type: boolean }
+        reason: { type: string }
+        fasting_required: { type: boolean, description: Any ordered test needs fasting }
+        ordered_at: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LabOrderItem" }
+    LabOrderCreated:
+      allOf:
+        - $ref: "#/components/schemas/LabOrder"
+        - type: object
+          required: [warnings]
+          properties:
+            warnings:
+              type: array
+              items: { type: string, enum: [visit_not_in_room] }
+    LabOrderPage:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/LabOrder" }
         next_cursor: { type: string, nullable: true }
