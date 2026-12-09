@@ -107,3 +107,21 @@ func TestSaveCredentials_MergesAndKeepsExisting(t *testing.T) {
 		t.Fatalf("second save must keep earlier values: str=%q sip=%q", str, sip)
 	}
 }
+
+func TestTimezoneDefaultAndUpdate(t *testing.T) {
+	st, pool := newStore(t)
+	ctx := context.Background()
+	owner := addUser(t, pool, "Owner", "owner@example.com")
+	f := newFacility(t, st, owner)
+	if f.Timezone != "Asia/Jakarta" {
+		t.Fatalf("default timezone: %q", f.Timezone)
+	}
+	f.Timezone = "Asia/Jayapura"
+	if _, err := st.UpdateFacility(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.FacilityByID(ctx, f.ID)
+	if got.Timezone != "Asia/Jayapura" {
+		t.Fatalf("timezone not saved: %q", got.Timezone)
+	}
+}

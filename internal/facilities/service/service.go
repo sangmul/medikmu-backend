@@ -96,6 +96,7 @@ type FacilityInput struct {
 	PICSIPNumber          string
 	Services              []string
 	LogoFileID            string // update: empty removes the logo
+	Timezone              string // update: IANA name; empty keeps the current one
 
 	// Create only.
 	Specialties       []string
@@ -625,6 +626,13 @@ func validateUpdate(in FacilityInput, cur domain.Facility) (domain.Facility, err
 	validateCommon(in, &f, fields)
 	if cur.Kind == domain.KindClinic && cur.ClinicClass != domain.ClassBersama && strings.TrimSpace(in.OperatingPermitNumber) == "" {
 		fields["operating_permit_number"] = "nomor izin praktik klinik wajib diisi"
+	}
+	f.Timezone = cur.Timezone
+	if tz := strings.TrimSpace(in.Timezone); tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil || tz == "Local" {
+			fields["timezone"] = "zona waktu tidak valid (nama IANA, mis. Asia/Jakarta)"
+		}
+		f.Timezone = tz
 	}
 	if in.LogoFileID != "" {
 		if !uuidish.MatchString(in.LogoFileID) {

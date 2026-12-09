@@ -23,6 +23,9 @@ import (
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
+	doctorshttp "github.com/sangmul/medikmu-backend/internal/doctors/http"
+	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
+	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
 	facilitiesdomain "github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	facilitieshttp "github.com/sangmul/medikmu-backend/internal/facilities/http"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
@@ -149,6 +152,9 @@ func run() error {
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
+	// Doctors: schedules (issue #12) will pass doctorsservice.WithHours(...) so bookable requires an hours row;
+	// until then that rule is not enforced.
+	mounts = append(mounts, doctorshttp.New(doctorsservice.New(doctorsstore.New(pool), auditor), authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,

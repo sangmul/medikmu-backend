@@ -253,3 +253,33 @@ func TestAdminIDs(t *testing.T) {
 		t.Fatalf("unknown facility: %v %v", err, ids)
 	}
 }
+
+func TestUpdateCurrent_Timezone(t *testing.T) {
+	e := newFilesEnv()
+	ctx := context.Background()
+	owner := e.store.AddUser("Dr. Owner", "owner@example.com")
+	f, err := e.svc.CreateFacility(ctx, personal(owner), clinic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Timezone != domain.DefaultTimezone {
+		t.Fatalf("new facility timezone: %q", f.Timezone)
+	}
+	admin := inFacility(owner, f.ID, domain.RoleAdmin)
+	base := service.FacilityInput{Name: f.Name}
+
+	got, err := e.svc.UpdateCurrent(ctx, admin, base) // omitted keeps the current one
+	if err != nil || got.Timezone != domain.DefaultTimezone {
+		t.Fatalf("omitted timezone: %v %q", err, got.Timezone)
+	}
+	base.Timezone = "Asia/Makassar"
+	got, err = e.svc.UpdateCurrent(ctx, admin, base)
+	if err != nil || got.Timezone != "Asia/Makassar" {
+		t.Fatalf("set timezone: %v %q", err, got.Timezone)
+	}
+	for _, bad := range []string{"Mars/Phobos", "Local", "../etc"} {
+		base.Timezone = bad
+		_, err = e.svc.UpdateCurrent(ctx, admin, base)
+		fieldErr(t, err, "timezone", "")
+	}
+}

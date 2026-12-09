@@ -26,6 +26,7 @@ tags:
   - name: audit
   - name: notifications
   - name: settings
+  - name: doctors
 paths:
   /auth/register:
     post:
@@ -2316,6 +2317,128 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /doctors:
+    get:
+      tags: [doctors]
+      operationId: listDoctors
+      summary: List the doctors of the active facility (web)
+      description: |
+        Roles: admin, doctor, nurse, staff (pharmacist and finance get 403). Every member with role `doctor`
+        is returned, ordered by name; a doctor without a profile row yet appears with the profile defaults
+        (`specialty: general_practice`, `slot_minutes: 30`, `bookable: false`). Licence numbers are not in the list.
+        Pending invites are not listed (they have no user id yet).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          description: Name search (case-insensitive substring, max 100 characters)
+          schema: { type: string }
+        - name: specialty
+          in: query
+          schema: { $ref: "#/components/schemas/Specialty" }
+        - name: bookable
+          in: query
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of doctors (default limit 50)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DoctorSummary" }
+                  next_cursor: { type: string, nullable: true }
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          description: Unknown specialty (`invalid_request`, field error on `specialty` in `error.details`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+  /doctors/{userId}/profile:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [doctors]
+      operationId: getDoctorProfile
+      summary: A doctor's full profile, including licences (web)
+      description: "Roles: admin, doctor, nurse, staff. Defaults are returned for a doctor who has not saved a profile yet."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorProfile"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: Not a doctor member of this facility, or a member of another facility (`not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+    put:
+      tags: [doctors]
+      operationId: updateDoctorProfile
+      summary: Replace a doctor's profile (web)
+      description: |
+        Roles: admin, or the doctor themself (`userId` = caller). Other roles, and a doctor editing someone else, get 403.
+        Full replacement of the editable fields. `bookable: true` requires an STR number, a SIP number and at least one
+        schedule hours row (issue #12 supplies the hours check; until it is wired the hours rule is not enforced).
+        Audited as `doctor.profile.update` with ids only; STR/SIP numbers are never logged.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DoctorProfileInput"
+      responses:
+        "200":
+          description: The saved profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorProfile"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: Not a doctor member of this facility, or a member of another facility (`not_found`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          description: Invalid fields (`invalid_request`, field errors in `error.details`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
 components:
   securitySchemes:
     bearerAuth:
@@ -2891,8 +3014,10 @@ components:
       description: |
         Full editable set. `kind` and `clinic_class` may be sent but cannot change (422 `immutable_field`).
         `logo_file_id` must be a ready facility_logo file the caller uploaded or the facility already owns (404 `file_not_found`);
-        null removes the logo.
+        null removes the logo. `timezone` (IANA name) is optional on update (omitted keeps the current one, invalid is 422)
+        and ignored on create (new facilities start at Asia/Jakarta).
       properties:
+        timezone: { type: string, example: Asia/Jakarta }
         name: { type: string, minLength: 3, maxLength: 120 }
         kind: { $ref: "#/components/schemas/FacilityKind" }
         clinic_class: { type: string, enum: [bersama, pratama, utama] }
@@ -2927,6 +3052,60 @@ components:
               type: array
               maxItems: 10
               items: { $ref: "#/components/schemas/FacilityDocumentInput" }
+    Specialty:
+      type: string
+      enum: [pediatrics, general_practice, internal_medicine, cardiology, obgyn, dentistry, dermatology, ophthalmology, psychiatry, ent, neurology, orthopedics]
+    DoctorSummary:
+      type: object
+      required: [user_id, full_name, email, specialty, title, slot_minutes, bookable, listed_publicly, joined_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+        email: { type: string }
+        specialty: { $ref: "#/components/schemas/Specialty" }
+        title: { type: string }
+        slot_minutes: { type: integer, enum: [10, 15, 20, 30, 45, 60] }
+        bookable: { type: boolean }
+        listed_publicly: { type: boolean }
+        joined_at: { type: string, format: date-time }
+    DoctorProfileInput:
+      type: object
+      required: [specialty, slot_minutes]
+      properties:
+        phone: { type: string, maxLength: 30 }
+        specialty: { $ref: "#/components/schemas/Specialty" }
+        title: { type: string, maxLength: 100 }
+        bio: { type: string, maxLength: 1000 }
+        str_number: { type: string, maxLength: 40 }
+        str_expiry: { type: string, format: date, nullable: true }
+        sip_number: { type: string, maxLength: 60 }
+        sip_expiry: { type: string, format: date, nullable: true }
+        slot_minutes: { type: integer, enum: [10, 15, 20, 30, 45, 60] }
+        fee_in_person_idr: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: Integer rupiah }
+        fee_video_idr: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: Integer rupiah }
+        bookable: { type: boolean }
+        listed_publicly: { type: boolean }
+    DoctorProfile:
+      type: object
+      required: [user_id, full_name, email, phone, specialty, title, bio, str_number, str_expiry, sip_number, sip_expiry, slot_minutes, fee_in_person_idr, fee_video_idr, bookable, listed_publicly, updated_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        specialty: { $ref: "#/components/schemas/Specialty" }
+        title: { type: string }
+        bio: { type: string }
+        str_number: { type: string }
+        str_expiry: { type: string, format: date, nullable: true }
+        sip_number: { type: string }
+        sip_expiry: { type: string, format: date, nullable: true }
+        slot_minutes: { type: integer, enum: [10, 15, 20, 30, 45, 60] }
+        fee_in_person_idr: { type: integer, format: int64 }
+        fee_video_idr: { type: integer, format: int64 }
+        bookable: { type: boolean }
+        listed_publicly: { type: boolean }
+        updated_at: { type: string, format: date-time, nullable: true, description: Null until a profile is first saved }
     Facility:
       type: object
       required: [id, name, kind, verification_status, created_at, updated_at]
@@ -2954,6 +3133,7 @@ components:
         logo_file_id: { type: string, format: uuid, nullable: true }
         logo_url: { type: string, nullable: true, description: Short-lived signed URL }
         verification_status: { $ref: "#/components/schemas/VerificationStatus" }
+        timezone: { type: string, example: Asia/Jakarta, description: IANA timezone of the facility (default Asia/Jakarta) }
         documents:
           type: array
           items: { $ref: "#/components/schemas/FacilityDocumentInput" }

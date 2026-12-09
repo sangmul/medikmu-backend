@@ -92,6 +92,7 @@ type facilityRequest struct {
 	PersonInCharge        personInCharge `json:"person_in_charge"`
 	Services              []string       `json:"services"`
 	LogoFileID            *string        `json:"logo_file_id"`
+	Timezone              string         `json:"timezone"`
 	Specialties           []string       `json:"specialties"`
 	FacilityCode          string         `json:"facility_code"`
 	HospitalClass         string         `json:"hospital_class"`
@@ -105,7 +106,8 @@ type facilityRequest struct {
 
 func (r facilityRequest) input() service.FacilityInput {
 	in := service.FacilityInput{
-		Name: r.Name, Kind: r.Kind, ClinicClass: r.ClinicClass, Phone: r.Phone, Email: r.Email, Address: r.Address,
+		Timezone: r.Timezone,
+		Name:     r.Name, Kind: r.Kind, ClinicClass: r.ClinicClass, Phone: r.Phone, Email: r.Email, Address: r.Address,
 		City: r.City, PostalCode: r.PostalCode, OperatingPermitNumber: r.OperatingPermitNumber,
 		PICName: r.PersonInCharge.Name, PICSIPNumber: r.PersonInCharge.SIPNumber, Services: r.Services,
 		Specialties: r.Specialties, FacilityCode: r.FacilityCode, HospitalClass: r.HospitalClass, Beds: r.Beds,
@@ -145,6 +147,7 @@ type facilityResponse struct {
 	LogoFileID            *string        `json:"logo_file_id"`
 	LogoURL               *string        `json:"logo_url"`
 	VerificationStatus    string         `json:"verification_status"`
+	Timezone              string         `json:"timezone"`
 	Documents             []documentBody `json:"documents"`
 	CreatedAt             string         `json:"created_at"`
 	UpdatedAt             string         `json:"updated_at"`
@@ -239,7 +242,7 @@ func toFacility(f domain.Facility) facilityResponse {
 		HospitalClass: f.HospitalClass, Beds: f.Beds, Departments: orEmptyList(f.Departments),
 		AdminContact: adminContact{Name: f.AdminContactName, Email: f.AdminContactEmail},
 		SIANumber:    f.SIANumber, APJName: f.APJName, LogoFileID: nilIfEmpty(f.LogoFileID), LogoURL: nilIfEmpty(f.LogoURL),
-		VerificationStatus: f.VerificationStatus, Documents: docs,
+		VerificationStatus: f.VerificationStatus, Timezone: f.Timezone, Documents: docs,
 		CreatedAt: rfc3339(f.CreatedAt), UpdatedAt: rfc3339(f.UpdatedAt)}
 }
 

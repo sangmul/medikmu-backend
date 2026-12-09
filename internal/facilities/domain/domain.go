@@ -49,6 +49,9 @@ func ValidRole(r string) bool {
 	return false
 }
 
+// DefaultTimezone is the per-facility timezone until an admin changes it.
+const DefaultTimezone = "Asia/Jakarta"
+
 // MaxFacilitiesPerUser caps how many facilities one account may create (abuse guard).
 const MaxFacilitiesPerUser = 5
 
@@ -83,6 +86,7 @@ type Facility struct {
 	LogoFileID            string
 	VerificationStatus    string
 	Documents             []Document
+	Timezone              string // IANA name, default Asia/Jakarta
 	LogoURL               string // short-lived signed URL, filled by the service; never stored
 }
 

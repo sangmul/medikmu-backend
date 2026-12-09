@@ -23,7 +23,8 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☑ Patients (implemented: `internal/patients`): `GET|POST /patients`, `GET|PUT|DELETE /patients/{id}` (DELETE archives, admin only)
 - ☐ Patients later: link to a patient app account (`patients.user_id`), duplicate-person warning (name + birth date), merge, import
 - ☐ **Doctors, appointments and booking: design ready, needs decisions: [design/appointments.md](design/appointments.md)**
-- ☐ Doctors: `GET /doctors`, `/doctors/{id}`, `/doctors/{id}/slots`, `GET|PUT /schedules`
+- ☑ Doctors directory and profile (implemented: `internal/doctors`): `GET /doctors`, `GET|PUT /doctors/{userId}/profile`; `facilities.timezone` on `GET|PUT /facilities/current`. The `bookable` needs-an-hours-row rule is wired with schedules (`doctorsservice.WithHours`)
+- ☐ Doctors later: `/doctors/{id}/slots`, `GET|PUT /schedules`
 - ☐ Appointments (web): `GET /appointments` (day/week/month), `POST`, `PATCH /{id}/status`
 - ☐ Booking (mobile): `POST /bookings`, `GET /bookings`, `PATCH /bookings/{id}/cancel`
 - ☐ Visits: `GET /visits`, `POST /visits/{id}/check-in`

@@ -77,6 +77,7 @@ func (m *MemStore) CreateFacility(_ context.Context, f domain.Facility) (domain.
 	}
 	f.ID = m.id("b")
 	f.VerificationStatus = domain.VerificationPending
+	f.Timezone = domain.DefaultTimezone
 	f.CreatedAt = time.Unix(1_700_000_000, 0).UTC()
 	f.UpdatedAt = f.CreatedAt
 	m.facilities[f.ID] = f
@@ -108,6 +109,7 @@ func (m *MemStore) UpdateFacility(_ context.Context, f domain.Facility) (domain.
 	cur.Name, cur.Phone, cur.Address, cur.Email, cur.City, cur.PostalCode = f.Name, f.Phone, f.Address, f.Email, f.City, f.PostalCode
 	cur.OperatingPermitNumber, cur.PICName, cur.PICSIPNumber = f.OperatingPermitNumber, f.PICName, f.PICSIPNumber
 	cur.Services, cur.LogoFileID = f.Services, f.LogoFileID
+	cur.Timezone = f.Timezone
 	cur.UpdatedAt = cur.UpdatedAt.Add(time.Second)
 	m.facilities[f.ID] = cur
 	cur.Documents = append([]domain.Document(nil), m.docs[f.ID]...)
