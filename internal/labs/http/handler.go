@@ -28,6 +28,11 @@ type Labs interface {
 	GetOrder(ctx context.Context, who authctx.Principal, id string) (domain.Order, error)
 	ListOrders(ctx context.Context, who authctx.Principal, f domain.OrderFilter) (service.OrderPage, error)
 	CancelOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.Order, error)
+	ListResults(ctx context.Context, who authctx.Principal, f domain.ResultFilter) (service.ResultPage, error)
+	GetResult(ctx context.Context, who authctx.Principal, id string) (service.ResultView, error)
+	EnterResult(ctx context.Context, who authctx.Principal, id string, in service.EntryInput) (service.ResultView, error)
+	ReviewResult(ctx context.Context, who authctx.Principal, id, interpretation string) (service.ResultView, error)
+	PatientValues(ctx context.Context, who authctx.Principal, patientID string, q domain.ValueQuery) ([]domain.ValuePoint, error)
 }
 
 // Handler serves the labs endpoints.
@@ -66,6 +71,11 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/lab-orders", auth(http.HandlerFunc(h.listOrders)))
 	mux.Handle("GET /api/v1/lab-orders/{id}", auth(http.HandlerFunc(h.getOrder)))
 	mux.Handle("POST /api/v1/lab-orders/{id}/cancel", auth(http.HandlerFunc(h.cancelOrder)))
+	mux.Handle("GET /api/v1/lab-results", auth(http.HandlerFunc(h.listResults)))
+	mux.Handle("GET /api/v1/lab-results/{id}", auth(http.HandlerFunc(h.getResult)))
+	mux.Handle("PUT /api/v1/lab-results/{id}/result", auth(http.HandlerFunc(h.enterResult)))
+	mux.Handle("POST /api/v1/lab-results/{id}/review", auth(http.HandlerFunc(h.reviewResult)))
+	mux.Handle("GET /api/v1/patients/{id}/lab-values", auth(http.HandlerFunc(h.patientLabValues)))
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -314,6 +324,12 @@ func (h *Handler) cancelOrder(w http.ResponseWriter, r *http.Request) {
 	writePHI(w, http.StatusOK, toOrder(o))
 }
 
+var inputMessages = map[string]string{
+	domain.CodeValuesIncomplete:   "Semua nilai pemeriksaan harus diisi.",
+	domain.CodeFileRequired:       "Unggah dokumen hasil dari lab luar.",
+	domain.CodeAssessmentRequired: "Pilih penilaian normal atau abnormal.",
+}
+
 // --- helpers ---
 
 func writePHI(w http.ResponseWriter, status int, v any) {
@@ -365,7 +381,18 @@ func decodeCursor(s string) (domain.Cursor, error) {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var ie *domain.InputError
 	switch {
+	case errors.As(err, &ie):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, ie.Code, inputMessages[ie.Code], ie.Fields)
+	case errors.Is(err, domain.ErrAlreadyReviewed):
+		httpx.Error(w, http.StatusConflict, "already_reviewed", "Hasil sudah ditinjau dan tidak dapat diubah.")
+	case errors.Is(err, domain.ErrResultCancelled):
+		httpx.Error(w, http.StatusConflict, "result_cancelled", "Pemeriksaan ini sudah dibatalkan.")
+	case errors.Is(err, domain.ErrResultPending):
+		httpx.Error(w, http.StatusConflict, "result_pending", "Hasil belum diisi.")
+	case errors.Is(err, domain.ErrFilesUnavailable):
+		httpx.Error(w, http.StatusServiceUnavailable, "files_unavailable", "Penyimpanan berkas belum tersedia.")
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
 	case errors.Is(err, domain.ErrNotFound):

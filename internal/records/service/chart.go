@@ -13,10 +13,10 @@ type Alert struct{ Kind, Text string }
 
 // Chart is the aggregated read behind the chart header, the Summary and Medicines tabs and the printable summary.
 //
-// Parts owned by modules that are not built yet are empty: current medicines (prescriptions), recent lab results and
-// the pending lab count (labs), immunizations (the mobile immunization module). They are not fields here because
-// they have no source; the HTTP layer answers `[]`, `[]`, 0 and null for them, and the module that adds a source
-// extends this struct.
+// Parts owned by modules that are not built yet are empty: current medicines (prescriptions) and immunizations (the
+// mobile immunization module). They are not fields here because they have no source; the HTTP layer answers `[]` and
+// null for them, and the module that adds a source extends this struct. Recent and pending lab results come from the
+// optional labs port (WithLabChart).
 type Chart struct {
 	Patient      domain.PatientProfile
 	Alerts       []Alert
@@ -24,6 +24,8 @@ type Chart struct {
 	LatestVitals *domain.Vitals
 	Diagnoses    []domain.Diagnosis // every diagnosis on the chart that is not removed, resolved ones included
 	RecentVisits []domain.RecordSummary
+	RecentLabs   []domain.LabBrief // the newest resulted tests (labs port; empty without it)
+	PendingLabs  int               // tests still waiting for a result (labs port; 0 without it)
 }
 
 // ChartSummary assembles the chart of a patient: one call per source (patients, appointments, vitals, diagnoses,
@@ -64,6 +66,15 @@ func (s *Service) ChartSummary(ctx context.Context, who authctx.Principal, patie
 	}
 	c.RecentVisits = append(c.RecentVisits, recent[:min(len(recent), domain.RecentVisits)]...)
 	titled(c.RecentVisits)
+	c.RecentLabs = []domain.LabBrief{}
+	if s.labChart != nil {
+		if c.RecentLabs, err = s.labChart.RecentLabs(ctx, who.FacilityID, patientID, domain.ChartRecentLabs); err != nil {
+			return Chart{}, fmt.Errorf("recent labs: %w", err)
+		}
+		if c.PendingLabs, err = s.labChart.PendingLabs(ctx, who.FacilityID, patientID); err != nil {
+			return Chart{}, fmt.Errorf("pending labs: %w", err)
+		}
+	}
 	if err := s.record(ctx, who, "record.chart_read", "patient", patientID, patientID, nil); err != nil {
 		return Chart{}, err
 	}

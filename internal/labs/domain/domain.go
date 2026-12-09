@@ -1,6 +1,6 @@
-// Package domain holds the labs module's types, errors and ports: the test catalog and lab orders of a facility.
-// Phase 2 #20 adds the catalog, outside-lab suggestions and orders (one result row per ordered test); results and
-// review (#21) and the patient-app reads (#30) extend this module by adding files next to these and methods to the
+// Package domain holds the labs module's types, errors and ports: the test catalog, lab orders and results of a facility.
+// Phase 2 #20 adds the catalog, outside-lab suggestions and orders (one result row per ordered test); #21 adds results
+// and review (results.go); the patient-app reads (#30) extend this module by adding files next to these and methods to the
 // service, reusing Visits, Patients and the audit conventions below. No HTTP or SQL here.
 package domain
 
@@ -161,7 +161,7 @@ type PatientRef struct {
 	MRN      string
 }
 
-// Item is one ordered test: one result row (the results themselves arrive with #21).
+// Item is one ordered test: one result row (the result itself is a Result).
 type Item struct {
 	ResultID    string
 	TestCode    string
@@ -290,6 +290,7 @@ type OrderStore interface {
 type Store interface {
 	CatalogStore
 	OrderStore
+	ResultStore
 }
 
 // VisitRef is what the labs module needs to know about a visit (an appointment of the appointments module).
@@ -313,6 +314,9 @@ type Visits interface {
 	Hold(ctx context.Context, facilityID, actorID, role, visitID string) error
 	// Release moves the visit at_lab back to in_room. A visit that is no longer at the lab is not an error.
 	Release(ctx context.Context, facilityID, actorID, role, visitID string) error
+	// BackFromLab moves the visit at_lab to back_from_lab when the last held result is in. A visit that is no longer
+	// at the lab is not an error.
+	BackFromLab(ctx context.Context, facilityID, actorID, role, visitID string) error
 }
 
 // PatientProfile is the patient projection the labs module needs.
@@ -345,4 +349,7 @@ type Billing interface {
 // Notifier is the optional port that tells lab staff about an urgent order (delivery is out of scope for #20).
 type Notifier interface {
 	UrgentOrder(ctx context.Context, facilityID, orderID string) error
+	// AbnormalResult tells the ordering doctor that a result came in flagged abnormal (the doctor's `abnormalLabs`
+	// preference is the notifications module's to honour).
+	AbnormalResult(ctx context.Context, facilityID, doctorID, resultID string) error
 }

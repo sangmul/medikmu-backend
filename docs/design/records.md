@@ -91,7 +91,7 @@ What the chart summary and `GET /records/{id}` cannot fill yet (they answer empt
 | Field | Needs | How it plugs in |
 |---|---|---|
 | `current_medicines` | prescriptions module | add a consumer port to `Service`, extend `service.Chart` and the handler |
-| `recent_lab_results`, `pending_lab_results` | labs results (#21) | same (`open_visit.waiting_for_labs` is wired by #20 in the `OpenVisit` adapter) |
+| `recent_lab_results`, `pending_lab_results` | labs results (#21) | wired by #21: optional `domain.LabChart` port (`service.WithLabChart`, adapter `recordsLabs` in `cmd/api/labs.go`); `open_visit.waiting_for_labs` is wired by #20 in the `OpenVisit` adapter |
 | `immunizations` (`null`) | mobile immunization module | same |
 | `prescription_ids` of `GET /records/{id}` | prescriptions | extend `recordsLinks` in `cmd/api/records.go` (it answers `sketch_ids` #18 and `lab_order_ids` #20) |
 | `alerts` | only allergies of the patient profile | other kinds (interaction, condition) come with prescriptions |
@@ -161,7 +161,7 @@ Decisions taken for the open questions of #19:
   slack each side, then cut by facility-local day through `Visits.LocalDate`; at most the newest 100 exams are scanned), labs from the optional
   port `domain.LabSeries` (`LabResults`). Each line of a chart is built on its own, so a missing systolic does not drop the diastolic. A lab
   series with more than one unit is `422 unit_mismatch` (hba1c is fixed to `%`, target 7.0; other analytes take the unit of their results).
-  Without a labs port `lab:*` answers an empty series: the labs module (#20) implements `LabSeries` and passes `service.WithLabSeries`.
+  Without a labs port `lab:*` answers an empty series. Since #21 the labs service backs it (`recordsLabs` in `cmd/api/labs.go`, passed with `service.WithLabSeries`).
   An unknown metric is `422 unknown_metric`; a nurse asking `lab:*` or `iop` is 403. Defaults: last 12 months, 24 points, at most 200.
   Temperature unit is the string `°C`.
 - **Audit**: `ecg.create|read|update|review`, `specialty_data.create|read`, `record.trend_read` (metric name only). Lists audit once per request.

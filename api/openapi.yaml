@@ -3642,8 +3642,8 @@ paths:
       description: |
         Role doctor. Assembled from the owning modules' services (patients, appointments, vitals, diagnoses, records), one
         call each, so the cost does not grow with the history. Not yet backed by a module, and therefore always empty:
-        `current_medicines` (prescriptions), `recent_lab_results` and `pending_lab_results` (labs), `immunizations`
-        (`null` until the immunization module exposes a service). `alerts` are the patient's allergies for now.
+        `current_medicines` (prescriptions) and `immunizations` (`null` until the immunization module exposes a service).
+        `recent_lab_results` (the five newest resulted tests) and `pending_lab_results` (tests still waiting) come from the labs service. `alerts` are the patient's allergies for now.
         `active_diagnoses` lists every diagnosis on the chart that is not removed (the web filters by `status`), newest first,
         at most 20. `open_visit.waiting_for_labs` is the number of the open visit's lab orders still waiting for a result. Audited as `record.chart_read` (patient id only).
       responses:
@@ -4230,7 +4230,7 @@ paths:
         from stored data, nothing is cached; points are oldest first, one per visit or result, and a reading a visit lacks
         adds no point to that line only. `from` and `to` are facility-local days (inclusive), default the last 12 months;
         `limit` keeps the newest points. A lab series whose results use more than one unit is refused (422 `unit_mismatch`);
-        `hba1c` is `%` with target 7.0. Lab metrics answer an empty series until the labs module is connected. Audited as
+        `hba1c` is `%` with target 7.0. Lab metrics read the stored lab values of the labs module (an analyte the catalog does not have answers an empty series). Audited as
         `record.trend_read` (the metric name only).
       parameters:
         - name: metric
@@ -4547,6 +4547,210 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "422":
           description: "`invalid_request` (reason too long)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-results:
+    get:
+      tags: [labs]
+      operationId: listLabResults
+      summary: Lab results of the facility (worklist and results list)
+      description: |
+        Roles doctor, nurse, admin (staff get 403: no clinical values for the front desk). One row per ordered test, newest
+        first by result time (a result still pending sorts by its order time). Cancelled results are never listed.
+        `status` filters: `all` (default), `pending` (`waiting_for_sample` or `sent_external`: the nurse's worklist),
+        `to_review` (resulted, not yet reviewed), `abnormal` (to review and flagged `abnormal`) and `reviewed`.
+        `counts` ignores the pagination and the `status` filter but honours the other filters; `all` is
+        `pending + to_review + reviewed`. `from` and `to` are facility-local days (`to` inclusive) of the result time
+        (the order time while pending). Audited as `lab.result.list` (the filters used and a count, no names).
+        The JSON is `Cache-Control: no-store`.
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [all, pending, to_review, abnormal, reviewed], default: all } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: order_id, in: query, schema: { type: string, format: uuid } }
+        - { name: destination, in: query, schema: { type: string, enum: [internal, external] } }
+        - { name: test_code, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page of results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabResultPage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (bad filter, limit or cursor)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-results/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [labs]
+      operationId: getLabResult
+      summary: One lab result with its values
+      description: |
+        Roles doctor, nurse, admin. `values` carry the reference range and unit as they were when the result was entered.
+        `result_file` (an outside lab's document) has a short-lived signed `download_url`. Audited as `lab.result.read`
+        (result id and patient id). The JSON is `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: The result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-results/{id}/result:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [labs]
+      operationId: enterLabResult
+      summary: Enter the result of a test, or upload an outside lab's document
+      description: |
+        Internal tests: nurse and admin. Outside-lab uploads: nurse, staff and admin (a doctor is always 403). Saving again
+        is allowed until the result is reviewed (to correct a typing slip). The server computes every flag: a client-sent
+        `flag` is an unknown field (400). Per value `low` when below `ref_low`, `high` when above `ref_high`, else `normal`
+        (the limits themselves are normal). The result flag is `abnormal` when any value is not `normal`, else `normal` when
+        values exist, else the `assessment`, else `null` (a document without a reading, shown as "New").
+        Rules: a numeric internal test needs every analyte of the catalog (`values_incomplete`), an internal test without
+        analytes needs `assessment` (`assessment_required`), an outside lab needs `result_file_id` of a file uploaded with
+        `POST /files` (purpose `lab_result`, PDF, JPEG or PNG, at most 5 MB; `file_required` otherwise) and may send any
+        subset of values. Values are finite numbers of at least 0 of an analyte of the test, each at most once.
+        The result becomes `resulted` (`resulted_at`, `entered_by`; an internal result also sets `collected_at` when empty).
+        When the result belongs to an order that holds its visit (`wait_for_visit`) and it was the last held result of the
+        visit still pending, the visit moves `at_lab` to `back_from_lab` through the appointments service (decided in the
+        same transaction as the write, so two nurses entering the last two results cannot both miss it). When every
+        non-cancelled test of the order is resulted the order becomes `completed`. An `abnormal` result tells the ordering
+        doctor through the notification port (delivery belongs to the notifications module and is not connected yet).
+        Audited as `lab.result.enter` (ids only, never values or comments).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LabResultEntry" }
+      responses:
+        "200":
+          description: The full result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` (this role cannot enter this kind of result)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Result not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`already_reviewed` or `result_cancelled`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: |
+            `values_incomplete` (details `{"HCT":"required"}`), `file_required`, `assessment_required`, or `invalid_request`
+            (details such as `{"values[0].value":"must be a number","values[1].analyte_code":"unknown analyte","result_file_id":"must be a PDF, JPEG or PNG up to 5 MB"}`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`files_unavailable` (an outside upload without a files module)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-results/{id}/review:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [labs]
+      operationId: reviewLabResult
+      summary: Review a result and add an interpretation
+      description: |
+        Role doctor (nurse, admin and staff get 403). Any doctor of the facility may review. A result cannot be corrected
+        after review in the MVP. Audited as `lab.result.review` (ids only, never the interpretation).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LabReview" }
+      responses:
+        "200":
+          description: The reviewed result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "409":
+          description: "`result_pending` (no result yet), `result_cancelled` or `already_reviewed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (interpretation longer than 2000 characters)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/lab-values:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [labs]
+      operationId: getPatientLabValues
+      summary: One analyte over time, or the latest value of every analyte
+      description: |
+        Roles doctor and nurse. Values of resulted tests, with the range and unit of the day they were entered. With
+        `analyte_code` the series is oldest first (the newest `limit` points); with `latest=true` it is one point per
+        analyte, the newest, ordered by analyte code (the "Latest labs" panel). `from` and `to` are facility-local
+        days of the result (inclusive). `date` is the facility-local day. Audited as `lab.value.read` (patient id).
+      parameters:
+        - { name: analyte_code, in: query, description: "Such as `HBA1C` or `HGB` (case insensitive)", schema: { type: string } }
+        - { name: latest, in: query, schema: { type: boolean, default: false } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 24 } }
+      responses:
+        "200":
+          description: The values
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/LabValuePoint" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` (neither `analyte_code` nor `latest`, bad analyte code, date or limit)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -6168,9 +6372,9 @@ components:
               doctor_name: { type: string }
         recent_lab_results:
           type: array
-          description: Always empty until the labs module exists
-          items: { type: object }
-        pending_lab_results: { type: integer, description: Always 0 until the labs module exists }
+          description: The five newest resulted lab tests, newest first (empty when the labs module is not connected)
+          items: { $ref: "#/components/schemas/ChartLabResult" }
+        pending_lab_results: { type: integer, description: Lab tests of the patient still waiting for a result (0 when the labs module is not connected) }
         immunizations:
           type: array
           nullable: true
@@ -6744,3 +6948,163 @@ components:
           type: array
           items: { $ref: "#/components/schemas/LabOrder" }
         next_cursor: { type: string, nullable: true }
+    LabResultSummary:
+      type: object
+      required: [id, accession, order_id, order_number, patient, test_code, test_name, status, flag, reviewed, priority, destination, external_lab_name, wait_for_visit, collected_at, resulted_at]
+      properties:
+        id: { type: string, format: uuid }
+        accession: { type: string, example: LAB-26-102184 }
+        order_id: { type: string, format: uuid }
+        order_number: { type: string, example: ORD-26-000231 }
+        patient:
+          type: object
+          required: [id, full_name, mrn, birth_date]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+            mrn: { type: string }
+            birth_date: { type: string, format: date }
+        test_code: { type: string }
+        test_name: { type: string }
+        status: { type: string, enum: [waiting_for_sample, sent_external, resulted, cancelled] }
+        flag: { type: string, enum: [normal, abnormal], nullable: true, description: "Only when resulted; `null` for a document uploaded without a reading" }
+        reviewed: { type: boolean }
+        priority: { type: string, enum: [routine, urgent] }
+        destination: { type: string, enum: [internal, external] }
+        external_lab_name: { type: string, nullable: true }
+        wait_for_visit: { type: boolean }
+        collected_at: { type: string, format: date-time, nullable: true }
+        resulted_at: { type: string, format: date-time, nullable: true }
+    LabResultPage:
+      type: object
+      required: [data, next_cursor, counts]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/LabResultSummary" }
+        next_cursor: { type: string, nullable: true }
+        counts:
+          type: object
+          required: [all, pending, to_review, abnormal, reviewed]
+          properties:
+            all: { type: integer }
+            pending: { type: integer }
+            to_review: { type: integer }
+            abnormal: { type: integer }
+            reviewed: { type: integer }
+    LabValue:
+      type: object
+      required: [analyte_code, name, value, unit, ref_low, ref_high, flag]
+      properties:
+        analyte_code: { type: string, example: HGB }
+        name: { type: string, example: Hemoglobin }
+        value: { type: number, example: 10.1 }
+        unit: { type: string, example: g/dL }
+        ref_low: { type: number, example: 11 }
+        ref_high: { type: number, example: 14 }
+        flag: { type: string, enum: [low, normal, high], description: Computed by the server }
+    LabFile:
+      type: object
+      required: [file_id, name, size, download_url, download_url_expires_at]
+      properties:
+        file_id: { type: string, format: uuid }
+        name: { type: string, example: prodia-ns1.pdf }
+        size: { type: integer, format: int64 }
+        download_url: { type: string }
+        download_url_expires_at: { type: string, format: date-time }
+    LabResult:
+      type: object
+      required: [id, accession, order_id, order_number, patient, test_code, test_name, status, flag, priority, destination, external_lab_name, reason, values, lab_comment, result_file, entered_by, entered_at, reviewed, reviewed_by, reviewed_at, interpretation, collected_at, resulted_at]
+      properties:
+        id: { type: string, format: uuid }
+        accession: { type: string }
+        order_id: { type: string, format: uuid }
+        order_number: { type: string }
+        patient:
+          type: object
+          required: [id, full_name, mrn, birth_date, sex]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+            mrn: { type: string }
+            birth_date: { type: string, format: date }
+            sex: { type: string, enum: [F, M] }
+        test_code: { type: string }
+        test_name: { type: string }
+        status: { type: string, enum: [waiting_for_sample, sent_external, resulted, cancelled] }
+        flag: { type: string, enum: [normal, abnormal], nullable: true }
+        priority: { type: string, enum: [routine, urgent] }
+        destination: { type: string, enum: [internal, external] }
+        external_lab_name: { type: string, nullable: true }
+        reason: { type: string, description: "The ordering doctor's reason" }
+        values:
+          type: array
+          items: { $ref: "#/components/schemas/LabValue" }
+        lab_comment: { type: string }
+        result_file:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/LabFile"
+        entered_by:
+          type: object
+          nullable: true
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        entered_at: { type: string, format: date-time, nullable: true }
+        reviewed: { type: boolean }
+        reviewed_by:
+          type: object
+          nullable: true
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        interpretation: { type: string }
+        collected_at: { type: string, format: date-time, nullable: true }
+        resulted_at: { type: string, format: date-time, nullable: true }
+    LabResultEntry:
+      type: object
+      description: Unknown fields (a `flag`, for instance) are rejected with 400.
+      properties:
+        values:
+          type: array
+          items:
+            type: object
+            required: [analyte_code, value]
+            properties:
+              analyte_code: { type: string }
+              value: { type: number, minimum: 0 }
+        assessment: { type: string, enum: [normal, abnormal] }
+        comment: { type: string, maxLength: 2000 }
+        result_file_id: { type: string, format: uuid }
+    LabReview:
+      type: object
+      properties:
+        interpretation: { type: string, maxLength: 2000 }
+    LabValuePoint:
+      type: object
+      required: [date, analyte_code, name, value, unit, ref_low, ref_high, flag, result_id]
+      properties:
+        date: { type: string, format: date }
+        analyte_code: { type: string }
+        name: { type: string }
+        value: { type: number }
+        unit: { type: string }
+        ref_low: { type: number }
+        ref_high: { type: number }
+        flag: { type: string, enum: [low, normal, high] }
+        result_id: { type: string, format: uuid }
+    ChartLabResult:
+      type: object
+      required: [result_id, test_code, test_name, date, flag, reviewed]
+      properties:
+        result_id: { type: string, format: uuid }
+        test_code: { type: string }
+        test_name: { type: string }
+        date: { type: string, format: date, description: Facility-local day of the result }
+        flag: { type: string, enum: [normal, abnormal], nullable: true }
+        reviewed: { type: boolean }

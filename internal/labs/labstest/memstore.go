@@ -19,6 +19,7 @@ var (
 	_ domain.Patients = (*Patients)(nil)
 	_ domain.Billing  = (*Billing)(nil)
 	_ domain.Notifier = (*Notifier)(nil)
+	_ domain.Files    = (*Files)(nil)
 )
 
 // Store is an in-memory domain.Store. Catalog is the list of tests every facility can order (set by the test).
@@ -31,10 +32,12 @@ type Store struct {
 	People map[string]string
 
 	orders map[string]*domain.Order // by id
-	owner  map[string]string        // order id -> facility
-	dests  map[string][]domain.Destination
-	seq    int
-	counts map[string]int
+	// results are the rows behind the items of the orders (see results.go); the items mirror their status.
+	results map[string]*domain.Result
+	owner   map[string]string // order id -> facility
+	dests   map[string][]domain.Destination
+	seq     int
+	counts  map[string]int
 	// Visit and patient facility checks: nil means every id is accepted.
 	PatientFacility map[string]string
 	VisitFacility   map[string]string
@@ -42,7 +45,7 @@ type Store struct {
 
 // NewStore returns a Store with the given catalog.
 func NewStore(catalog ...domain.Test) *Store {
-	return &Store{Tests: catalog, Hidden: map[string]bool{}, People: map[string]string{}, orders: map[string]*domain.Order{},
+	return &Store{Tests: catalog, Hidden: map[string]bool{}, People: map[string]string{}, orders: map[string]*domain.Order{}, results: map[string]*domain.Result{},
 		owner: map[string]string{}, dests: map[string][]domain.Destination{}, counts: map[string]int{}}
 }
 
@@ -133,9 +136,15 @@ func (s *Store) CreateOrder(_ context.Context, facilityID string, in domain.NewO
 	}
 	for i, t := range in.Tests {
 		s.seq++
-		o.Items = append(o.Items, domain.Item{ResultID: fmt.Sprintf("r1000000-0000-4000-8000-%012d", s.seq), TestCode: t.Code, TestName: t.Name,
+		it := domain.Item{ResultID: fmt.Sprintf("r1000000-0000-4000-8000-%012d", s.seq), TestCode: t.Code, TestName: t.Name,
 			Accession: fmt.Sprintf("LAB-%02d-%06d", year%100, acc+i), Status: status,
-			BPJSCovered: in.Destination == domain.DestInternal && in.BPJSPatient && t.BPJSCovered, Fasting: t.FastingRequired})
+			BPJSCovered: in.Destination == domain.DestInternal && in.BPJSPatient && t.BPJSCovered, Fasting: t.FastingRequired}
+		o.Items = append(o.Items, it)
+		s.results[it.ResultID] = &domain.Result{ID: it.ResultID, Accession: it.Accession, OrderID: o.ID, OrderNumber: o.OrderNumber, Patient: domain.ResultPatient{
+			ID: in.PatientID, FullName: o.Patient.FullName, MRN: o.Patient.MRN, BirthDate: "2019-02-11", Sex: "F"}, VisitID: in.VisitID,
+			TestCode: t.Code, TestName: t.Name, Status: status, Priority: in.Priority, Destination: in.Destination, ExternalLabName: in.ExternalLabName,
+			WaitForVisit: in.WaitForVisit, Reason: in.Reason, OrderedBy: o.OrderedBy, OrderStatus: domain.OrderOpen, Analytes: slices.Clone(t.Analytes),
+			Values: []domain.Value{}, CreatedAt: in.At.UTC()}
 	}
 	s.orders[o.ID] = &o
 	s.owner[o.ID] = facilityID
@@ -227,8 +236,10 @@ func (s *Store) CancelOrder(_ context.Context, facilityID, id, _ string, _ time.
 	}
 	for i := range o.Items {
 		o.Items[i].Status = domain.ItemCancelled
+		s.results[o.Items[i].ResultID].Status = domain.ItemCancelled
 	}
 	o.Status, o.WaitForVisit = domain.OrderCancelled, false
+	s.syncOrder(o)
 	return clone(*o), true, nil
 }
 
@@ -241,6 +252,7 @@ func (s *Store) SetWaitForVisit(_ context.Context, facilityID, id string, wait b
 		return err
 	}
 	o.WaitForVisit = wait
+	s.syncOrder(o)
 	return nil
 }
 
@@ -370,6 +382,25 @@ func (v *Visits) Release(_ context.Context, facilityID, _, _, visitID string) er
 	return nil
 }
 
+// BackFromLab moves at_lab to back_from_lab (anything else is left alone).
+func (v *Visits) BackFromLab(_ context.Context, facilityID, _, _, visitID string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.Err != nil {
+		return v.Err
+	}
+	r, ok := v.rows[visitID]
+	if !ok || v.facility[visitID] != facilityID {
+		return domain.ErrNotFound
+	}
+	if r.Status == "at_lab" {
+		r.Status = "back_from_lab"
+		v.rows[visitID] = r
+		v.Calls = append(v.Calls, "back:"+visitID)
+	}
+	return nil
+}
+
 // Status returns the current status of a visit.
 func (v *Visits) Status(id string) string {
 	v.mu.Lock()
@@ -431,10 +462,19 @@ func (b *Billing) VoidLabLines(_ context.Context, _, orderID string) error {
 	return nil
 }
 
-// Notifier records the urgent orders.
+// Notifier records the urgent orders and the abnormal results (as "doctor:result").
 type Notifier struct {
-	mu     sync.Mutex
-	Urgent []string
+	mu       sync.Mutex
+	Urgent   []string
+	Abnormal []string
+}
+
+// AbnormalResult records the doctor and the result id.
+func (n *Notifier) AbnormalResult(_ context.Context, _, doctorID, resultID string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.Abnormal = append(n.Abnormal, doctorID+":"+resultID)
+	return nil
 }
 
 // UrgentOrder records the order id.
@@ -451,5 +491,6 @@ func (s *Store) MarkResulted(orderID string) {
 	defer s.mu.Unlock()
 	if o, ok := s.orders[orderID]; ok && len(o.Items) > 0 {
 		o.Items[0].Status = domain.ItemResulted
+		s.results[o.Items[0].ResultID].Status = domain.ItemResulted
 	}
 }
