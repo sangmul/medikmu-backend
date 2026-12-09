@@ -1,0 +1,71 @@
+package service
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/records/domain"
+)
+
+// Alert is a safety banner on the chart header.
+type Alert struct{ Kind, Text string }
+
+// Chart is the aggregated read behind the chart header, the Summary and Medicines tabs and the printable summary.
+//
+// Parts owned by modules that are not built yet are empty: current medicines (prescriptions), recent lab results and
+// the pending lab count (labs), immunizations (the mobile immunization module). They are not fields here because
+// they have no source; the HTTP layer answers `[]`, `[]`, 0 and null for them, and the module that adds a source
+// extends this struct.
+type Chart struct {
+	Patient      domain.PatientProfile
+	Alerts       []Alert
+	OpenVisit    *domain.OpenVisit
+	LatestVitals *domain.Vitals
+	Diagnoses    []domain.Diagnosis // every diagnosis on the chart that is not removed, resolved ones included
+	RecentVisits []domain.RecordSummary
+}
+
+// ChartSummary assembles the chart of a patient: one call per source (patients, appointments, vitals, diagnoses,
+// records), none per row, so the cost does not grow with the history. One audit row (`record.chart_read`).
+func (s *Service) ChartSummary(ctx context.Context, who authctx.Principal, patientID string) (Chart, error) {
+	if err := s.noteAccess(who); err != nil {
+		return Chart{}, err
+	}
+	if !uuidRe.MatchString(patientID) {
+		return Chart{}, domain.ErrNotFound
+	}
+	profile, err := s.patients.Profile(ctx, who.FacilityID, patientID)
+	if err != nil {
+		return Chart{}, err
+	}
+	c := Chart{Patient: profile, Alerts: []Alert{}, Diagnoses: []domain.Diagnosis{}, RecentVisits: []domain.RecordSummary{}}
+	for _, a := range profile.Allergies {
+		c.Alerts = append(c.Alerts, Alert{Kind: "allergy", Text: a})
+	}
+	if c.OpenVisit, err = s.visits.OpenVisit(ctx, who.FacilityID, patientID); err != nil {
+		return Chart{}, fmt.Errorf("open visit: %w", err)
+	}
+	vit, err := s.store.PatientVitals(ctx, who.FacilityID, patientID, domain.VitalsFilter{Limit: 1})
+	if err != nil {
+		return Chart{}, err
+	}
+	if len(vit) > 0 {
+		c.LatestVitals = &vit[0]
+	}
+	dx, err := s.store.ListDiagnoses(ctx, who.FacilityID, patientID, domain.DiagnosisFilter{Limit: domain.ChartDiagnoses})
+	if err != nil {
+		return Chart{}, err
+	}
+	c.Diagnoses = append(c.Diagnoses, dx[:min(len(dx), domain.ChartDiagnoses)]...)
+	recent, err := s.store.ListRecords(ctx, who.FacilityID, patientID, domain.RecordFilter{Limit: domain.RecentVisits})
+	if err != nil {
+		return Chart{}, err
+	}
+	c.RecentVisits = append(c.RecentVisits, recent[:min(len(recent), domain.RecentVisits)]...)
+	titled(c.RecentVisits)
+	if err := s.record(ctx, who, "record.chart_read", "patient", patientID, patientID, nil); err != nil {
+		return Chart{}, err
+	}
+	return c, nil
+}

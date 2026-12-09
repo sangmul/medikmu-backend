@@ -24,6 +24,9 @@ type Store struct {
 	history   map[key][]domain.Vitals
 	diagnoses map[key]*domain.Diagnosis
 	catalog   []domain.Icd10
+	records   map[key]*domain.Record
+	revisions map[key][]int // record -> versions kept as revisions
+	lastAudit map[key]time.Time
 	// VisitDates maps a visit to its facility-local date, filled by tests (default "2026-12-01").
 	VisitDates map[string]string
 }
@@ -31,7 +34,8 @@ type Store struct {
 // NewStore returns an empty store with the given catalog.
 func NewStore(catalog ...domain.Icd10) *Store {
 	return &Store{names: map[string]string{}, vitals: map[key]domain.Vitals{}, history: map[key][]domain.Vitals{},
-		diagnoses: map[key]*domain.Diagnosis{}, catalog: catalog, VisitDates: map[string]string{}}
+		diagnoses: map[key]*domain.Diagnosis{}, catalog: catalog,
+		records: map[key]*domain.Record{}, revisions: map[key][]int{}, lastAudit: map[key]time.Time{}, VisitDates: map[string]string{}}
 }
 
 // AddUser registers the name shown for a user id.
@@ -267,12 +271,20 @@ type Visits struct {
 	visits map[string]Visit
 	// Today is the facility-local day returned by LocalDate.
 	Today string
+	// CompleteErr, when set, is returned by Complete (the visit stays as it is).
+	CompleteErr error
+	// Completed lists the visits Complete moved to done, in order.
+	Completed []string
+	// Open is what OpenVisit returns per patient.
+	Open map[string]domain.OpenVisit
 }
 
 var _ domain.Visits = (*Visits)(nil)
 
 // NewVisits returns an empty fake whose local day is 2026-12-01.
-func NewVisits() *Visits { return &Visits{visits: map[string]Visit{}, Today: "2026-12-01"} }
+func NewVisits() *Visits {
+	return &Visits{visits: map[string]Visit{}, Today: "2026-12-01", Open: map[string]domain.OpenVisit{}}
+}
 
 // Add registers or replaces a visit.
 func (v *Visits) Add(facilityID string, ref domain.VisitRef) {
@@ -297,14 +309,17 @@ func (v *Visits) LocalDate(context.Context, string, time.Time) (string, error) {
 
 // Patients is a fake domain.Patients.
 type Patients struct {
-	mu  sync.Mutex
-	set map[key]bool
+	mu       sync.Mutex
+	set      map[key]bool
+	profiles map[key]domain.PatientProfile
 }
 
 var _ domain.Patients = (*Patients)(nil)
 
 // NewPatients returns an empty fake.
-func NewPatients() *Patients { return &Patients{set: map[key]bool{}} }
+func NewPatients() *Patients {
+	return &Patients{set: map[key]bool{}, profiles: map[key]domain.PatientProfile{}}
+}
 
 // Add registers a patient of a facility.
 func (p *Patients) Add(facilityID, id string) {
@@ -318,4 +333,80 @@ func (p *Patients) Exists(_ context.Context, facilityID, id string) (bool, error
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.set[key{facilityID, id}], nil
+}
+
+// OpenVisit returns the visit registered in Open for the patient.
+func (v *Visits) OpenVisit(_ context.Context, _, patientID string) (*domain.OpenVisit, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if o, ok := v.Open[patientID]; ok {
+		return &o, nil
+	}
+	return nil, nil
+}
+
+// Complete marks the visit done (or returns CompleteErr).
+func (v *Visits) Complete(_ context.Context, facilityID, _, visitID string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.CompleteErr != nil {
+		return v.CompleteErr
+	}
+	x, ok := v.visits[visitID]
+	if !ok || x.FacilityID != facilityID {
+		return domain.ErrNotFound
+	}
+	x.Status = "done"
+	v.visits[visitID] = x
+	v.Completed = append(v.Completed, visitID)
+	return nil
+}
+
+// SetProfile registers the chart header projection of a patient (and the patient itself).
+func (p *Patients) SetProfile(facilityID string, pr domain.PatientProfile) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.set[key{facilityID, pr.ID}] = true
+	p.profiles[key{facilityID, pr.ID}] = pr
+}
+
+// Profile returns the projection set with SetProfile, or a bare one with just the id for a patient added with Add.
+func (p *Patients) Profile(_ context.Context, facilityID, id string) (domain.PatientProfile, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.set[key{facilityID, id}] {
+		return domain.PatientProfile{}, domain.ErrNotFound
+	}
+	if pr, ok := p.profiles[key{facilityID, id}]; ok {
+		return pr, nil
+	}
+	return domain.PatientProfile{ID: id}, nil
+}
+
+// Doctors is a fake domain.Doctors: the specialty per doctor id, general_practice when unknown.
+type Doctors struct {
+	mu          sync.Mutex
+	specialties map[string]string
+}
+
+var _ domain.Doctors = (*Doctors)(nil)
+
+// NewDoctors returns an empty fake.
+func NewDoctors() *Doctors { return &Doctors{specialties: map[string]string{}} }
+
+// Set registers the profile specialty of a doctor.
+func (d *Doctors) Set(doctorID, specialty string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.specialties[doctorID] = specialty
+}
+
+// Specialty returns the registered specialty or general_practice (the profile default).
+func (d *Doctors) Specialty(_ context.Context, _, doctorID string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s, ok := d.specialties[doctorID]; ok {
+		return s, nil
+	}
+	return "general_practice", nil
 }
