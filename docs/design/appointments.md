@@ -20,7 +20,7 @@ Fees differ for in-person and video.
 ```
 doctor_profiles   (facility_id, user_id)  PK  — specialty, bio, slot_minutes, fee_in_person, fee_video,
                                                bookable boolean, listed_publicly boolean
-doctor_hours      (id, facility_id, user_id, weekday 0-6, start_time, end_time)
+doctor_hours      (id, facility_id, user_id, weekday 0-6 (0 = Sunday, as Postgres DOW and Go time.Weekday; decided in #12), start_time, end_time, room)
 doctor_leaves     (id, facility_id, user_id, from_date, to_date, reason)
 appointments      (id, facility_id, doctor_user_id, patient_id NULL → patients,
                    booked_by_user_id NULL, family_member_id NULL,

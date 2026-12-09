@@ -54,6 +54,9 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/objstore"
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
+	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
+	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
+	schedulestore "github.com/sangmul/medikmu-backend/internal/schedule/store"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
 	settingshttp "github.com/sangmul/medikmu-backend/internal/settings/http"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
@@ -152,9 +155,15 @@ func run() error {
 			authSvc.VerifyAccessToken,
 		).Mount,
 	}
-	// Doctors: schedules (issue #12) will pass doctorsservice.WithHours(...) so bookable requires an hours row;
-	// until then that rule is not enforced.
-	mounts = append(mounts, doctorshttp.New(doctorsservice.New(doctorsstore.New(pool), auditor), authSvc.VerifyAccessToken).Mount)
+	// Schedule (hours, leave, availability, slots). Existing appointments arrive with #13 through
+	// scheduleservice.WithAppointments; until then nobody has any visits.
+	scheduleSvc := scheduleservice.New(schedulestore.New(pool), auditor)
+	// Doctors: bookable requires at least one hours row, answered by the schedule service.
+	mounts = append(mounts, doctorshttp.New(
+		doctorsservice.New(doctorsstore.New(pool), auditor, doctorsservice.WithHours(doctorHours{scheduleSvc})),
+		authSvc.VerifyAccessToken,
+	).Mount)
+	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
@@ -228,6 +237,14 @@ func sweepFiles(ctx context.Context, svc *filesservice.Service) {
 			}
 		}
 	}
+}
+
+// doctorHours adapts the schedule service to the port the doctors module declares (doctorsservice.HoursChecker),
+// so neither module imports the other.
+type doctorHours struct{ svc *scheduleservice.Service }
+
+func (d doctorHours) HasHours(ctx context.Context, facilityID, userID string) (bool, error) {
+	return d.svc.HasHours(ctx, facilityID, userID)
 }
 
 // facilityFiles adapts the files service to the port the facilities module declares, so neither imports the other.
