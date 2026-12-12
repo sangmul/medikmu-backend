@@ -6,7 +6,7 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
 
 | Issue | Adds | Where it plugs in |
 |---|---|---|
-| #23 safety checks, compounds, formulary | the safety engine, formulary and compound agents, the live check endpoint | implement `domain.SafetyChecker` (a new `safety` package or files in `service`) and pass it with `service.WithSafety`; `Sign` already runs it, blocks on stop-level issues (422 `safety_check_failed`) and stores the issues in `safety_snapshot` |
+| #23 safety checks, compounds, formulary (done) | the safety engine, formulary and compound agents, templates, frequent medicines, the live check endpoint | `domain/safety` (pure rules) behind `service.NewSafety` (`domain.SafetyChecker`, wired with `WithSafety`); `Sign` runs it, blocks on stop-level issues (422 `safety_check_failed`) and stores the issues in `safety_snapshot`; the reference data is `domain.Reference` (`WithReference`) |
 | #24 pharmacy hand-off | `GET /pharmacies`, the pharmacy queue and the statuses after `sent_to_pharmacy` | implement `domain.Pharmacies` (`service.WithPharmacies`); the pharmacy statuses already exist in the CHECK and in `domain`; add columns and endpoints in a new migration. The pharmacy facility reads only through its own endpoints, never by loosening the `facility_id` filters here |
 | #25 PDF | `GET /prescriptions/{id}/pdf` | reads `service.Get` |
 | #31 patient app | `/me/prescriptions`, `/me/medications` | add `...ForSelf` service methods with a relationship check; `service.CurrentMedicines` (no audit, no role) is the shared projection, the caller audits |
@@ -59,12 +59,38 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
 - **Transactions** never call the pool: each store transaction uses only its own connection and the read-back happens after it ends.
   The store tests run the signing, edit and void paths in parallel on a pool of 2 connections.
 
-## Not wired in #22 (honest list)
+## Not wired yet (honest list)
 
-- **Safety engine** (#23): `domain.SafetyChecker` is not connected, so signing runs no checks and `safety` is always `{ok: true, issues: []}`.
-  The sign path, the 422 mapping and the snapshot column are in place and tested with a fake checker.
 - **Pharmacy directory** (#24): `domain.Pharmacies` is not connected, so `destination.kind: "pharmacy"` always answers 422 `pharmacy_not_found`
   in the running API; the `sent_to_pharmacy` path (status, `rx.send` audit row, destination columns) is tested with a fake directory and in the store.
   `pharmacy_id` is the pharmacy facility's id (`prescriptions.pharmacy_facility_id`). The pharmacy fields of `GET /prescriptions/{id}`
   (`verified_by_name`, `verified_at`, `ready_at`, `return_reason`, `pharmacy_note`, `collected_by`) are `null` until #24 fills them.
 - **`GET /prescriptions` filters** use facility-local days of creation (`from`, `to`).
+
+## Safety engine and reference data (#23)
+
+- **One function.** `domain/safety.Check` is pure (no I/O, no clock). `service.Safety` loads the reference rows a request needs and calls it; both
+  `POST /prescriptions/check` and `POST /prescriptions/{id}/sign` go through the same `domain.SafetyChecker`, so signing refuses whatever the live check
+  calls a stop. Rules (stable `code`): `penicillin_allergy`, `min_age`, `duplicate_therapy`, `compound_empty`, `amount_missing`, `max_dose_exceeded`,
+  `ingredient_also_prescribed` (stop) and `weight_unknown` (warning). The check output is `severity` `stop|warn`; the sign response keeps its
+  `item_index`/`level` shape (`stop|warning`).
+- **Interactions are not checked**, and the check response says so (`not_checked: ["interactions"]`). There is no licensed interaction dataset yet; the
+  web's "No drug interactions" message must not be shown.
+- **Rules worth knowing.** A dose is `amount x doses_per_day / weight_kg`, rounded to one decimal like the web, and a dose equal to the maximum passes;
+  topical forms are skipped; `doses_per_day` wins over the frequency text, which is parsed only as "once", "twice", "N times" (a frequency that is not
+  a fixed number is simply not dose-checked, and no "doses in range" is claimed for it). Duplicate therapy needs a `medicine_code` (two lines with the same
+  `active_ingredient`); free text lines are not judged. The ingredient clash matches the first word of the name like the web. Age is in completed years.
+  Allergy matching is a case-insensitive substring "penicillin" on `patients.allergies[]`; a coded allergy catalog is a follow-up.
+- **Lenient live check.** The compose screen is half-filled, so an empty compound or a missing amount are findings, not 422s; only shape and limits are
+  validated. Signing still validates the saved draft strictly.
+- **Global reference tables** (`medicines`, `compound_forms`, `compound_agents`, `prescription_templates`, migration 000028) are a documented exception to
+  the tenant rule: no patient or facility data, read-only for the API. Doctor-owned templates carry `facility_id` and `owner_user_id` (a CHECK ties scope to
+  both) and are listed only to their owner; creating them is post-MVP. `medicines` is meant to be shared with the patient app's `GET /medicines` (Phase 3) and
+  pharmacy inventory (`medicine_code`). The seeded maximum doses come from the web and need a clinical pharmacist's review before production.
+- **Frequent medicines** count the calling doctor's lines of signed, not void prescriptions in the last 7, 30 or 365 days, compound lines excluded, scoped
+  to the facility (index `prescriptions_doctor_signed_idx`).
+- **Formulary with `patient_id`** annotates `blocked` and `unsuitable` from that patient's allergies and age; a patient of another facility is a 404, so
+  nothing leaks. `stock` is filled through the optional `domain.Stock` port (`WithStock`, for the in-house pharmacy); it is not wired yet, so it is null.
+- **Roles.** Doctor: everything. Pharmacist: `GET /compound-agents` only. Nurse and admin: none of these endpoints.
+- **Audit.** `rx.check` (patient id, line and issue counts) and `rx.formulary_read` (only with `patient_id`; patient id and result count). Never lines, names,
+  queries or messages. Reference reads without a patient write nothing.

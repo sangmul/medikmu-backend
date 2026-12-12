@@ -31,6 +31,8 @@ type Service struct {
 	weights    domain.Weights       // optional
 	pharmacies domain.Pharmacies    // optional (#24)
 	safety     domain.SafetyChecker // optional (#23)
+	reference  domain.Reference     // optional (#23): formulary, compound agents, templates, frequent medicines
+	stock      domain.Stock         // optional: the in-house pharmacy's stock
 	now        func() time.Time
 }
 
@@ -52,6 +54,13 @@ func WithPharmacies(p domain.Pharmacies) Option { return func(s *Service) { s.ph
 
 // WithSafety connects the safety engine (#23). Without it signing runs no safety check.
 func WithSafety(c domain.SafetyChecker) Option { return func(s *Service) { s.safety = c } }
+
+// WithReference connects the prescribing reference data (#23). Without it the formulary endpoints answer
+// ErrReferenceDown.
+func WithReference(r domain.Reference) Option { return func(s *Service) { s.reference = r } }
+
+// WithStock connects the in-house pharmacy's stock for the formulary (optional; stock stays empty without it).
+func WithStock(st domain.Stock) Option { return func(s *Service) { s.stock = st } }
 
 // New builds a Service. visits and patients are the consumer-side ports to the appointments and patients modules.
 func New(store domain.Store, rec audit.Recorder, visits domain.Visits, patients domain.Patients, opts ...Option) *Service {
@@ -321,10 +330,11 @@ func (s *Service) Sign(ctx context.Context, who authctx.Principal, id string, re
 		if err != nil {
 			return Signed{}, err
 		}
-		issues, err = s.safety.Check(ctx, domain.SafetyRequest{FacilityID: who.FacilityID, Patient: profile, WeightKg: p.WeightKg, Items: p.Items})
+		res, err := s.safety.Check(ctx, domain.SafetyRequest{FacilityID: who.FacilityID, Patient: profile, WeightKg: p.WeightKg, Items: p.Items})
 		if err != nil {
 			return Signed{}, fmt.Errorf("safety check: %w", err)
 		}
+		issues = res.Issues
 		if stops := domain.Blocking(issues); len(stops) > 0 {
 			return Signed{}, &domain.SafetyFailedError{Issues: stops}
 		}
