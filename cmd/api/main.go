@@ -181,8 +181,8 @@ func run() error {
 	mounts = append(mounts, recordshttp.New(recordsSvc, authSvc.VerifyAccessToken).Mount)
 	// Labs (#20): catalog, outside-lab suggestions and orders. Results and review extend the same module.
 	mounts = append(mounts, labshttp.New(labsSvc, authSvc.VerifyAccessToken, labshttp.WithIdempotency(idemStore)).Mount)
-	// Prescriptions (#22): drafts, signing and current medicines. The safety engine (#23) and the pharmacy directory
-	// (#24) plug into the service with rxservice.WithSafety and WithPharmacies.
+	// Prescriptions (#22): drafts, signing and current medicines. The safety engine and formulary (#23) are wired in
+	// records.go; the pharmacy directory (#24) plugs in with rxservice.WithPharmacies.
 	mounts = append(mounts, rxhttp.New(stack.rx, authSvc.VerifyAccessToken, rxhttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)

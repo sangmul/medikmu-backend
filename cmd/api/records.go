@@ -84,8 +84,12 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		})
 	}
 	signer := &rxSigner{}
-	prescriptions := rxservice.New(rxstore.New(pool), rec, rxVisits{sch.appointments}, rxPatients{patients},
-		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}))
+	rxStore := rxstore.New(pool)
+	// The safety engine (#23) reads the same reference data as the formulary endpoints; signing and POST /prescriptions/check
+	// run the same function.
+	prescriptions := rxservice.New(rxStore, rec, rxVisits{sch.appointments}, rxPatients{patients},
+		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}),
+		rxservice.WithReference(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
 	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs, rx: prescriptions, rxSigner: signer}

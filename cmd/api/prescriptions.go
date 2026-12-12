@@ -19,8 +19,9 @@ import (
 
 // The prescriptions module reads visits from appointments, patients from patients, the latest weight from records and
 // checks the signing PIN with the auth module; records in turn shows the current medicines and the prescription ids of
-// a visit. Neither module imports the other: these adapters implement each side's port. The safety engine (#23) and
-// the pharmacy directory (#24) are optional ports that are not wired yet (see docs/design/prescriptions.md).
+// a visit. Neither module imports the other: these adapters implement each side's port. The safety engine and the
+// formulary (#23) are wired in records.go; the pharmacy directory (#24) is an optional port that is not wired yet (see
+// docs/design/prescriptions.md).
 
 // rxVisits adapts the appointments service to the prescriptions module's Visits port.
 type rxVisits struct{ svc *appointmentsservice.Service }

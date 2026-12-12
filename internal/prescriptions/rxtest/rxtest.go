@@ -177,13 +177,14 @@ func (p *Pharmacies) Pharmacy(_ context.Context, _, id string) (domain.Pharmacy,
 // Safety is a fake safety engine returning the issues the test set.
 type Safety struct {
 	Issues []domain.SafetyIssue
+	Passed []string
 	Seen   []domain.SafetyRequest
 }
 
 // Check implements domain.SafetyChecker.
-func (s *Safety) Check(_ context.Context, in domain.SafetyRequest) ([]domain.SafetyIssue, error) {
+func (s *Safety) Check(_ context.Context, in domain.SafetyRequest) (domain.SafetyResult, error) {
 	s.Seen = append(s.Seen, in)
-	return s.Issues, nil
+	return domain.SafetyResult{Issues: s.Issues, Passed: s.Passed}, nil
 }
 
 type row struct {
