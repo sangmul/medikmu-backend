@@ -56,7 +56,7 @@ func newEnv(t *testing.T) *env {
 	visits.Add(facB, domain.VisitRef{ID: visBob, PatientID: patBob, Status: "in_room"})
 	st := rxtest.NewStore(patients)
 	e := &env{authStore: as, auth: auth, store: st, signer: rxtest.NewSigner(), safety: &rxtest.Safety{}, visits: visits, audit: &audit.Memory{}}
-	svc := service.New(st, e.audit, visits, patients, service.WithSigner(e.signer), service.WithSafety(e.safety), service.WithPharmacies(&rxtest.Pharmacies{Names: map[string]string{pharmaID: "Apotek Klinik Sehat Bersama"}}),
+	svc := service.New(st, e.audit, visits, patients, service.WithSigner(e.signer), service.WithSafety(e.safety), service.WithReference(rxtest.NewReference()), service.WithPharmacies(&rxtest.Pharmacies{Names: map[string]string{pharmaID: "Apotek Klinik Sehat Bersama"}}),
 		service.WithWeights(&rxtest.Weights{ByPatient: map[string]float64{patKen: 11.8}}), service.WithClock(func() time.Time { return time.Date(2026, 12, 2, 3, 14, 0, 0, time.UTC) }))
 	h := rxhttp.New(svc, auth.VerifyAccessToken, rxhttp.WithIdempotency(idempotency.NewMemory()))
 	router := httpx.NewRouter(config.Config{}, h.Mount)

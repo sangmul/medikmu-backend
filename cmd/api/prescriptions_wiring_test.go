@@ -138,7 +138,7 @@ func TestPrescriptionsEndToEnd(t *testing.T) {
 	body := fmt.Sprintf(`{"patient_id":"%s","visit_id":"%s","items":[
 	  {"medicine_code":"PARACETAMOL_SYR_120","name":"Paracetamol syrup","strength":"120 mg / 5 mL","dose":"5 mL","frequency":"3 times a day, after meals","doses_per_day":3,"duration":"3 days","quantity":"1 bottle (60 mL)"},
 	  {"name":"Compound powder packets","dose":"1 packet","frequency":"3 times a day","duration":"3 days","quantity_count":10,
-	   "compound":{"form":"powder_packets","ingredients":[{"name":"Paracetamol","amount":"120"},{"name":"Ambroxol","amount":"5"}]}}]}`, patID, visit)
+	   "compound":{"form":"powder_packets","ingredients":[{"name":"Dexamethasone","amount":"0.5"},{"name":"Ambroxol","amount":"5"}]}}]}`, patID, visit)
 
 	// Roles: nurse and pharmacist have no access; a doctor of another facility cannot use this patient or visit.
 	for _, tok := range []string{nurse, pharm} {
@@ -170,6 +170,42 @@ func TestPrescriptionsEndToEnd(t *testing.T) {
 	}
 	if code, _ := do("GET", "/api/v1/prescriptions/"+rxID, docB, ""); code != 404 {
 		t.Fatalf("facility B reads: %d", code)
+	}
+
+	// Safety engine (#23) on the seeded reference data: the live check and signing are the same function. The weight
+	// comes from the measured vitals (11.8 kg), so 750 mg three times a day is 190.7 mg/kg a day.
+	overdose := `{"id":"x1","name":"Compound packets","dose":"1 packet","frequency":"3 times a day","duration":"3 days","quantity_count":10,
+	  "compound":{"form":"powder_packets","ingredients":[{"agent_code":"PARACETAMOL","name":"Paracetamol","amount":"750"}]}}`
+	code, chk := do("POST", "/api/v1/prescriptions/check", doc, fmt.Sprintf(`{"patient_id":"%s","items":[%s]}`, patID, overdose))
+	issues, _ := chk["issues"].([]any)
+	if code != 200 || chk["ok"] != false || len(issues) != 1 || issues[0].(map[string]any)["code"] != "max_dose_exceeded" ||
+		issues[0].(map[string]any)["item_id"] != "x1" || !strings.Contains(issues[0].(map[string]any)["message"].(string), "190.7 mg/kg") {
+		t.Fatalf("live check: %d %v", code, chk)
+	}
+	if code, _ := do("POST", "/api/v1/prescriptions/check", docB, fmt.Sprintf(`{"patient_id":"%s","items":[]}`, patID)); code != 404 {
+		t.Fatalf("facility B checks facility A's patient: %d", code)
+	}
+	odBody := fmt.Sprintf(`{"patient_id":"%s","items":[%s]}`, patID, overdose)
+	code, odRx := do("POST", "/api/v1/prescriptions", doc, odBody)
+	if code != 201 {
+		t.Fatalf("overdose draft: %d %v", code, odRx)
+	}
+	odID := odRx["id"].(string)
+	if code, m := do("POST", "/api/v1/prescriptions/"+odID+"/sign", doc, `{"destination":{"kind":"paper"},"signing_pin":"482916"}`); code != 422 || errCode(m) != "safety_check_failed" {
+		t.Fatalf("an overdose must not be signed: %d %v", code, m)
+	}
+	if code, _ := do("DELETE", "/api/v1/prescriptions/"+odID, doc, ""); code != 204 {
+		t.Fatalf("delete overdose draft: %d", code)
+	}
+	code, form := do("GET", "/api/v1/formulary?q=cetirizine&patient_id="+patID, doc, "")
+	if rows, _ := form["data"].([]any); code != 200 || len(rows) != 2 || rows[1].(map[string]any)["unsuitable"] == nil || rows[0].(map[string]any)["unsuitable"] != nil {
+		t.Fatalf("formulary for a 2 year old: %d %v", code, form)
+	}
+	if code, ag := do("GET", "/api/v1/compound-agents", pharm, ""); code != 200 || len(ag["agents"].([]any)) != 9 || len(ag["forms"].([]any)) != 4 {
+		t.Fatalf("compound agents: %d %v", code, ag)
+	}
+	if code, tp := do("GET", "/api/v1/prescription-templates", doc, ""); code != 200 || len(tp["data"].([]any)) != 4 {
+		t.Fatalf("templates: %d %v", code, tp)
 	}
 
 	// Sign: a wrong PIN is refused, a token works once, and the visit is completed through the appointments service.
@@ -231,6 +267,16 @@ func TestPrescriptionsEndToEnd(t *testing.T) {
 		t.Fatalf("list: %d %v", code, list)
 	}
 
+	// Frequently prescribed counts the doctor's own signed lines (the compound line is not a medicine to prescribe again);
+	// another doctor and another facility see nothing.
+	code, fq := do("GET", "/api/v1/prescriptions/frequent", doc, "")
+	if rows, _ := fq["data"].([]any); code != 200 || len(rows) != 1 || rows[0].(map[string]any)["medicine_code"] != "PARACETAMOL_SYR_120" || rows[0].(map[string]any)["count"] != float64(1) {
+		t.Fatalf("frequent: %d %v", code, fq)
+	}
+	if _, fb := do("GET", "/api/v1/prescriptions/frequent", docB, ""); len(fb["data"].([]any)) != 0 {
+		t.Fatalf("facility B frequent: %v", fb)
+	}
+
 	// A void prescription leaves every list again.
 	if code, m := do("POST", "/api/v1/prescriptions/"+rxID+"/void", doc, `{"reason":"Wrong dose written"}`); code != 200 || m["status"] != "void" {
 		t.Fatalf("void: %d %v", code, m)
@@ -249,7 +295,7 @@ func TestPrescriptionsEndToEnd(t *testing.T) {
 		}
 	}
 	var leaked int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action LIKE 'rx.%' AND (metadata::text ILIKE '%Paracetamol%' OR metadata::text ILIKE '%Ambroxol%' OR metadata::text ILIKE '%Wrong dose%' OR metadata::text ILIKE '%Salsabila%')`).Scan(&leaked); err != nil || leaked != 0 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action LIKE 'rx.%' AND (metadata::text ILIKE '%Paracetamol%' OR metadata::text ILIKE '%Dexamethasone%' OR metadata::text ILIKE '%Ambroxol%' OR metadata::text ILIKE '%Wrong dose%' OR metadata::text ILIKE '%Salsabila%')`).Scan(&leaked); err != nil || leaked != 0 {
 		t.Fatalf("medicine text in audit metadata: %d %v", leaked, err)
 	}
 	var other int

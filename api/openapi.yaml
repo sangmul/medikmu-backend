@@ -4918,8 +4918,8 @@ paths:
         `destination.kind` `paper` gives status `signed`; `pharmacy` gives `sent_to_pharmacy` and needs a `pharmacy_id` the
         caller may send to (422 `pharmacy_not_found`; there is no pharmacy directory yet, so every `pharmacy_id` is unknown
         until the pharmacy hand-off exists). The safety check runs on the server; a stop-level issue blocks signing (422
-        `safety_check_failed`, details keyed by line), warnings do not and are stored with the prescription. Until the safety
-        engine exists the check finds nothing.
+        `safety_check_failed`, details keyed by line), warnings do not and are stored with the prescription. It is the same
+        engine as `POST /prescriptions/check`; interactions between medicines are not checked.
         The number `RX-yy-nnnnnn` is allocated here, per facility and year, unique and gapless also under concurrency. A
         signed prescription is immutable. `complete_visit` (default false) then completes the linked visit through the
         appointments service as the signing doctor (422 when there is no visit); if that step fails the response is 409
@@ -5029,6 +5029,184 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404":
           description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/check:
+    post:
+      tags: [prescriptions]
+      operationId: checkPrescription
+      summary: Live safety check of a prescription being composed (nothing is saved)
+      description: |
+        Role doctor. The server-side version of the "Safety check" panel. It runs the same engine as
+        `POST /prescriptions/{id}/sign`, so a client cannot bypass it. Lines carry the client's own `id`, echoed in
+        `issues[].item_id`. The draft is still being composed, so an empty compound or a missing amount are findings
+        (`compound_empty`, `amount_missing`), not request errors; only the shape and limits give 422. When `weight_kg` is
+        omitted the latest measured weight is used.
+        Rules, each with a stable `code`: `penicillin_allergy` (a flagged medicine or agent and an allergy containing
+        "penicillin", case-insensitive), `min_age`, `duplicate_therapy` (two lines of the same active ingredient),
+        `compound_empty`, `amount_missing`, `max_dose_exceeded` (non-topical compounds: mg per dose x doses per day / weight,
+        above the agent's maximum mg/kg/day; equal to the maximum passes; `doses_per_day` or, when absent, the frequency
+        text "once", "twice", "N times"), `ingredient_also_prescribed` and `weight_unknown` (a warning). `severity` `stop`
+        blocks signing, `warn` does not. `passed` names the checks that ran clean.
+        **Drug-drug interactions are not checked** and the response says so in `not_checked`; clients must not claim it.
+        Audited as `rx.check` (patient id, line and issue counts; never the lines). `Cache-Control: no-store`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RxCheckRequest" }
+      responses:
+        "200":
+          description: The findings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RxCheckResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`unavailable` (the reference data is not connected)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/frequent:
+    get:
+      tags: [prescriptions]
+      operationId: listFrequentMedicines
+      summary: Medicines the calling doctor signs most
+      description: |
+        Role doctor. Counted over the caller's own signed, not void prescriptions of the period (`week` 7 days, `month` 30
+        days, the default, `year` 365 days). Compound lines are not counted. Scoped to the caller's facility.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 4 } }
+        - { name: period, in: query, schema: { type: string, enum: [week, month, year], default: month } }
+      responses:
+        "200":
+          description: Most used first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/FrequentMedicine" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_request` (period)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /formulary:
+    get:
+      tags: [prescriptions]
+      operationId: listFormulary
+      summary: Prescribing view of the medicine catalog
+      description: |
+        Role doctor. Global reference data (the `medicines` table the patient app's `/medicines` will share). With
+        `patient_id` each item is annotated for that patient: `blocked` (penicillin allergy; the web hides the item) and
+        `unsuitable` (below the minimum age; the web shows it disabled). The patient must belong to the caller's facility
+        (404 otherwise), so nothing of other patients leaks. Using `patient_id` is audited as `rx.formulary_read` (patient
+        id and result count; never the query). `stock` is filled only when the facility has an in-house pharmacy, else null.
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 }, description: "Case-insensitive name search" }
+        - { name: group, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: Medicines ordered by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/FormularyItem" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Patient not found in this facility (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: "`unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /compound-agents:
+    get:
+      tags: [prescriptions]
+      operationId: listCompoundAgents
+      summary: Compound (racikan) forms and agents
+      description: |
+        Roles doctor and pharmacist. Global reference data: the forms a compound can take (with the wording defaults) and the
+        ingredients a pharmacist can mix, with the usual maximum mg/kg/day the safety engine checks. A pharmacy facility
+        adding its own agents is post-MVP. The maximum doses come from the web seed and need a clinical pharmacist's review
+        before production. `Cache-Control: private, max-age=300`.
+      responses:
+        "200":
+          description: Forms and agents
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CompoundReference" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503":
+          description: "`unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescription-templates:
+    get:
+      tags: [prescriptions]
+      operationId: listPrescriptionTemplates
+      summary: Prescription templates
+      description: |
+        Role doctor. The global templates followed by the caller's own (`scope: doctor`, none until creating them ships,
+        post-MVP). `medicine_codes` are formulary codes.
+      responses:
+        "200":
+          description: The templates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/PrescriptionTemplate" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503":
+          description: "`unavailable`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -7571,6 +7749,140 @@ components:
                   level: { type: string, enum: [stop, warning] }
                   code: { type: string }
                   message: { type: string }
+    RxCheckItem:
+      type: object
+      description: A line as the compose screen holds it; only the fields the rules read matter.
+      properties:
+        id: { type: string, maxLength: 64, description: "The client's own line id, echoed in issues[].item_id" }
+        medicine_code: { type: string, pattern: "^[A-Z0-9_]{1,40}$" }
+        name: { type: string, maxLength: 120 }
+        dose: { type: string }
+        frequency: { type: string, maxLength: 120 }
+        doses_per_day: { type: integer, minimum: 1, maximum: 24 }
+        duration: { type: string }
+        quantity: { type: string }
+        quantity_count: { type: integer, minimum: 1, maximum: 10000 }
+        compound: { type: object, allOf: [{ $ref: "#/components/schemas/Compound" }], nullable: true }
+    RxCheckRequest:
+      type: object
+      required: [patient_id]
+      properties:
+        patient_id: { type: string, format: uuid }
+        weight_kg: { type: number, minimum: 0.3, maximum: 400, description: "Defaults to the latest measured weight" }
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/RxCheckItem" }
+    RxCheckResult:
+      type: object
+      required: [ok, issues, passed, not_checked]
+      properties:
+        ok: { type: boolean, description: "False when any issue is a stop" }
+        issues:
+          type: array
+          items:
+            type: object
+            required: [severity, code, item_id, message]
+            properties:
+              severity: { type: string, enum: [stop, warn] }
+              code:
+                type: string
+                enum: [penicillin_allergy, min_age, duplicate_therapy, compound_empty, amount_missing, max_dose_exceeded, ingredient_also_prescribed, weight_unknown]
+              item_id: { type: string, nullable: true, description: "Null for an issue about the whole prescription" }
+              ingredient: { type: string, description: "Agent code, when the issue is about a compound ingredient" }
+              message: { type: string }
+        passed:
+          type: array
+          items: { type: string, enum: [allergy_checked, age_checked, doses_in_range] }
+        not_checked:
+          type: array
+          description: "What the engine does not do. Always contains `interactions` (no interaction database in the MVP)."
+          items: { type: string }
+    FormularyItem:
+      type: object
+      required: [code, name, strength, group, form, default_dose, default_frequency, default_doses_per_day, default_duration, default_quantity, default_instructions, penicillin, min_age_years, stock, blocked, unsuitable]
+      properties:
+        code: { type: string, example: AMOXICILLIN_SYR_125 }
+        name: { type: string }
+        strength: { type: string, nullable: true }
+        group: { type: string }
+        form: { type: string, example: syrup }
+        default_dose: { type: string }
+        default_frequency: { type: string }
+        default_doses_per_day: { type: integer, nullable: true }
+        default_duration: { type: string }
+        default_quantity: { type: string }
+        default_instructions: { type: string }
+        penicillin: { type: boolean }
+        min_age_years: { type: integer, nullable: true }
+        stock: { type: string, nullable: true, description: "Only with an in-house pharmacy" }
+        blocked:
+          type: object
+          nullable: true
+          description: "Set with patient_id when the medicine is hidden for the patient"
+          properties:
+            code: { type: string, enum: [penicillin_allergy] }
+            message: { type: string, example: "Hidden: penicillin allergy" }
+        unsuitable:
+          type: object
+          nullable: true
+          description: "Set with patient_id when the medicine is not suitable for the patient's age"
+          properties:
+            code: { type: string, enum: [min_age] }
+            message: { type: string, example: "Not suitable under 6 years" }
+    CompoundReference:
+      type: object
+      required: [forms, agents]
+      properties:
+        forms:
+          type: array
+          items:
+            type: object
+            required: [code, label, unit, counted, topical, defaults]
+            properties:
+              code: { type: string, enum: [powder_packets, capsules, syrup_mix, ointment_or_cream] }
+              label: { type: string }
+              unit: { type: string }
+              counted: { type: boolean, description: "The total is counted in whole units (packets, capsules)" }
+              topical: { type: boolean, description: "No dose per kg check" }
+              defaults:
+                type: object
+                properties:
+                  dose: { type: string }
+                  frequency: { type: string }
+                  duration: { type: string }
+                  quantity: { type: string }
+                  instructions: { type: string }
+        agents:
+          type: array
+          items:
+            type: object
+            required: [code, name, group, topical, max_mg_per_kg_day, typical_amount, min_age_years, penicillin]
+            properties:
+              code: { type: string }
+              name: { type: string }
+              group: { type: string }
+              topical: { type: boolean }
+              max_mg_per_kg_day: { type: number, nullable: true }
+              typical_amount: { type: string }
+              min_age_years: { type: integer, nullable: true }
+              penicillin: { type: boolean }
+    PrescriptionTemplate:
+      type: object
+      required: [id, name, description, medicine_codes, scope]
+      properties:
+        id: { type: string, example: "global:fever-children" }
+        name: { type: string }
+        description: { type: string }
+        medicine_codes: { type: array, items: { type: string } }
+        scope: { type: string, enum: [global, doctor] }
+    FrequentMedicine:
+      type: object
+      required: [name, medicine_code, count]
+      properties:
+        name: { type: string }
+        medicine_code: { type: string, nullable: true }
+        count: { type: integer }
     Medication:
       type: object
       required: [name, strength, detail, since, ends_on, badge, prescription_id]

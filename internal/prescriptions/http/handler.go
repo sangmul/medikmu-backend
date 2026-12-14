@@ -30,6 +30,11 @@ type Prescriptions interface {
 	Get(ctx context.Context, who authctx.Principal, id string) (domain.Prescription, error)
 	List(ctx context.Context, who authctx.Principal, f domain.ListFilter, statuses string) (service.Page, error)
 	Medications(ctx context.Context, who authctx.Principal, patientID string) ([]domain.Medicine, error)
+	Check(ctx context.Context, who authctx.Principal, in domain.CheckInput) (domain.CheckResult, error)
+	Formulary(ctx context.Context, who authctx.Principal, f service.FormularyFilter) ([]domain.FormularyItem, error)
+	CompoundAgents(ctx context.Context, who authctx.Principal) (service.CompoundReference, error)
+	Templates(ctx context.Context, who authctx.Principal) ([]domain.Template, error)
+	Frequent(ctx context.Context, who authctx.Principal, period string, limit int) ([]domain.FrequentMedicine, error)
 }
 
 // Handler serves the prescription endpoints.
@@ -69,6 +74,12 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/prescriptions/{id}/sign", auth(idem(http.HandlerFunc(h.sign))))
 	mux.Handle("POST /api/v1/prescriptions/{id}/void", auth(http.HandlerFunc(h.void)))
 	mux.Handle("GET /api/v1/patients/{id}/medications", auth(http.HandlerFunc(h.medications)))
+	// Prescribing reference and safety (#23). "check" and "frequent" are literal paths and win over {id}.
+	mux.Handle("POST /api/v1/prescriptions/check", auth(http.HandlerFunc(h.check)))
+	mux.Handle("GET /api/v1/prescriptions/frequent", auth(http.HandlerFunc(h.frequent)))
+	mux.Handle("GET /api/v1/formulary", auth(http.HandlerFunc(h.formulary)))
+	mux.Handle("GET /api/v1/compound-agents", auth(http.HandlerFunc(h.compoundAgents)))
+	mux.Handle("GET /api/v1/prescription-templates", auth(http.HandlerFunc(h.templates)))
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -85,6 +96,7 @@ type compoundBody struct {
 }
 
 type itemInput struct {
+	ID            string        `json:"id"` // live check only: the client's own line id
 	MedicineCode  string        `json:"medicine_code"`
 	Name          string        `json:"name"`
 	Strength      string        `json:"strength"`
@@ -112,7 +124,7 @@ func (b draftInput) toDomain() domain.DraftInput {
 		in.VisitID = *b.VisitID
 	}
 	for _, it := range b.Items {
-		d := domain.Item{MedicineCode: it.MedicineCode, Name: it.Name, Strength: it.Strength, Dose: it.Dose, Frequency: it.Frequency, DosesPerDay: it.DosesPerDay,
+		d := domain.Item{ID: it.ID, MedicineCode: it.MedicineCode, Name: it.Name, Strength: it.Strength, Dose: it.Dose, Frequency: it.Frequency, DosesPerDay: it.DosesPerDay,
 			Duration: it.Duration, Quantity: it.Quantity, QuantityCount: it.QuantityCount, Instructions: it.Instructions}
 		if it.Compound != nil {
 			c := &domain.Compound{Form: it.Compound.Form, Ingredients: make([]domain.Ingredient, 0, len(it.Compound.Ingredients))}
@@ -521,6 +533,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusForbidden, "invalid_pin", "PIN salah.")
 	case errors.Is(err, domain.ErrPinNotSet):
 		httpx.Error(w, http.StatusConflict, "signing_pin_not_set", "PIN penandatanganan belum diatur.")
+	case errors.Is(err, domain.ErrReferenceDown):
+		httpx.Error(w, http.StatusServiceUnavailable, "unavailable", "Data obat belum tersedia.")
 	case errors.Is(err, domain.ErrSigningDown):
 		httpx.Error(w, http.StatusServiceUnavailable, "signing_unavailable", "Penandatanganan belum tersedia.")
 	default:

@@ -29,6 +29,14 @@ func CanVoid(role string) bool { return role == roleDoctor || role == roleAdmin 
 // CanReadMedications reports whether a role may read the current medicines of a patient.
 func CanReadMedications(role string) bool { return role == roleDoctor }
 
+// CanCheck reports whether a role may run the live safety check, read the formulary, templates and frequent medicines:
+// doctors only (they are the prescribers).
+func CanCheck(role string) bool { return role == roleDoctor }
+
+// CanReadAgents reports whether a role may read the compound agents and forms: the prescriber and the pharmacist who
+// mixes the compound.
+func CanReadAgents(role string) bool { return role == roleDoctor || role == "pharmacist" }
+
 // Statuses (snake_case of the web's RxStatus).
 const (
 	StatusDraft            = "draft"
@@ -388,10 +396,12 @@ type Signer interface {
 
 // SafetyIssue is one finding of the safety check. ItemIndex is the zero based line, -1 for the whole prescription.
 type SafetyIssue struct {
-	ItemIndex int    `json:"item_index"`
-	Level     string `json:"level"` // stop | warning
-	Code      string `json:"code"`
-	Message   string `json:"message"`
+	ItemIndex  int    `json:"item_index"`
+	Level      string `json:"level"` // stop | warning
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	ItemID     string `json:"-"`                    // the line's id as the caller sent it (live check)
+	Ingredient string `json:"ingredient,omitempty"` // compound ingredient agent code, when the issue is about one
 }
 
 // SafetyRequest is what the safety engine of #23 checks.
@@ -402,10 +412,18 @@ type SafetyRequest struct {
 	Items      []Item
 }
 
-// SafetyChecker is the optional port of the safety engine (#23): allergy, age, duplicate therapy, compound dose per
-// kg. Stop-level issues block signing. Without a checker nothing is checked.
+// SafetyResult is the outcome of a safety check: the findings and the names of the checks that ran clean. Drug-drug
+// interactions are never checked in the MVP and no result may claim they were.
+type SafetyResult struct {
+	Issues []SafetyIssue
+	Passed []string
+}
+
+// SafetyChecker is the port of the safety engine (#23): allergy, age, duplicate therapy, compound dose per kg. The live
+// check endpoint and signing call the same function. Stop-level issues block signing. Without a checker nothing is
+// checked.
 type SafetyChecker interface {
-	Check(ctx context.Context, in SafetyRequest) ([]SafetyIssue, error)
+	Check(ctx context.Context, in SafetyRequest) (SafetyResult, error)
 }
 
 // Blocking returns the stop-level issues.
