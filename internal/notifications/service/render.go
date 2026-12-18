@@ -31,7 +31,8 @@ var securityReasons = map[string]string{ //nolint:gosec // display texts, not cr
 }
 
 // systemReasons are the detail lines of staff "system" notifications, by data.reason.
-var systemReasons = map[string]string{"licence_changed": "Nomor izin praktik seorang tenaga kesehatan diubah dan perlu diverifikasi"}
+var systemReasons = map[string]string{"licence_changed": "Nomor izin praktik seorang tenaga kesehatan diubah dan perlu diverifikasi",
+	"prescription_returned": "Apotek mengembalikan sebuah resep dan perlu direvisi"}
 
 // PushTitle is the generic push title for a notification: static text by kind, never data.
 func PushTitle(n domain.Notification) string {

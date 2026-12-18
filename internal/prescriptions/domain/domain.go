@@ -217,6 +217,16 @@ type Prescription struct {
 	VoidedAt     *time.Time
 	VoidReason   string
 	History      []StatusEvent
+
+	// The pharmacy hand-off (#24), as the prescriber sees it.
+	SentAt          *time.Time
+	VerifiedByName  string
+	VerifiedAt      *time.Time
+	ReadyAt         *time.Time
+	ReturnReason    string
+	PharmacyNote    string
+	CollectedAt     *time.Time
+	CollectedByName string
 }
 
 // VisibleTo reports whether the doctor or admin with this user id may see the prescription: a draft is private to its
@@ -385,6 +395,8 @@ type Pharmacy struct {
 // ErrPharmacyNotFound for an id the facility may not send to. Without a port every pharmacy is unknown.
 type Pharmacies interface {
 	Pharmacy(ctx context.Context, facilityID, pharmacyID string) (Pharmacy, error)
+	// Directory is the "Send to" list of the facility: its in-house pharmacy first, then outside pharmacies that opted in.
+	Directory(ctx context.Context, facilityID string, q PharmacyQuery) ([]PharmacyListing, error)
 }
 
 // Signer is the consumer-side port to the signing PIN and the single-use signing tokens of the auth module (adapter in

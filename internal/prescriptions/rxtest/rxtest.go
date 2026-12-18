@@ -22,6 +22,10 @@ var (
 	_ domain.Signer        = (*Signer)(nil)
 	_ domain.Weights       = (*Weights)(nil)
 	_ domain.Pharmacies    = (*Pharmacies)(nil)
+	_ domain.PharmacyStore = (*Store)(nil)
+	_ domain.Settings      = (*Settings)(nil)
+	_ domain.Notifier      = (*Notifier)(nil)
+	_ domain.Dispenser     = (*Dispenser)(nil)
 	_ domain.SafetyChecker = (*Safety)(nil)
 )
 
@@ -174,6 +178,21 @@ func (p *Pharmacies) Pharmacy(_ context.Context, _, id string) (domain.Pharmacy,
 	return domain.Pharmacy{ID: id, Name: name}, nil
 }
 
+// Directory implements domain.Pharmacies: the entries of Listings, or one per name.
+func (p *Pharmacies) Directory(_ context.Context, _ string, q domain.PharmacyQuery) ([]domain.PharmacyListing, error) {
+	var out []domain.PharmacyListing
+	for id, name := range p.Names {
+		if q.Q == "" || strings.Contains(strings.ToLower(name), strings.ToLower(q.Q)) {
+			out = append(out, domain.PharmacyListing{ID: id, Name: name, Kind: domain.PharmacyExternal})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if q.Limit > 0 && len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	return out, nil
+}
+
 // Safety is a fake safety engine returning the issues the test set.
 type Safety struct {
 	Issues []domain.SafetyIssue
@@ -192,7 +211,9 @@ type row struct {
 	domain.Prescription
 	patientID string
 	// Pharmacy bookkeeping the Postgres store keeps in columns.
-	signedBy string
+	signedBy   string
+	verifiedBy string
+	collection *domain.Collection
 }
 
 // Store is a goroutine-safe in-memory domain.Store.
@@ -205,11 +226,15 @@ type Store struct {
 	seq      int
 	// Dates maps a prescription id to the facility-local signing day (default: the UTC day).
 	Dates map[string]string
+	// PaymentTypes and Facilities feed the pharmacy's view: a patient's payment type, and a facility's name.
+	PaymentTypes map[string]string
+	Facilities   map[string]string
 }
 
 // NewStore returns an empty store that reads patient names from patients.
 func NewStore(patients *Patients) *Store {
-	return &Store{patients: patients, People: map[string]string{}, rows: map[string]*row{}, counters: map[string]int{}, Dates: map[string]string{}}
+	return &Store{patients: patients, People: map[string]string{}, rows: map[string]*row{}, counters: map[string]int{}, Dates: map[string]string{},
+		PaymentTypes: map[string]string{}, Facilities: map[string]string{}}
 }
 
 func (s *Store) id() string {
@@ -246,6 +271,10 @@ func (s *Store) view(r *row) domain.Prescription {
 		p.History = []domain.StatusEvent{}
 	}
 	p.Doctor.FullName = s.People[p.Doctor.ID]
+	p.VerifiedByName = s.People[r.verifiedBy]
+	if r.collection != nil {
+		p.CollectedByName = r.collection.CollectorName
+	}
 	if prof, err := s.patients.Profile(context.Background(), r.facilityID, r.patientID); err == nil {
 		p.Patient = domain.PatientRef{ID: prof.ID, FullName: prof.FullName, MRN: s.patients.mrn[prof.ID], BirthDate: prof.BirthDate}
 	}
@@ -294,7 +323,7 @@ func (s *Store) ReplaceDraft(_ context.Context, facilityID, id string, in domain
 	if err != nil {
 		return domain.Prescription{}, err
 	}
-	if r.Status != domain.StatusDraft {
+	if r.Status != domain.StatusDraft && r.Status != domain.StatusReturnedToDoctor {
 		return domain.Prescription{}, domain.ErrSigned
 	}
 	r.VisitID, r.WeightKg, r.WeightSource, r.Items, r.UpdatedAt = in.VisitID, in.WeightKg, in.WeightSource, s.assign(in.Items), in.At.UTC()
@@ -338,6 +367,9 @@ func (s *Store) Sign(_ context.Context, facilityID, id string, in domain.SignInp
 	r.Status, r.SignedAt, r.UpdatedAt, r.signedBy = in.Status, &at, at, in.ActorID
 	d := in.Destination
 	r.Destination = &d
+	if in.Status == domain.StatusSentToPharmacy {
+		r.SentAt = &at
+	}
 	r.History = append(r.History, domain.StatusEvent{Status: in.Status, At: at})
 	return r.Number, nil
 }

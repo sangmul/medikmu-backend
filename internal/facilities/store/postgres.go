@@ -171,8 +171,8 @@ func (s *Postgres) Settings(ctx context.Context, facilityID string) (domain.Sett
 		raw []byte
 	)
 	err := s.pool.QueryRow(ctx, `
-		SELECT pharmacy_billing, pharmacist_required, accepted_payments, updated_at FROM facility_settings WHERE facility_id = $1`,
-		facilityID).Scan(&st.PharmacyBilling, &st.PharmacistRequired, &raw, &st.UpdatedAt)
+		SELECT pharmacy_billing, pharmacist_required, accepts_prescriptions, accepted_payments, updated_at FROM facility_settings WHERE facility_id = $1`,
+		facilityID).Scan(&st.PharmacyBilling, &st.PharmacistRequired, &st.AcceptsPrescriptions, &raw, &st.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Settings{}, false, nil
 	}
@@ -192,12 +192,13 @@ func (s *Postgres) SaveSettings(ctx context.Context, facilityID, updatedBy strin
 	}
 	var at time.Time
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO facility_settings (facility_id, pharmacy_billing, pharmacist_required, accepted_payments, updated_by)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO facility_settings (facility_id, pharmacy_billing, pharmacist_required, accepts_prescriptions, accepted_payments, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (facility_id) DO UPDATE SET pharmacy_billing = EXCLUDED.pharmacy_billing,
-			pharmacist_required = EXCLUDED.pharmacist_required, accepted_payments = EXCLUDED.accepted_payments,
+			pharmacist_required = EXCLUDED.pharmacist_required, accepts_prescriptions = EXCLUDED.accepts_prescriptions,
+			accepted_payments = EXCLUDED.accepted_payments,
 			updated_by = EXCLUDED.updated_by, updated_at = now()
-		RETURNING updated_at`, facilityID, st.PharmacyBilling, st.PharmacistRequired, raw, nullable(updatedBy)).Scan(&at)
+		RETURNING updated_at`, facilityID, st.PharmacyBilling, st.PharmacistRequired, st.AcceptsPrescriptions, raw, nullable(updatedBy)).Scan(&at)
 	if err != nil {
 		return domain.Settings{}, fmt.Errorf("save settings: %w", err)
 	}

@@ -35,6 +35,14 @@ type Prescriptions interface {
 	CompoundAgents(ctx context.Context, who authctx.Principal) (service.CompoundReference, error)
 	Templates(ctx context.Context, who authctx.Principal) ([]domain.Template, error)
 	Frequent(ctx context.Context, who authctx.Principal, period string, limit int) ([]domain.FrequentMedicine, error)
+	Pharmacies(ctx context.Context, who authctx.Principal, q domain.PharmacyQuery) ([]domain.PharmacyListing, error)
+	Resend(ctx context.Context, who authctx.Principal, id string, req service.ResendRequest) (domain.Prescription, error)
+	PharmacyList(ctx context.Context, who authctx.Principal, req service.PharmacyQueue) (service.PharmacyPage, error)
+	PharmacyGet(ctx context.Context, who authctx.Principal, id string) (domain.PharmacyRx, error)
+	Verify(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
+	Return(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
+	Ready(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
+	Collect(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
 }
 
 // Handler serves the prescription endpoints.
@@ -80,6 +88,15 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/formulary", auth(http.HandlerFunc(h.formulary)))
 	mux.Handle("GET /api/v1/compound-agents", auth(http.HandlerFunc(h.compoundAgents)))
 	mux.Handle("GET /api/v1/prescription-templates", auth(http.HandlerFunc(h.templates)))
+	// Pharmacy hand-off (#24). The /pharmacy/ routes are for the pharmacy facility's staff.
+	mux.Handle("GET /api/v1/pharmacies", auth(http.HandlerFunc(h.pharmacies)))
+	mux.Handle("POST /api/v1/prescriptions/{id}/resend", auth(http.HandlerFunc(h.resend)))
+	mux.Handle("GET /api/v1/pharmacy/prescriptions", auth(http.HandlerFunc(h.pharmacyList)))
+	mux.Handle("GET /api/v1/pharmacy/prescriptions/{id}", auth(http.HandlerFunc(h.pharmacyGet)))
+	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/verify", auth(http.HandlerFunc(h.verifyRx)))
+	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/return", auth(http.HandlerFunc(h.returnToDoctor)))
+	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/ready", auth(http.HandlerFunc(h.ready)))
+	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/collect", auth(idem(http.HandlerFunc(h.collect)))) // a double tap hands over once
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -193,7 +210,7 @@ type detailBody struct {
 	StatusHistory []historyBody `json:"status_history"`
 	VoidedAt      *string       `json:"voided_at"`
 	VoidReason    *string       `json:"void_reason"`
-	// The pharmacy hand-off (#24) fills these; until then they are always null.
+	// The pharmacy hand-off (#24), as the prescriber sees it.
 	VerifiedByName *string `json:"verified_by_name"`
 	VerifiedAt     *string `json:"verified_at"`
 	ReadyAt        *string `json:"ready_at"`
@@ -231,7 +248,9 @@ func toPrescription(p domain.Prescription) prescriptionBody {
 }
 
 func toDetail(p domain.Prescription) detailBody {
-	d := detailBody{prescriptionBody: toPrescription(p), StatusHistory: make([]historyBody, 0, len(p.History)), VoidedAt: optTime(p.VoidedAt), VoidReason: optional(p.VoidReason)}
+	d := detailBody{prescriptionBody: toPrescription(p), StatusHistory: make([]historyBody, 0, len(p.History)), VoidedAt: optTime(p.VoidedAt), VoidReason: optional(p.VoidReason),
+		VerifiedByName: optional(p.VerifiedByName), VerifiedAt: optTime(p.VerifiedAt), ReadyAt: optTime(p.ReadyAt), ReturnReason: optional(p.ReturnReason),
+		PharmacyNote: optional(p.PharmacyNote), CollectedBy: optional(p.CollectedByName)}
 	for _, e := range p.History {
 		d.StatusHistory = append(d.StatusHistory, historyBody{Status: e.Status, At: rfc3339(e.At)})
 	}
@@ -487,6 +506,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
 	var sf *domain.SafetyFailedError
 	var locked *domain.SigningLockedError
+	var it *domain.InvalidTransitionError
 	switch {
 	case errors.As(err, &sf):
 		details := map[string]string{}
@@ -509,6 +529,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			map[string]string{"retry_after_seconds": strconv.Itoa(secs)})
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", ve.Fields)
+	case errors.As(err, &it):
+		httpx.ErrorDetails(w, http.StatusConflict, "invalid_transition", "Status resep tidak memungkinkan tindakan ini.", map[string]string{"status": it.From})
+	case errors.Is(err, domain.ErrPharmacistRequired):
+		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Tindakan ini hanya dapat dilakukan oleh apoteker.")
+	case errors.Is(err, domain.ErrIDNotChecked):
+		httpx.Error(w, http.StatusUnprocessableEntity, "id_not_checked", "Periksa identitas pengambil obat terlebih dahulu.")
+	case errors.Is(err, service.ErrPharmacyDown):
+		httpx.Error(w, http.StatusServiceUnavailable, "unavailable", "Layanan apotek belum tersedia.")
 	case errors.Is(err, domain.ErrNotFound):
 		httpx.Error(w, http.StatusNotFound, "not_found", "Data tidak ditemukan.")
 	case errors.Is(err, domain.ErrForbidden):

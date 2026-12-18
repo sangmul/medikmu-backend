@@ -162,10 +162,12 @@ type paymentBody struct {
 }
 
 type settingsBody struct {
-	PharmacyBilling    string      `json:"pharmacy_billing"`
-	PharmacistRequired bool        `json:"pharmacist_required"`
-	AcceptedPayments   paymentBody `json:"accepted_payments"`
-	UpdatedAt          string      `json:"updated_at,omitempty"`
+	PharmacyBilling    string `json:"pharmacy_billing"`
+	PharmacistRequired bool   `json:"pharmacist_required"`
+	// AcceptsPrescriptions is a pointer so that a client that does not know the field keeps the saved value.
+	AcceptsPrescriptions *bool       `json:"accepts_prescriptions"`
+	AcceptedPayments     paymentBody `json:"accepted_payments"`
+	UpdatedAt            string      `json:"updated_at,omitempty"`
 }
 
 type memberResponse struct {
@@ -248,7 +250,8 @@ func toFacility(f domain.Facility) facilityResponse {
 
 func toSettings(s domain.Settings) settingsBody {
 	p := s.AcceptedPayments
-	b := settingsBody{PharmacyBilling: s.PharmacyBilling, PharmacistRequired: s.PharmacistRequired,
+	accepts := s.AcceptsPrescriptions
+	b := settingsBody{PharmacyBilling: s.PharmacyBilling, PharmacistRequired: s.PharmacistRequired, AcceptsPrescriptions: &accepts,
 		AcceptedPayments: paymentBody{Cash: p.Cash, QRIS: p.QRIS, Card: p.Card, BPJS: p.BPJS, Insurance: p.Insurance}}
 	if !s.UpdatedAt.IsZero() {
 		b.UpdatedAt = rfc3339(s.UpdatedAt)
@@ -318,9 +321,15 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := req.AcceptedPayments
+	accepts := false
+	if req.AcceptsPrescriptions != nil {
+		accepts = *req.AcceptsPrescriptions
+	} else if cur, err := h.svc.Settings(r.Context(), who); err == nil {
+		accepts = cur.AcceptsPrescriptions
+	}
 	st, err := h.svc.UpdateSettings(r.Context(), who, domain.Settings{PharmacyBilling: req.PharmacyBilling,
-		PharmacistRequired: req.PharmacistRequired,
-		AcceptedPayments:   domain.PaymentMethods{Cash: p.Cash, QRIS: p.QRIS, Card: p.Card, BPJS: p.BPJS, Insurance: p.Insurance}})
+		PharmacistRequired: req.PharmacistRequired, AcceptsPrescriptions: accepts,
+		AcceptedPayments: domain.PaymentMethods{Cash: p.Cash, QRIS: p.QRIS, Card: p.Card, BPJS: p.BPJS, Insurance: p.Insurance}})
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -100,8 +100,10 @@ type Document struct {
 type Settings struct {
 	PharmacyBilling    string // separate | combined
 	PharmacistRequired bool
-	AcceptedPayments   PaymentMethods
-	UpdatedAt          time.Time
+	// AcceptsPrescriptions makes a pharmacy facility appear in the "Send to" list of clinics (#24). Pharmacies only.
+	AcceptsPrescriptions bool
+	AcceptedPayments     PaymentMethods
+	UpdatedAt            time.Time
 }
 
 // PaymentMethods says which payment methods the facility accepts.

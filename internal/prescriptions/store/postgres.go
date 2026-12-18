@@ -33,12 +33,15 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 const rxCols = `p.id::text, COALESCE(p.number, ''), p.status, p.patient_id::text, pt.full_name, pt.mrn, to_char(pt.birth_date, 'YYYY-MM-DD'),
 	COALESCE(p.appointment_id::text, ''), p.doctor_user_id::text, COALESCE(u.full_name, ''), p.weight_kg::float8, COALESCE(p.weight_source, ''),
 	COALESCE(p.destination_kind, ''), COALESCE(p.pharmacy_facility_id::text, ''), COALESCE(p.pharmacy_name, ''),
-	p.created_at, p.updated_at, p.signed_at, p.voided_at, COALESCE(p.void_reason, '')`
+	p.created_at, p.updated_at, p.signed_at, p.voided_at, COALESCE(p.void_reason, ''),
+	p.sent_at, COALESCE(vu.full_name, ''), p.verified_at, p.ready_at, COALESCE(p.return_reason, ''), COALESCE(p.pharmacy_note, ''), p.collected_at,
+	CASE p.collected_by_kind WHEN 'other' THEN COALESCE(p.collector_name, '') WHEN 'patient_or_guardian' THEN pt.full_name ELSE '' END`
 
 const rxFrom = `
 	FROM prescriptions p
 	JOIN patients pt ON pt.id = p.patient_id AND pt.facility_id = p.facility_id
-	LEFT JOIN users u ON u.id = p.doctor_user_id`
+	LEFT JOIN users u ON u.id = p.doctor_user_id
+	LEFT JOIN users vu ON vu.id = p.verified_by`
 
 const itemCols = `id::text, COALESCE(medicine_code, ''), name, COALESCE(strength, ''), dose, frequency, doses_per_day::int, duration,
 	COALESCE(quantity, ''), quantity_count, COALESCE(instructions, ''), compound`
@@ -47,13 +50,18 @@ func scanPrescription(row pgx.Row) (domain.Prescription, error) {
 	var p domain.Prescription
 	var kind, pharmacyID, pharmacyName string
 	err := row.Scan(&p.ID, &p.Number, &p.Status, &p.Patient.ID, &p.Patient.FullName, &p.Patient.MRN, &p.Patient.BirthDate, &p.VisitID, &p.Doctor.ID, &p.Doctor.FullName,
-		&p.WeightKg, &p.WeightSource, &kind, &pharmacyID, &pharmacyName, &p.CreatedAt, &p.UpdatedAt, &p.SignedAt, &p.VoidedAt, &p.VoidReason)
+		&p.WeightKg, &p.WeightSource, &kind, &pharmacyID, &pharmacyName, &p.CreatedAt, &p.UpdatedAt, &p.SignedAt, &p.VoidedAt, &p.VoidReason,
+		&p.SentAt, &p.VerifiedByName, &p.VerifiedAt, &p.ReadyAt, &p.ReturnReason, &p.PharmacyNote, &p.CollectedAt, &p.CollectedByName)
 	if err != nil {
 		return p, err
 	}
 	p.CreatedAt, p.UpdatedAt = p.CreatedAt.UTC(), p.UpdatedAt.UTC()
 	utc(&p.SignedAt)
 	utc(&p.VoidedAt)
+	utc(&p.SentAt)
+	utc(&p.VerifiedAt)
+	utc(&p.ReadyAt)
+	utc(&p.CollectedAt)
 	if kind != "" {
 		p.Destination = &domain.Destination{Kind: kind, PharmacyID: pharmacyID, PharmacyName: pharmacyName}
 	}
@@ -116,7 +124,7 @@ func (s *Postgres) Get(ctx context.Context, facilityID, id string) (domain.Presc
 	}
 	rows.Close()
 	p.History = []domain.StatusEvent{}
-	ev, err := s.pool.Query(ctx, `SELECT status, at FROM prescription_events WHERE facility_id = $1 AND prescription_id = $2 ORDER BY id`, facilityID, id)
+	ev, err := s.pool.Query(ctx, `SELECT status, at FROM prescription_events WHERE prescription_id = $1 ORDER BY id`, id) // the pharmacy's steps carry its own facility id
 	if err != nil {
 		return domain.Prescription{}, err
 	}
@@ -223,7 +231,7 @@ func (s *Postgres) replaceTx(ctx context.Context, facilityID, id string, in doma
 	if err != nil {
 		return err
 	}
-	if status != domain.StatusDraft {
+	if status != domain.StatusDraft && status != domain.StatusReturnedToDoctor { // a returned prescription is corrected by its doctor
 		return domain.ErrSigned
 	}
 	tag, err := tx.Exec(ctx, `
@@ -323,7 +331,7 @@ func (s *Postgres) Sign(ctx context.Context, facilityID, id string, in domain.Si
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE prescriptions SET number = $3, status = $4, destination_kind = $5, pharmacy_facility_id = $6, pharmacy_name = $7,
-		       safety_snapshot = $8, signed_at = $9, updated_at = $9
+		       safety_snapshot = $8, signed_at = $9, updated_at = $9, sent_at = CASE WHEN $4::text = 'sent_to_pharmacy' THEN $9::timestamptz END
 		WHERE facility_id = $1 AND id = $2`,
 		facilityID, id, number, in.Status, in.Destination.Kind, nullable(in.Destination.PharmacyID), nullable(in.Destination.PharmacyName), snapshot, at); err != nil {
 		return "", err
