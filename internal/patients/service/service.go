@@ -28,6 +28,7 @@ type Service struct {
 	store  domain.Store
 	audit  audit.Recorder
 	visits domain.Visits // nil: the list carries no appointment facts
+	links  domain.Links  // nil: linked is always false
 	now    func() time.Time
 }
 
@@ -36,6 +37,9 @@ type Option func(*Service)
 
 // WithVisits supplies next-appointment and last-visit facts for the patient list.
 func WithVisits(v domain.Visits) Option { return func(s *Service) { s.visits = v } }
+
+// WithLinks supplies the link status shown on a single patient.
+func WithLinks(l domain.Links) Option { return func(s *Service) { s.links = l } }
 
 // New builds a Service.
 func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {
@@ -95,7 +99,7 @@ func (s *Service) Get(ctx context.Context, who authctx.Principal, id string) (do
 	if err := s.record(ctx, who, "patient.read", p.ID); err != nil {
 		return domain.Patient{}, err
 	}
-	return p, nil
+	return s.withLinked(ctx, p)
 }
 
 // Exists reports whether the patient belongs to the facility. It is the port other modules (records) use to scope a
@@ -143,7 +147,7 @@ func (s *Service) Update(ctx context.Context, who authctx.Principal, id string, 
 	if err := s.record(ctx, who, "patient.update", updated.ID); err != nil {
 		return domain.Patient{}, err
 	}
-	return updated, nil
+	return s.withLinked(ctx, updated)
 }
 
 // Archive removes a patient from active lists. The row and its history are kept.
@@ -207,4 +211,17 @@ func (s *Service) record(ctx context.Context, who authctx.Principal, action, id 
 		return fmt.Errorf("audit %s: %w", action, err)
 	}
 	return nil
+}
+
+// withLinked fills Linked from the links module.
+func (s *Service) withLinked(ctx context.Context, p domain.Patient) (domain.Patient, error) {
+	if s.links == nil {
+		return p, nil
+	}
+	linked, err := s.links.Linked(ctx, p.FacilityID, p.ID)
+	if err != nil {
+		return domain.Patient{}, fmt.Errorf("link status: %w", err)
+	}
+	p.Linked = linked
+	return p, nil
 }

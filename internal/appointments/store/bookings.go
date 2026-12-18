@@ -93,3 +93,34 @@ func (s *Postgres) QueueAhead(ctx context.Context, facilityID, doctorID string, 
 	}
 	return n, nil
 }
+
+// LinkPatient sets the patient of an appointment of the facility that has none. The same patient again is a no-op.
+func (s *Postgres) LinkPatient(ctx context.Context, facilityID, id, patientID string) error {
+	if !uuidRe.MatchString(id) {
+		return domain.ErrNotFound
+	}
+	if !uuidRe.MatchString(patientID) {
+		return domain.ErrPatientNotFound
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE appointments a SET patient_id = $3::uuid, updated_at = now()
+		WHERE a.facility_id::text = $1 AND a.id::text = $2 AND a.patient_id IS NULL
+		AND EXISTS (SELECT 1 FROM patients p WHERE p.id = $3::uuid AND p.facility_id = a.facility_id AND p.archived_at IS NULL)`,
+		strings.ToLower(facilityID), strings.ToLower(id), strings.ToLower(patientID))
+	if err != nil {
+		return fmt.Errorf("link patient: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	cur, err := s.Get(ctx, facilityID, id)
+	switch {
+	case err != nil:
+		return err
+	case cur.Patient != nil && strings.EqualFold(cur.Patient.ID, patientID):
+		return nil
+	case cur.Patient != nil:
+		return domain.ErrPatientConflict
+	default:
+		return domain.ErrPatientNotFound
+	}
+}

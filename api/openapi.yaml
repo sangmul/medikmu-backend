@@ -18,6 +18,7 @@ security:
 tags:
   - name: auth
   - name: bookings
+  - name: links
   - name: me
   - name: patients
   - name: facilities
@@ -5845,6 +5846,190 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /family-members/{id}/patient-links:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [links]
+      operationId: claimPatientLink
+      summary: Claim a facility patient record for a family member
+      description: |
+        Patient context, owner of the member. Links the member to the record `mrn` + `birth_date` at `facility_id` after a
+        verification: `phone_last4` or `nik_last4` (last 4 digits on the clinic's record) or `clinic_code` (the one-time code
+        from `POST /patients/{id}/link-codes`). A wrong facility, MRN, birth date or verification is always the same 404
+        `link_not_found`. 5 attempts an hour and 20 a day per account (429 `rate_limited` with `Retry-After`); 10 failed
+        verifications within 24 hours lock the account for 24 hours. A record linked to another account is 409
+        `patient_already_linked` (the clinic must unlink it); a member already linked at that facility is 409 `link_exists`.
+        Audited as `patient_link.create` (ids only; the submitted values are never logged).
+
+        Access rule of every patient-facing health endpoint: a caller may read health data of patient P only if an active link
+        joins a family member they own to P; everything else is 404, never 403.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [facility_id, mrn, birth_date, verification]
+              properties:
+                facility_id: { type: string, format: uuid }
+                mrn: { type: string, maxLength: 30, example: RM-000231 }
+                birth_date: { type: string, format: date }
+                verification:
+                  type: object
+                  additionalProperties: false
+                  required: [method, value]
+                  properties:
+                    method: { type: string, enum: [phone_last4, nik_last4, clinic_code] }
+                    value: { type: string, description: "4 digits, or the 8-character clinic code (dash optional)" }
+      responses:
+        "201":
+          description: Linked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [links]
+      operationId: listPatientLinks
+      summary: Facility records a family member is linked to
+      description: Active links only, newest first. Another account's member is 404 `family_member_not_found`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/PatientLinkListItem" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /family-members/{id}/patient-links/{linkId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [links]
+      operationId: deletePatientLink
+      summary: Unlink a facility record
+      description: |
+        Sets `revoked_at`; the clinic's record is untouched. The member's data from that facility disappears from the app at once.
+        Audited as `patient_link.revoke`.
+      security:
+        - bearerAuth: []
+      responses:
+        "204": { description: Unlinked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /appointments/{id}/link-patient:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [links]
+      operationId: linkAppointmentPatient
+      summary: Link the booking's family member to a patient record (front desk)
+      description: |
+        Roles admin, doctor, nurse, staff of the appointment's facility. For a patient-app booking: either `patient_id` (an
+        existing patient of the facility; send `consent: true`) or `create` (a new record from the front desk's input, with
+        `create.consent: true` captured at the desk; it covers the link too). Without consent 422 `consent_required`. The link
+        belongs to the account that made the booking; the appointment's patient is set to the record. A record linked to
+        another account is 409 `patient_already_linked`; a member already linked at this facility 409 `link_exists`; an
+        appointment that was not booked from the app is 422 `validation_failed`. Audited as `patient_link.create`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                patient_id: { type: string, format: uuid }
+                consent: { type: boolean, description: "Required with patient_id" }
+                create:
+                  allOf:
+                    - $ref: "#/components/schemas/PatientInput"
+                    - type: object
+                      required: [consent]
+                      properties:
+                        consent: { type: boolean }
+      responses:
+        "200":
+          description: Linked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appointment_id, patient_id, link_id]
+                properties:
+                  appointment_id: { type: string, format: uuid }
+                  patient_id: { type: string, format: uuid }
+                  link_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /patients/{id}/link-codes:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [links]
+      operationId: createPatientLinkCode
+      summary: One-time code for the family to claim this record
+      description: |
+        Roles admin, doctor, nurse, staff. An 8-character code (`K7M2-9QXA`, no look-alike characters) valid 7 days, shown once; only
+        its hash is stored. A new code retires the record's older unused ones. Audited as `patient_link.code_create` (the code is
+        never logged).
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: The code
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, expires_at]
+                properties:
+                  code: { type: string, example: K7M2-9QXA }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /patients/{id}/link:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [links]
+      operationId: unlinkPatient
+      summary: End the link of this record (clinic side)
+      description: |
+        Roles admin, doctor, nurse, staff, for a mistaken link. The record is untouched; the account loses access at once.
+        404 `link_not_found` when the record has no active link. Audited as `patient_link.revoke`.
+      security:
+        - bearerAuth: []
+      responses:
+        "204": { description: Unlinked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -6085,6 +6270,34 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    PatientLinkFacility:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string, description: "The city, or the street address when there is no city" }
+    PatientLink:
+      type: object
+      required: [id, family_member_id, facility, mrn, status, created_via, linked_at]
+      properties:
+        id: { type: string, format: uuid }
+        family_member_id: { type: string, format: uuid }
+        facility: { $ref: "#/components/schemas/PatientLinkFacility" }
+        mrn: { type: string }
+        status: { type: string, enum: [active, revoked] }
+        created_via: { type: string, enum: [check_in, claim] }
+        linked_at: { type: string, format: date-time }
+    PatientLinkListItem:
+      type: object
+      required: [id, facility, mrn, status, created_via, linked_at]
+      properties:
+        id: { type: string, format: uuid }
+        facility: { $ref: "#/components/schemas/PatientLinkFacility" }
+        mrn: { type: string }
+        status: { type: string, enum: [active, revoked] }
+        created_via: { type: string, enum: [check_in, claim] }
+        linked_at: { type: string, format: date-time }
     BookingCreateRequest:
       type: object
       additionalProperties: false
@@ -7124,10 +7337,11 @@ components:
       allOf:
         - $ref: "#/components/schemas/PatientInput"
         - type: object
-          required: [id, mrn, consent_at, created_at, updated_at]
+          required: [id, mrn, linked, consent_at, created_at, updated_at]
           properties:
             id: { type: string, format: uuid }
             mrn: { type: string, example: RM-000001 }
+            linked: { type: boolean, description: "Whether a patient app account has an active link to this record (#28). Never says which account. Filled on single reads." }
             consent_at: { type: string, format: date-time }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }

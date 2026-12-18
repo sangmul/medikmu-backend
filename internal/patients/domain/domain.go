@@ -76,7 +76,10 @@ type Patient struct {
 	Conditions []string
 	Notes      string
 
-	UserID    string // linked patient app account, if any
+	UserID string // linked patient app account, if any
+	// Linked is filled by the service on single reads: whether a patient app account has an active link to the record
+	// (#28). It never says which account.
+	Linked    bool
 	ConsentAt time.Time
 	CreatedBy string
 	CreatedAt time.Time
@@ -139,4 +142,9 @@ type Store interface {
 	Archive(ctx context.Context, facilityID, id string, at time.Time) error
 	// List returns up to f.Limit+1 rows so the caller can tell whether another page exists.
 	List(ctx context.Context, facilityID string, f ListFilter) ([]Patient, error)
+}
+
+// Links answers whether a record is linked to a patient app account (the links module).
+type Links interface {
+	Linked(ctx context.Context, facilityID, patientID string) (bool, error)
 }

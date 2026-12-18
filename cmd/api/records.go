@@ -15,6 +15,8 @@ import (
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	labsstore "github.com/sangmul/medikmu-backend/internal/labs/store"
+	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
+	linksstore "github.com/sangmul/medikmu-backend/internal/links/store"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -38,7 +40,9 @@ type clinicalStack struct {
 	labs     *labsservice.Service
 	// rx is the prescriptions service. rxSigner connects it to the auth module's signing PIN: main sets its auth field
 	// (a stack built without it answers 503 signing_unavailable on sign).
-	rx       *rxservice.Service
+	rx *rxservice.Service
+	// links is the links module (#28): the access rule of every patient-facing health endpoint and the front desk's link.
+	links    *linksservice.Service
 	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
@@ -52,7 +56,10 @@ type clinicalStack struct {
 func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservice.Service, appointmentOpts ...appointmentsservice.Option) clinicalStack {
 	extras := &visitExtras{}
 	sch := newScheduling(pool, rec, nil, append([]appointmentsservice.Option{appointmentsservice.WithVisitExtras(extras)}, appointmentOpts...))
-	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}))
+	linkStatus := &patientLinkStatus{}
+	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}), patientsservice.WithLinks(linkStatus))
+	links := linksservice.New(linksstore.New(pool), rec, linksservice.WithPatients(linkPatients{patients}), linksservice.WithAppointments(linkAppointments{sch.appointments}))
+	linkStatus.svc = links
 	doctors := doctorsservice.New(doctorsstore.New(pool), rec)
 	recordsStore := recordsstore.New(pool)
 	// Labs (#20) sits beside records: it needs appointments (hold the visit at the lab) and patients, and both the queue
@@ -99,7 +106,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
-	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	return clinicalStack{scheduling: sch, patients: patients, links: links, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
