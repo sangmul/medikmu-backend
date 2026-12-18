@@ -36,7 +36,7 @@ func (s *Postgres) Transition(ctx context.Context, facilityID, id string, t doma
 			return domain.Appointment{}, gerr
 		case !slices.Contains(t.From, cur.Status):
 			return domain.Appointment{}, &domain.InvalidTransitionError{From: cur.Status, To: t.To}
-		case cur.Patient == nil && t.PatientID == "":
+		case cur.Patient == nil && t.PatientID == "" && !t.Unlinked:
 			return domain.Appointment{}, domain.ErrPatientRequired
 		default:
 			return domain.Appointment{}, domain.ErrPatientNotFound
@@ -71,9 +71,9 @@ func (s *Postgres) applyTransition(ctx context.Context, facilityID, id string, t
 		WHERE facility_id = $1 AND id = $2 AND status = ANY($3::text[])
 		  AND ($5::uuid IS NULL OR patient_id IS NOT NULL OR EXISTS (
 		        SELECT 1 FROM patients WHERE id = $5::uuid AND facility_id = $1 AND archived_at IS NULL))
-		  AND ($4 <> 'waiting' OR status <> 'booked' OR patient_id IS NOT NULL OR $5::uuid IS NOT NULL)
+		  AND ($4 <> 'waiting' OR status <> 'booked' OR patient_id IS NOT NULL OR $5::uuid IS NOT NULL OR $9::boolean)
 		RETURNING id::text`,
-		facilityID, id, t.From, t.To, nullable(t.PatientID), t.At, t.Call, nullable(t.Reason)).Scan(&got)
+		facilityID, id, t.From, t.To, nullable(t.PatientID), t.At, t.Call, nullable(t.Reason), t.Unlinked).Scan(&got)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

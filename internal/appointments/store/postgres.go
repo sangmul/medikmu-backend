@@ -42,7 +42,7 @@ const selectCols = `
 	       COALESCE(a.patient_id::text, ''), COALESCE(p.full_name, ''), COALESCE(p.mrn, ''), p.birth_date, COALESCE(p.sex, ''), COALESCE(p.allergies, '{}'),
 	       a.requested_patient, COALESCE(a.family_member_id::text, ''), COALESCE(a.booked_by_user_id::text, ''),
 	       a.starts_at, a.ends_at, a.minutes, a.kind, a.visit_type, a.status, a.reason, a.note, COALESCE(a.room, ''),
-	       COALESCE(a.booking_code, ''), a.source, a.reminder_requested, a.checked_in_at, a.called_at, a.call_count, a.call_seq, a.in_room_at, a.completed_at,
+	       COALESCE(a.booking_code, ''), a.source, a.reminder_requested, COALESCE(a.reason_code, ''), a.reason_note, a.fee_amount, COALESCE(a.cancel_reason, ''), a.checked_in_at, a.called_at, a.call_count, a.call_seq, a.in_room_at, a.completed_at,
 	       COALESCE(a.created_by::text, ''),
 	       a.created_at, a.updated_at
 	FROM appointments a
@@ -59,7 +59,7 @@ func scan(row pgx.Row) (domain.Appointment, error) {
 		&patientID, &patientName, &mrn, &birth, &sex, &allergies,
 		&requested, &a.FamilyMemberID, &a.BookedByUserID,
 		&a.StartsAt, &a.EndsAt, &a.Minutes, &a.Kind, &a.VisitType, &a.Status, &a.Reason, &a.Note, &a.Room,
-		&a.BookingCode, &a.Source, &a.ReminderRequested, &a.CheckedInAt, &a.CalledAt, &a.CallCount, &a.CallSeq, &a.InRoomAt, &a.CompletedAt, &a.CreatedBy,
+		&a.BookingCode, &a.Source, &a.ReminderRequested, &a.ReasonCode, &a.ReasonNote, &a.FeeAmount, &a.CancelReason, &a.CheckedInAt, &a.CalledAt, &a.CallCount, &a.CallSeq, &a.InRoomAt, &a.CompletedAt, &a.CreatedBy,
 		&a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return domain.Appointment{}, err
@@ -175,14 +175,15 @@ func insertAppointment(ctx context.Context, tx pgx.Tx, a domain.Appointment, act
 	var id string
 	err := tx.QueryRow(ctx, `
 		INSERT INTO appointments (facility_id, doctor_user_id, patient_id, requested_patient, booked_by_user_id, family_member_id,
-			starts_at, minutes, kind, visit_type, reason, note, room, booking_code, source, reminder_requested, created_by)
-		SELECT $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
+			starts_at, minutes, kind, visit_type, reason, note, room, booking_code, source, reminder_requested, created_by,
+			reason_code, reason_note, fee_amount)
+		SELECT $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20
 		WHERE EXISTS (SELECT 1 FROM memberships WHERE facility_id = $1 AND role = 'doctor' AND user_id = $2)
 		  AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM patients WHERE id = $3 AND facility_id = $1 AND archived_at IS NULL))
 		RETURNING id::text`,
 		a.FacilityID, a.Doctor.ID, patientID, requested, nullable(a.BookedByUserID), nullable(a.FamilyMemberID),
 		a.StartsAt, a.Minutes, a.Kind, a.VisitType, a.Reason, a.Note, nullable(a.Room), nullable(a.BookingCode), a.Source,
-		a.ReminderRequested, nullable(actorID)).Scan(&id)
+		a.ReminderRequested, nullable(actorID), nullable(a.ReasonCode), a.ReasonNote, a.FeeAmount).Scan(&id)
 	if err != nil {
 		return "", err
 	}

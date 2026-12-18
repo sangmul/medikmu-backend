@@ -267,7 +267,7 @@ func (m *MemStore) Cancel(_ context.Context, facilityID, id, actorID, reason str
 	}
 	r.a.Status = domain.StatusCancelled
 	r.events = append(r.events, m.event(domain.StatusCancelled, at, actorID))
-	_ = reason
+	r.a.CancelReason = reason
 	return m.hydrate(r.a), nil
 }
 

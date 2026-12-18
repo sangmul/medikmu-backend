@@ -156,15 +156,20 @@ type Appointment struct {
 	BookingCode       string
 	Source            string
 	ReminderRequested bool
-	CheckedInAt       *time.Time
-	CalledAt          *time.Time
-	CallCount         int
-	CallSeq           int64 // facility-wide sequence number of the latest call, 0 if never called
-	InRoomAt          *time.Time
-	CompletedAt       *time.Time
-	CreatedBy         string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// The patient app's booking fields (#27).
+	ReasonCode   string // a code of the doctor's reasons, or other; empty for a staff booking
+	ReasonNote   string
+	FeeAmount    *int64 // the doctor's fee at booking, rupiah
+	CancelReason string
+	CheckedInAt  *time.Time
+	CalledAt     *time.Time
+	CallCount    int
+	CallSeq      int64 // facility-wide sequence number of the latest call, 0 if never called
+	InRoomAt     *time.Time
+	CompletedAt  *time.Time
+	CreatedBy    string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Event is one status the appointment entered.
@@ -286,6 +291,7 @@ type Change struct {
 // indistinguishable from a missing one (ErrNotFound).
 type Store interface {
 	RequestStore
+	BookingStore
 
 	// Timezone returns the IANA time zone of the facility.
 	Timezone(ctx context.Context, facilityID string) (string, error)

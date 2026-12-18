@@ -65,6 +65,9 @@ type Transition struct {
 	At        time.Time
 	PatientID string // link this patient (check-in of a booking without one)
 	Reason    string // stored with the status event; the cancel reason for cancelled
+	// Unlinked allows moving a booking without a linked patient to waiting (the patient app's check-in: the front desk
+	// links the patients row on arrival).
+	Unlinked bool
 	// Call marks a call: it sets called_at, increments call_count and assigns the next call_seq of the facility.
 	// Calling a visit that is already in_room is a Call with From and To both in_room.
 	Call bool

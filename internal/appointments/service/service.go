@@ -40,7 +40,10 @@ type Service struct {
 	extras domain.VisitExtras // nil: no vitals and lab counts on the queue
 	// notifier is nil: the parent is not pushed about resolved requests.
 	notifier domain.RequestNotifier
-	now      func() time.Time
+	// dir and family serve the patient app's bookings (#27); without them the booking endpoints answer 503.
+	dir    domain.Directory
+	family domain.Family
+	now    func() time.Time
 }
 
 // Option customises a Service.
@@ -48,6 +51,12 @@ type Option func(*Service)
 
 // WithSchedule supplies the doctor's leave and working hours.
 func WithSchedule(s domain.Schedule) Option { return func(sv *Service) { sv.sched = s } }
+
+// WithDirectory connects the doctor directory (resolving the public doctor id, the slot grid, reasons and fees).
+func WithDirectory(d domain.Directory) Option { return func(s *Service) { s.dir = d } }
+
+// WithFamily connects the family module (the family member must belong to the booking account).
+func WithFamily(f domain.Family) Option { return func(s *Service) { s.family = f } }
 
 // WithClock overrides the clock (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -84,6 +93,11 @@ type BookInput struct {
 	Note              string
 	ReminderRequested bool
 	Source            string // default staff
+
+	// The patient app's booking fields (#27).
+	ReasonCode string
+	ReasonNote string
+	FeeAmount  *int64
 }
 
 // Result is a created or changed appointment and the warnings that did not stop it.
@@ -161,6 +175,7 @@ func (s *Service) prepareBook(ctx context.Context, in BookInput) (domain.Appoint
 		FacilityID: in.FacilityID, Doctor: doc, FamilyMemberID: in.FamilyMemberID,
 		StartsAt: in.StartsAt.UTC(), Minutes: in.Minutes, Kind: in.Kind, VisitType: in.VisitType,
 		Reason: in.Reason, Note: in.Note, Room: room, Source: in.Source, ReminderRequested: in.ReminderRequested,
+		ReasonCode: in.ReasonCode, ReasonNote: strings.TrimSpace(in.ReasonNote), FeeAmount: in.FeeAmount,
 		CreatedBy: in.ActorID, CreatedAt: now, UpdatedAt: now,
 	}
 	if in.Source != domain.SourceStaff {

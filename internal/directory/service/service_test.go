@@ -42,6 +42,14 @@ func (f *fakeStore) Doctor(_ context.Context, id string) (domain.Doctor, error) 
 	}
 	return domain.Doctor{}, domain.ErrNotFound
 }
+func (f *fakeStore) DoctorByUser(_ context.Context, facilityID, userID string) (domain.Doctor, error) {
+	for _, d := range f.docs {
+		if d.Facility.ID == facilityID && d.UserID == userID {
+			return d, nil
+		}
+	}
+	return domain.Doctor{}, domain.ErrNotFound
+}
 func (f *fakeStore) Specialties(context.Context) ([]string, error) {
 	return []string{"pediatrics"}, nil
 }
