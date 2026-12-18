@@ -34,6 +34,7 @@ tags:
   - name: labs
   - name: prescriptions
   - name: printing
+  - name: directory
 paths:
   /auth/register:
     post:
@@ -5525,6 +5526,152 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /directory/doctors:
+    get:
+      tags: [directory]
+      operationId: listDirectoryDoctors
+      summary: Find a doctor (patient app)
+      description: |
+        Any signed-in user; no active facility is needed. Only doctors with `listed_publicly` and `bookable` who are still doctor
+        members of their facility appear (a pharmacy is never listed). A doctor in two facilities appears twice, once per profile;
+        `id` is the opaque profile id. No staff-only data is returned (no user id, email, phone, licence numbers or schedule
+        internals). `next_slots` and `/directory/doctors/{id}/slots` use the same computation as the staff calendar. Sorting
+        (`soonest` default, `rating`, `fee`) happens over up to 200 doctors matching the filters, so on a very large directory
+        narrow with `q`, `specialty` or `facility_id`; `cursor` is opaque. `q` matches the doctor, the facility name and the
+        specialty label. Reads are not audited (no personal health data) and are limited to 60 a minute per user (429
+        `too_many_requests`). `Cache-Control: private, max-age=30`.
+
+        These routes live under `/directory` because `GET /doctors` and `GET /doctors/{userId}/slots` already belong to the staff
+        web app.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: specialty, in: query, description: "A code from `/directory/doctors/specialties`", schema: { type: string } }
+        - { name: available_today, in: query, description: "Has a free slot today in the facility's time zone", schema: { type: boolean } }
+        - { name: video_only, in: query, schema: { type: boolean } }
+        - { name: facility_id, in: query, schema: { type: string, format: uuid } }
+        - { name: sort, in: query, schema: { type: string, enum: [soonest, rating, fee], default: soonest } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of listed doctors
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DoctorSummary" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /directory/doctors/specialties:
+    get:
+      tags: [directory]
+      operationId: listDirectorySpecialties
+      summary: Specialty filter chips
+      description: Only specialties that currently have a listed doctor. The app prepends its own "All".
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The specialties
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DoctorSpecialty" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /directory/doctors/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [directory]
+      operationId: getDirectoryDoctor
+      summary: A listed doctor
+      description: |
+        The list item plus about, languages, visit length, the reasons for a visit (`POST /bookings` takes `reason_code`, #27) and
+        the latest 5 reviews. 404 `doctor_not_found` when the doctor is not listed and bookable.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The doctor
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DoctorDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /directory/doctors/{id}/reviews:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [directory]
+      operationId: listDirectoryDoctorReviews
+      summary: Reviews of a listed doctor, newest first
+      description: Writing reviews is post-MVP. The author is a first name or relation label, never a full patient name.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of reviews
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/DoctorReview" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /directory/doctors/{id}/slots:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [directory]
+      operationId: getDirectoryDoctorSlots
+      summary: Bookable slots of a doctor, by day
+      description: |
+        `from` defaults to today in the facility's time zone and `to` to from + 13 days (at most 31 days). Taken slots stay in
+        the list with `available: false`; past slots are omitted; a day with leave or no hours has `slots: []`, and the reason
+        is never disclosed. Instants are UTC; `timezone` says how to show them. `visit_type=video` needs a doctor with a video fee
+        (422 `visit_type_unsupported` otherwise). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: visit_type, in: query, schema: { type: string, enum: [in_person, video], default: in_person } }
+      responses:
+        "200":
+          description: The slot grid
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [doctor_id, timezone, visit_type, days]
+                properties:
+                  doctor_id: { type: string, format: uuid }
+                  timezone: { type: string, example: Asia/Jakarta }
+                  visit_type: { type: string, enum: [in_person, video] }
+                  days: { type: array, items: { $ref: "#/components/schemas/DoctorSlotDay" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5765,6 +5912,80 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    DoctorSpecialty:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string, example: pediatrics }
+        label: { type: string, example: Dokter Anak }
+    DoctorSummary:
+      type: object
+      required: [id, name, short_name, specialty, facility, avatar_url, avatar_tone, rating, review_count, years_experience, patient_count, fee_in_person, fee_video, supports_video, licence_verified, next_slots]
+      properties:
+        id: { type: string, format: uuid, description: "The doctor profile id (one per facility)" }
+        name: { type: string }
+        short_name: { type: string, description: "The name before the first comma" }
+        specialty: { $ref: "#/components/schemas/DoctorSpecialty" }
+        facility:
+          type: object
+          required: [id, name, address, timezone]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            address: { type: string, description: "The city, or the street address when there is no city" }
+            timezone: { type: string }
+        avatar_url: { type: string, nullable: true, description: "Always null until profile photos are public" }
+        avatar_tone: { type: string, enum: [teal, indigo, coral, amber], description: "Stable per doctor" }
+        rating: { type: number, nullable: true, description: "Average of the reviews, one decimal; null without reviews" }
+        review_count: { type: integer }
+        years_experience: { type: integer, nullable: true }
+        patient_count: { type: integer, nullable: true, description: "Null until the booking history exists (#27)" }
+        fee_in_person: { type: integer, format: int64, description: "Rupiah" }
+        fee_video: { type: integer, format: int64, nullable: true, description: "Null when the doctor takes no video visits" }
+        supports_video: { type: boolean }
+        licence_verified: { type: boolean }
+        next_slots: { type: array, maxItems: 4, items: { type: string, format: date-time }, description: "Free slots, soonest first, UTC" }
+    DoctorReview:
+      type: object
+      required: [id, author, rating, text, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        author: { type: string }
+        rating: { type: number }
+        text: { type: string }
+        created_at: { type: string, format: date-time }
+    DoctorDetail:
+      allOf:
+        - $ref: "#/components/schemas/DoctorSummary"
+        - type: object
+          required: [about, languages, slot_minutes, reasons, reviews]
+          properties:
+            about: { type: string }
+            languages: { type: array, items: { type: string } }
+            slot_minutes: { type: integer }
+            reasons:
+              type: array
+              items:
+                type: object
+                required: [code, label]
+                properties:
+                  code: { type: string, enum: [vaccination, checkup, sick] }
+                  label: { type: string }
+            reviews: { type: array, maxItems: 5, items: { $ref: "#/components/schemas/DoctorReview" } }
+    DoctorSlotDay:
+      type: object
+      required: [date, slots]
+      properties:
+        date: { type: string, format: date, description: "Civil date in the facility's time zone" }
+        slots:
+          type: array
+          items:
+            type: object
+            required: [starts_at, ends_at, available]
+            properties:
+              starts_at: { type: string, format: date-time }
+              ends_at: { type: string, format: date-time }
+              available: { type: boolean }
     Session:
       type: object
       required: [id, device_name, platform, ip, approx_location, facility_id, last_active_at, created_at, current]
