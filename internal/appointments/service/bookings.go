@@ -482,3 +482,32 @@ func decodeOffset(c string) (int, bool) {
 	n, err := strconv.Atoi(string(raw[1:]))
 	return n, err == nil && n >= 0
 }
+
+// LinkFacts are the facts of an appointment the links module needs to link a booking's family member to a patient
+// record at check-in.
+type LinkFacts struct {
+	ID             string
+	FamilyMemberID string
+	BookedByUserID string
+	PatientID      string
+}
+
+// LinkFactsOf returns them for an appointment of the facility (domain.ErrNotFound otherwise). Like Visit it neither
+// authorizes nor audits: the links module does both.
+func (s *Service) LinkFactsOf(ctx context.Context, facilityID, id string) (LinkFacts, error) {
+	a, err := s.store.Get(ctx, facilityID, id)
+	if err != nil {
+		return LinkFacts{}, err
+	}
+	f := LinkFacts{ID: a.ID, FamilyMemberID: a.FamilyMemberID, BookedByUserID: a.BookedByUserID}
+	if a.Patient != nil {
+		f.PatientID = a.Patient.ID
+	}
+	return f, nil
+}
+
+// SetPatient sets the patient of an appointment that has none (idempotent for the same patient). Errors:
+// domain.ErrNotFound, domain.ErrPatientNotFound, domain.ErrPatientConflict.
+func (s *Service) SetPatient(ctx context.Context, facilityID, id, patientID string) error {
+	return s.store.LinkPatient(ctx, facilityID, id, patientID)
+}

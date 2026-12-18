@@ -61,6 +61,7 @@ const (
 
 // Booking errors. Handlers map them to the patient API codes.
 var (
+	ErrPatientConflict      = errors.New("appointment has another patient")
 	ErrBookingNotFound      = errors.New("booking not found")
 	ErrFamilyMemberNotFound = errors.New("family member not found")
 	ErrSlotUnavailable      = errors.New("slot unavailable")
@@ -86,6 +87,9 @@ type BookerFilter struct {
 
 // BookingStore is the patient-facing part of the store. Every method is scoped to the booking account.
 type BookingStore interface {
+	// LinkPatient sets the patient of an appointment of the facility that has none (idempotent for the same patient).
+	// ErrNotFound, ErrPatientNotFound (not a patient of the facility), ErrPatientConflict (another patient is set).
+	LinkPatient(ctx context.Context, facilityID, id, patientID string) error
 	// BookerGet returns an appointment booked by the user, or ErrNotFound for any other.
 	BookerGet(ctx context.Context, userID, id string) (Appointment, error)
 	// BookerList returns up to f.Limit+1 bookings: upcoming first (soonest first), then past (latest first).

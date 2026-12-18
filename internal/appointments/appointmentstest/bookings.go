@@ -95,3 +95,26 @@ func (m *MemStore) QueueAhead(_ context.Context, facilityID, doctorID string, da
 	}
 	return n, nil
 }
+
+// LinkPatient mirrors the Postgres store.
+func (m *MemStore) LinkPatient(_ context.Context, facilityID, id, patientID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.find(facilityID, id)
+	if !ok {
+		return domain.ErrNotFound
+	}
+	if r.a.Patient != nil {
+		if strings.EqualFold(r.a.Patient.ID, patientID) {
+			return nil
+		}
+		return domain.ErrPatientConflict
+	}
+	p, ok := m.patients[key{facilityID, patientID}]
+	if !ok {
+		return domain.ErrPatientNotFound
+	}
+	pp := p
+	r.a.Patient = &pp
+	return nil
+}

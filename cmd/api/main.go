@@ -43,6 +43,7 @@ import (
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
+	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
 	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
 	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
@@ -170,6 +171,7 @@ func run() error {
 			authhttp.WithSecurity(authSvc),
 		).Mount,
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
+		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
 	mounts = append(mounts, doctorshttp.New(

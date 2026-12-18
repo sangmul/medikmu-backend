@@ -86,6 +86,7 @@ func (f patientFields) input() service.Input {
 type patientResponse struct {
 	ID        string `json:"id"`
 	MRN       string `json:"mrn"`
+	Linked    bool   `json:"linked"`
 	ConsentAt string `json:"consent_at"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
@@ -115,7 +116,7 @@ type pageResponse struct {
 
 func toResponse(p domain.Patient) patientResponse {
 	return patientResponse{
-		ID: p.ID, MRN: p.MRN,
+		ID: p.ID, MRN: p.MRN, Linked: p.Linked,
 		ConsentAt: p.ConsentAt.UTC().Format(time.RFC3339),
 		CreatedAt: p.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt: p.UpdatedAt.UTC().Format(time.RFC3339),
