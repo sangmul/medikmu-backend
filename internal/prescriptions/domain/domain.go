@@ -184,6 +184,8 @@ type Item struct {
 	QuantityCount *int
 	Instructions  string
 	Compound      *Compound
+	// Controlled is filled only by PatientReader: the medicine is a narcotic or psychotropic (no refill from the app).
+	Controlled bool
 }
 
 // Destination is where a signed prescription goes.
@@ -447,4 +449,20 @@ func Blocking(issues []SafetyIssue) []SafetyIssue {
 		}
 	}
 	return out
+}
+
+// PharmacyContact is how a patient reaches the pharmacy of a prescription.
+type PharmacyContact struct {
+	Name    string
+	Address string
+	Phone   string
+}
+
+// PatientReader reads signed prescriptions for the patient app. It is not facility-role gated: the caller (the
+// patientview module) has resolved the account's link to this (facility, patient) pair.
+type PatientReader interface {
+	// PatientPrescriptions returns the patient's prescriptions that are no draft, newest first, with items (Controlled set).
+	PatientPrescriptions(ctx context.Context, facilityID, patientID string, limit int) ([]Prescription, error)
+	// PharmacyContact returns name, address and phone of the pharmacy facility; ErrNotFound when unknown.
+	PharmacyContact(ctx context.Context, pharmacyFacilityID string) (PharmacyContact, error)
 }

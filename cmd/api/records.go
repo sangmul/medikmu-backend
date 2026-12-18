@@ -113,13 +113,14 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	settings, notices := &rxSettings{}, &rxNotices{}
 	prescriptions := rxservice.New(rxStore, rec, rxVisits{sch.appointments}, rxPatients{patients},
 		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}),
-		rxservice.WithReference(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)),
+		rxservice.WithReference(rxStore), rxservice.WithPatientReader(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)),
 		// The pharmacy hand-off (#24): the directory and the cross-facility queue are the prescriptions store's own queries.
 		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
 	familySvc := familyservice.New(familystore.New(pool))
-	view := patientviewservice.New(viewMembers{links, familySvc}, viewChart{patients, records, sch.appointments}, viewLabs{labs}, patientviewstore.New(pool), rec)
+	view := patientviewservice.New(viewMembers{links, familySvc}, viewChart{patients, records, sch.appointments}, viewLabs{labs}, patientviewstore.New(pool), rec,
+		patientviewservice.WithMedicines(viewRx{prescriptions}, patientviewstore.New(pool)))
 	return clinicalStack{view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 

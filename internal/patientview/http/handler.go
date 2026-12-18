@@ -24,16 +24,36 @@ type Views interface {
 	LabResults(ctx context.Context, who authctx.Principal, q service.LabQuery) (service.LabPage, error)
 	LabResult(ctx context.Context, who authctx.Principal, id string) (service.LabDetail, error)
 	LabResultPDF(ctx context.Context, who authctx.Principal, id string) (pdf.File, error)
+	Prescriptions(ctx context.Context, who authctx.Principal, q service.RxQuery) (service.RxPage, error)
+	Prescription(ctx context.Context, who authctx.Principal, id string) (service.RxView, error)
+	PrescriptionPDF(ctx context.Context, who authctx.Principal, id string) (pdf.File, error)
+	RequestRefill(ctx context.Context, who authctx.Principal, id string, in service.RefillInput) (domain.Refill, error)
+	Medications(ctx context.Context, who authctx.Principal, q service.MedicationsQuery) (service.MedicationsView, error)
+	SetDoseTaken(ctx context.Context, who authctx.Principal, doseID string, in service.DoseInput) (service.Dose, error)
+	SetReminders(ctx context.Context, who authctx.Principal, memberID string, enabled bool, lead int) (domain.Reminder, error)
 }
 
 // Handler serves the endpoints.
 type Handler struct {
-	svc    Views
-	verify httpx.TokenVerifier
+	svc       Views
+	verify    httpx.TokenVerifier
+	doseLimit *httpx.Limiter
 }
 
+// Option customises a Handler.
+type Option func(*Handler)
+
+// WithDoseLimiter rate-limits the dose toggle per account.
+func WithDoseLimiter(l *httpx.Limiter) Option { return func(h *Handler) { h.doseLimit = l } }
+
 // New returns a Handler.
-func New(svc Views, verify httpx.TokenVerifier) *Handler { return &Handler{svc: svc, verify: verify} }
+func New(svc Views, verify httpx.TokenVerifier, opts ...Option) *Handler {
+	h := &Handler{svc: svc, verify: verify}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
+}
 
 // Mount registers the routes. Every response is `Cache-Control: no-store`; authorization lives in the service.
 func (h *Handler) Mount(mux *http.ServeMux) {
@@ -45,6 +65,13 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/me/lab-results", h.labResults)
 	route("GET /api/v1/me/lab-results/{id}", h.labResult)
 	route("GET /api/v1/me/lab-results/{id}/pdf", h.labResultPDF)
+	route("GET /api/v1/me/prescriptions", h.prescriptions)
+	route("GET /api/v1/me/prescriptions/{id}", h.prescription)
+	route("GET /api/v1/me/prescriptions/{id}/pdf", h.prescriptionPDF)
+	route("POST /api/v1/me/prescriptions/{id}/refill-requests", h.refill)
+	route("GET /api/v1/me/medications", h.medications)
+	route("PUT /api/v1/me/medications/doses/{doseId}/taken", h.doseTaken)
+	route("PUT /api/v1/me/medications/reminders", h.reminders)
 }
 
 func respond(w http.ResponseWriter, v any) {
@@ -266,6 +293,16 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusNotFound, "lab_result_not_found", "Hasil laboratorium tidak ditemukan.")
 	case errors.Is(err, domain.ErrLabResultNotReleased):
 		httpx.Error(w, http.StatusConflict, "lab_result_not_released", "Hasil ini belum ditinjau dokter.")
+	case errors.Is(err, domain.ErrPrescriptionNotFound):
+		httpx.Error(w, http.StatusNotFound, "prescription_not_found", "Resep tidak ditemukan.")
+	case errors.Is(err, domain.ErrRefillNotAllowed):
+		httpx.Error(w, http.StatusConflict, "refill_not_allowed", "Resep ini tidak dapat diminta ulang dari aplikasi.")
+	case errors.Is(err, domain.ErrRefillPending):
+		httpx.Error(w, http.StatusConflict, "refill_pending", "Permintaan ulang untuk resep ini masih diproses.")
+	case errors.Is(err, domain.ErrDoseNotFound):
+		httpx.Error(w, http.StatusNotFound, "dose_not_found", "Jadwal obat tidak ditemukan.")
+	case errors.Is(err, domain.ErrDoseOutOfCourse):
+		httpx.Error(w, http.StatusConflict, "dose_out_of_course", "Tanggal ini di luar masa pengobatan.")
 	case errors.Is(err, domain.ErrPDFNotReady):
 		httpx.Error(w, http.StatusConflict, "pdf_not_ready", "PDF belum tersedia untuk hasil ini.")
 	case errors.Is(err, domain.ErrForbidden):
@@ -274,4 +311,225 @@ func writeError(w http.ResponseWriter, err error) {
 		slog.Error("patientview request failed", "error", err)
 		httpx.Error(w, http.StatusInternalServerError, "internal", "Terjadi kesalahan pada server.")
 	}
+}
+
+// --- prescriptions and medicines (#31) ---
+
+func pharmacyBody(p *domain.Pharmacy) any {
+	if p == nil {
+		return nil
+	}
+	return map[string]any{"name": p.Name, "address": nullable(p.Address), "open_hours": nil, "phone": nullable(p.Phone)}
+}
+
+func rxHead(v service.RxView) map[string]any {
+	return map[string]any{"id": v.ID, "code": v.Number, "status": v.Status, "issued_on": v.IssuedOn, "valid_until": v.ValidUntil,
+		"doctor": map[string]any{"name": v.DoctorName}, "facility": map[string]any{"id": v.FacilityID, "name": v.FacilityName},
+		"pharmacy": pharmacyBody(v.Pharmacy), "family_member_id": v.FamilyMemberID}
+}
+
+func (h *Handler) prescriptions(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	id, ok := member(w, r)
+	if !ok {
+		return
+	}
+	n, ok := limit(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, err := h.svc.Prescriptions(r.Context(), who, service.RxQuery{FamilyMemberID: id, Status: q.Get("status"), Limit: n, Cursor: q.Get("cursor")})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	data := make([]map[string]any, len(page.Rows))
+	for i, v := range page.Rows {
+		m := rxHead(v)
+		m["items_count"] = len(v.Items)
+		data[i] = m
+	}
+	respond(w, map[string]any{"data": data, "next_cursor": nullable(page.Next)})
+}
+
+func (h *Handler) prescription(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	v, err := h.svc.Prescription(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	items := make([]map[string]any, len(v.Items))
+	for i, it := range v.Items {
+		m := map[string]any{"id": it.ID, "drug_name": drugName(it), "dose": it.Dose, "frequency": it.Frequency, "route": nil, "instruction": it.Instruction,
+			"as_needed": it.AsNeeded, "duration_days": nil, "quantity": it.Quantity, "is_compound": it.IsCompound}
+		if it.DurationDays > 0 {
+			m["duration_days"] = it.DurationDays
+		}
+		if it.IsCompound {
+			comps := make([]map[string]any, len(it.Compound))
+			for j, c := range it.Compound {
+				comps[j] = map[string]any{"name": c.Name, "amount": c.Amount}
+			}
+			m["components"] = comps
+		}
+		items[i] = m
+	}
+	body := rxHead(v)
+	body["qr_payload"], body["items"], body["notes_for_patient"] = service.QRPayload(v), items, nil
+	respond(w, body)
+}
+
+func drugName(it domain.RxItem) string {
+	if it.Strength != "" {
+		return it.Name + " " + it.Strength
+	}
+	return it.Name
+}
+
+func (h *Handler) prescriptionPDF(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	f, err := h.svc.PrescriptionPDF(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	pdf.Serve(w, f, r.URL.Query().Get("download") == "1")
+}
+
+func (h *Handler) refill(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	var in struct {
+		Note           string `json:"note"`
+		PharmacyPickup bool   `json:"pharmacy_pickup"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Permintaan tidak valid.")
+		return
+	}
+	rf, err := h.svc.RequestRefill(r.Context(), who, r.PathValue("id"), service.RefillInput{Note: in.Note, PharmacyPickup: in.PharmacyPickup})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusCreated, map[string]any{"id": rf.ID, "prescription_id": rf.PrescriptionID, "status": "pending", "created_at": iso(rf.CreatedAt)})
+}
+
+func doseBody(d service.Dose) map[string]any {
+	return map[string]any{"id": d.ID, "schedule_id": d.ScheduleID, "prescription_item_id": d.ItemID, "name": d.Name, "instruction": d.Instruction, "time": d.Time,
+		"as_needed": d.AsNeeded, "taken": d.Taken, "taken_at": isoPtr(d.TakenAt), "course_day": d.CourseDay, "course_days": d.CourseDays}
+}
+
+func (h *Handler) medications(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	id, ok := member(w, r)
+	if !ok {
+		return
+	}
+	v, err := h.svc.Medications(r.Context(), who, service.MedicationsQuery{FamilyMemberID: id, Date: r.URL.Query().Get("date"), TZ: r.Header.Get("X-Timezone")})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	doses := make([]map[string]any, len(v.Doses))
+	for i, d := range v.Doses {
+		doses[i] = doseBody(d)
+	}
+	var active any
+	if a := v.ActivePrescrip; a != nil {
+		active = map[string]any{"id": a.ID, "code": a.Code, "status": a.Status, "issued_on": a.IssuedOn, "doctor_name": a.DoctorName,
+			"pharmacy_name": nullable(a.PharmacyName), "open_hours": nil}
+	}
+	respond(w, map[string]any{"family_member_id": v.MemberID, "date": v.Date, "doses": doses, "summary": map[string]any{"taken": v.Taken, "total": v.Total},
+		"active_prescription": active, "reminders": map[string]any{"enabled": v.Reminder.Enabled, "lead_minutes": v.Reminder.LeadMinutes}})
+}
+
+func (h *Handler) doseTaken(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	if limited(w, h.doseLimit, who.UserID) {
+		return
+	}
+	var in struct {
+		FamilyMemberID string     `json:"family_member_id"`
+		Taken          *bool      `json:"taken"`
+		TakenAt        *time.Time `json:"taken_at"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Permintaan tidak valid.")
+		return
+	}
+	if fields := missing(in.FamilyMemberID, in.Taken == nil, "taken"); fields != nil {
+		writeError(w, &domain.ValidationError{Fields: fields})
+		return
+	}
+	d, err := h.svc.SetDoseTaken(r.Context(), who, r.PathValue("doseId"), service.DoseInput{FamilyMemberID: in.FamilyMemberID, Taken: *in.Taken, TakenAt: in.TakenAt})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, doseBody(d))
+}
+
+func (h *Handler) reminders(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	var in struct {
+		FamilyMemberID string `json:"family_member_id"`
+		Enabled        *bool  `json:"enabled"`
+		LeadMinutes    *int   `json:"lead_minutes"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Permintaan tidak valid.")
+		return
+	}
+	fields := missing(in.FamilyMemberID, false, "")
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	if in.Enabled == nil {
+		fields["enabled"] = "required"
+	}
+	if in.LeadMinutes == nil {
+		fields["lead_minutes"] = "required"
+	}
+	if len(fields) > 0 {
+		writeError(w, &domain.ValidationError{Fields: fields})
+		return
+	}
+	rem, err := h.svc.SetReminders(r.Context(), who, in.FamilyMemberID, *in.Enabled, *in.LeadMinutes)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	respond(w, map[string]any{"enabled": rem.Enabled, "lead_minutes": rem.LeadMinutes})
+}
+
+func limited(w http.ResponseWriter, l *httpx.Limiter, key string) bool {
+	if l == nil {
+		return false
+	}
+	ok, retry := l.Allow(key)
+	if ok {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+	httpx.Error(w, http.StatusTooManyRequests, "rate_limited", "Terlalu banyak permintaan. Coba lagi nanti.")
+	return true
+}
+
+// missing reports the required family_member_id (and one more field when absent) as validation fields, or nil.
+func missing(memberID string, absent bool, name string) map[string]string {
+	f := map[string]string{}
+	if memberID == "" {
+		f["family_member_id"] = "required"
+	}
+	if absent {
+		f[name] = "required"
+	}
+	if len(f) == 0 {
+		return nil
+	}
+	return f
 }

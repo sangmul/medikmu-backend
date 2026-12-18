@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sangmul/medikmu-backend/internal/patientview/domain"
 	"github.com/sangmul/medikmu-backend/internal/patientview/store"
 )
 
@@ -93,5 +95,77 @@ func TestViews(t *testing.T) {
 	}
 	if got, err := s.Viewed(ctx, userB, []string{r1}); err != nil || got[r1] {
 		t.Errorf("another account must not see user A's views: %v %v", got, err)
+	}
+}
+
+func TestMedicationData(t *testing.T) {
+	pool := newPool(t)
+	ctx := context.Background()
+	s := store.New(pool)
+	var user, member, fac, patient string
+	if err := pool.QueryRow(ctx, `INSERT INTO users (email, password_hash, full_name) VALUES ('a@x.test', 'x', 'U') RETURNING id::text`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO family_members (user_id, full_name, relation, sex, birth_date) VALUES ($1, 'S', 'child', 'F', '2024-08-14') RETURNING id::text`, user).Scan(&member); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind, address, timezone) VALUES ('K', 'clinic', 'J', 'Asia/Jakarta') RETURNING id::text`).Scan(&fac); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO patients (facility_id, mrn, full_name, sex, birth_date, phone, payment_type, consent_at)
+		VALUES ($1, 'RM-1', 'S', 'F', '2024-08-14', '0811', 'private', now()) RETURNING id::text`, fac).Scan(&patient); err != nil {
+		t.Fatal(err)
+	}
+	const rx, item = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	at := time.Date(2026, 11, 29, 12, 5, 0, 0, time.UTC)
+
+	d := domain.DoseLog{ItemID: item, Date: "2026-11-29", Time: "19:00", TakenAt: at}
+	for i := 0; i < 2; i++ { // idempotent
+		if err := s.SetTaken(ctx, user, member, rx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Doses(ctx, member, "2026-11-29")
+	if err != nil || len(got) != 1 || got[0].ItemID != item || got[0].Time != "19:00" || !got[0].TakenAt.Equal(at) {
+		t.Fatalf("doses: %v %v", got, err)
+	}
+	if other, _ := s.Doses(ctx, member, "2026-11-30"); len(other) != 0 {
+		t.Errorf("another day: %v", other)
+	}
+	if err := s.ClearTaken(ctx, member, item, "2026-11-29", "19:00"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearTaken(ctx, member, item, "2026-11-29", "19:00"); err != nil { // nothing to clear is fine
+		t.Fatal(err)
+	}
+	if got, _ := s.Doses(ctx, member, "2026-11-29"); len(got) != 0 {
+		t.Errorf("after clear: %v", got)
+	}
+
+	if r, err := s.Reminder(ctx, member); err != nil || r.Enabled || r.LeadMinutes != 10 {
+		t.Errorf("default reminder: %+v %v", r, err)
+	}
+	for _, r := range []domain.Reminder{{Enabled: true, LeadMinutes: 15}, {Enabled: false, LeadMinutes: 0}} {
+		if err := s.SetReminder(ctx, user, member, r); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Reminder(ctx, member); err != nil || got != r {
+			t.Errorf("reminder %+v: %+v %v", r, got, err)
+		}
+	}
+
+	rf := domain.Refill{PrescriptionID: rx, FacilityID: fac, PatientID: patient, MemberID: member, UserID: user, Note: "n", PharmacyPickup: true}
+	first, err := s.CreateRefill(ctx, rf)
+	if err != nil || first.ID == "" || first.CreatedAt.IsZero() {
+		t.Fatalf("refill: %+v %v", first, err)
+	}
+	if _, err := s.CreateRefill(ctx, rf); !errors.Is(err, domain.ErrRefillPending) {
+		t.Errorf("second open refill: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE refill_requests SET status = 'approved' WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRefill(ctx, rf); err != nil {
+		t.Errorf("a new request after the first was answered: %v", err)
 	}
 }

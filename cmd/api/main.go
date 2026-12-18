@@ -175,7 +175,7 @@ func run() error {
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
 		// Privacy (#29): the patient's access log, grants and codes; redeeming a code is 10 a minute per staff user.
-		patientviewhttp.New(stack.view, authSvc.VerifyAccessToken).Mount,
+		patientviewhttp.New(stack.view, authSvc.VerifyAccessToken, patientviewhttp.WithDoseLimiter(httpx.NewLimiter(60, 30))).Mount,
 		privacyhttp.New(stack.privacy, authSvc.VerifyAccessToken, privacyhttp.WithLimiters(httpx.NewLimiter(10, 10), httpx.NewLimiter(10, 5))).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.

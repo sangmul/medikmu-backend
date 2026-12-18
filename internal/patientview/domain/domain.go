@@ -134,3 +134,98 @@ type Views interface {
 	Viewed(ctx context.Context, userID string, ids []string) (map[string]bool, error)
 	MarkViewed(ctx context.Context, userID, id string, at time.Time) error
 }
+
+// --- prescriptions and medicines (#31) ---
+
+// Errors of the medicines views.
+var (
+	ErrPrescriptionNotFound = errors.New("prescription not found")
+	ErrRefillNotAllowed     = errors.New("refill not allowed")
+	ErrRefillPending        = errors.New("refill already pending")
+	ErrDoseNotFound         = errors.New("dose not found")
+	ErrDoseOutOfCourse      = errors.New("dose out of course")
+)
+
+// Prescription statuses as the prescribing facility stores them (the patient app folds them into its own).
+const (
+	RxSigned           = "signed"
+	RxSentToPharmacy   = "sent_to_pharmacy"
+	RxPreparing        = "preparing"
+	RxReadyForPickup   = "ready_for_pickup"
+	RxReturnedToDoctor = "returned_to_doctor"
+	RxCollected        = "collected"
+	RxVoid             = "void"
+)
+
+// Ingredient is one component of a compound.
+type Ingredient struct{ Name, Amount string }
+
+// RxItem is one line of a prescription as the patient sees it: no prices, no internal pharmacy status.
+type RxItem struct {
+	ID           string
+	Name         string
+	Strength     string
+	Dose         string
+	Frequency    string
+	Instruction  string
+	Quantity     string
+	DosesPerDay  int // 0 when the doctor gave none
+	DurationDays int // 0 when the duration is not a number of days
+	AsNeeded     bool
+	Controlled   bool
+	Compound     []Ingredient // empty unless the line is a compound
+	IsCompound   bool
+}
+
+// Pharmacy is where the medicine is collected.
+type Pharmacy struct{ Name, Address, Phone string }
+
+// Rx is a signed prescription.
+type Rx struct {
+	ID         string
+	Number     string
+	Status     string
+	SignedAt   time.Time
+	DoctorName string
+	Pharmacy   *Pharmacy
+	Items      []RxItem
+}
+
+// Prescriptions reads the signed prescriptions of one facility (prescriptions module), newest first. Like Chart it does
+// not authorize or audit.
+type Prescriptions interface {
+	Prescriptions(ctx context.Context, facilityID, patientID string, limit int) ([]Rx, error)
+}
+
+// DoseLog is one taken dose.
+type DoseLog struct {
+	ItemID  string
+	Date    string // YYYY-MM-DD
+	Time    string // HH:MM
+	TakenAt time.Time
+}
+
+// Reminder is the reminder setting of a family member.
+type Reminder struct {
+	Enabled     bool
+	LeadMinutes int
+}
+
+// Refill is a request to the prescribing clinic.
+type Refill struct {
+	ID, PrescriptionID, FacilityID, PatientID, MemberID, UserID string
+	Note                                                        string
+	PharmacyPickup                                              bool
+	CreatedAt                                                   time.Time
+}
+
+// Meds is the patient-generated medicine data this module owns.
+type Meds interface {
+	Doses(ctx context.Context, memberID, date string) ([]DoseLog, error)
+	SetTaken(ctx context.Context, userID, memberID, prescriptionID string, d DoseLog) error
+	ClearTaken(ctx context.Context, memberID, itemID, date, time string) error
+	Reminder(ctx context.Context, memberID string) (Reminder, error)
+	SetReminder(ctx context.Context, userID, memberID string, r Reminder) error
+	// CreateRefill stores a pending request; ErrRefillPending when the prescription already has one.
+	CreateRefill(ctx context.Context, r Refill) (Refill, error)
+}

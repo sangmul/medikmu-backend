@@ -15,6 +15,8 @@ import (
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	viewdomain "github.com/sangmul/medikmu-backend/internal/patientview/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	rxdomain "github.com/sangmul/medikmu-backend/internal/prescriptions/domain"
+	rxservice "github.com/sangmul/medikmu-backend/internal/prescriptions/service"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
 )
 
@@ -165,4 +167,55 @@ func decimals(v float64) int {
 		}
 	}
 	return 3
+}
+
+// viewRx answers the Prescriptions port from the prescriptions service. The pharmacy of a prescription is looked up once
+// per distinct pharmacy facility.
+type viewRx struct{ svc *rxservice.Service }
+
+var _ viewdomain.Prescriptions = viewRx{}
+
+func (v viewRx) Prescriptions(ctx context.Context, facilityID, patientID string, limit int) ([]viewdomain.Rx, error) {
+	rows, err := v.svc.PatientPrescriptions(ctx, facilityID, patientID, limit)
+	if err != nil {
+		return nil, err
+	}
+	contacts := map[string]*viewdomain.Pharmacy{}
+	out := make([]viewdomain.Rx, 0, len(rows))
+	for _, p := range rows {
+		rx := viewdomain.Rx{ID: p.ID, Number: p.Number, Status: p.Status, DoctorName: p.Doctor.FullName}
+		if p.SignedAt != nil {
+			rx.SignedAt = *p.SignedAt
+		}
+		if d := p.Destination; d != nil && d.Kind == rxdomain.DestPharmacy {
+			c, seen := contacts[d.PharmacyID]
+			if !seen {
+				if pc, err := v.svc.PharmacyContact(ctx, d.PharmacyID); err == nil {
+					c = &viewdomain.Pharmacy{Name: pc.Name, Address: pc.Address, Phone: pc.Phone}
+				} else {
+					c = &viewdomain.Pharmacy{Name: d.PharmacyName}
+				}
+				contacts[d.PharmacyID] = c
+			}
+			rx.Pharmacy = c
+		}
+		for _, it := range p.Items {
+			ri := viewdomain.RxItem{ID: it.ID, Name: it.Name, Strength: it.Strength, Dose: it.Dose, Frequency: it.Frequency, Instruction: it.Instructions,
+				Quantity: it.Quantity, AsNeeded: rxdomain.AsNeeded(it.Frequency, it.Duration), Controlled: it.Controlled, IsCompound: it.Compound != nil}
+			if it.DosesPerDay != nil {
+				ri.DosesPerDay = *it.DosesPerDay
+			}
+			if days, ok := rxdomain.DurationDays(it.Duration); ok {
+				ri.DurationDays = days
+			}
+			if it.Compound != nil {
+				for _, g := range it.Compound.Ingredients {
+					ri.Compound = append(ri.Compound, viewdomain.Ingredient{Name: g.Name, Amount: g.Amount})
+				}
+			}
+			rx.Items = append(rx.Items, ri)
+		}
+		out = append(out, rx)
+	}
+	return out, nil
 }
