@@ -426,3 +426,23 @@ func parseOr(v string, def time.Time) (time.Time, error) {
 	}
 	return time.Parse(time.DateOnly, v)
 }
+
+// Bookable resolves the public doctor id of a listed, bookable doctor for the booking flow. Like the schedule facts it
+// takes no principal: the booking service has authorized the caller.
+func (s *Service) Bookable(ctx context.Context, id string) (domain.Doctor, error) {
+	return s.find(ctx, id)
+}
+
+// ByUser resolves a doctor of a facility for rendering a booking made earlier, listed or not.
+func (s *Service) ByUser(ctx context.Context, facilityID, userID string) (domain.Doctor, error) {
+	return s.store.DoctorByUser(ctx, facilityID, userID)
+}
+
+// Grid returns the doctor's slot grid over [from, to] for the booking flow: the same computation as /slots.
+func (s *Service) Grid(ctx context.Context, d domain.Doctor, from, to string) ([]domain.SlotDay, error) {
+	if s.slots == nil {
+		return nil, nil
+	}
+	_, days, err := s.slots.Range(ctx, d.Facility.ID, d.UserID, from, to)
+	return days, err
+}

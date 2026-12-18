@@ -66,7 +66,7 @@ type Reason struct{ Code, Label string }
 var Reasons = []Reason{{"vaccination", "Imunisasi"}, {"checkup", "Pemeriksaan rutin"}, {"sick", "Sakit"}}
 
 // FacilityRef is the facility of a listed doctor.
-type FacilityRef struct{ ID, Name, Address, Timezone string }
+type FacilityRef struct{ ID, Name, Address, Phone, Timezone string }
 
 // Doctor is a listed doctor of one facility. ID is the public id (doctor_profiles.id); the user id and facility id are
 // internal and never serialized.
@@ -121,6 +121,9 @@ type Store interface {
 	Candidates(ctx context.Context, f Filter) ([]Doctor, error)
 	// Doctor returns one listed, bookable doctor by its public id, or ErrNotFound.
 	Doctor(ctx context.Context, id string) (Doctor, error)
+	// DoctorByUser returns a doctor of a facility whether or not they are still listed (a booking made earlier must stay
+	// readable), or ErrNotFound.
+	DoctorByUser(ctx context.Context, facilityID, userID string) (Doctor, error)
 	// Specialties returns the specialty codes that currently have a listed doctor.
 	Specialties(ctx context.Context) ([]string, error)
 	// Reviews returns up to limit+1 reviews newest first after the cursor.

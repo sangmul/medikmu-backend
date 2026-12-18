@@ -25,6 +25,10 @@ import (
 type scheduling struct {
 	schedule     *scheduleservice.Service
 	appointments *appointmentsservice.Service
+	// bookingDir and bookingFamily connect the patient app's bookings (#27) to the doctor directory and the family module;
+	// main sets them (a stack built without them answers 503 on /bookings).
+	bookingDir    *bookingDirectory
+	bookingFamily *bookingFamily
 }
 
 // newScheduling builds both services on pool and connects them. scheduleOpts and appointmentOpts let tests inject a
@@ -32,10 +36,12 @@ type scheduling struct {
 func newScheduling(pool *pgxpool.Pool, rec audit.Recorder, scheduleOpts []scheduleservice.Option, appointmentOpts []appointmentsservice.Option) scheduling {
 	src := &scheduleAppointments{}
 	sched := scheduleservice.New(schedulestore.New(pool), rec, append([]scheduleservice.Option{scheduleservice.WithAppointments(src)}, scheduleOpts...)...)
+	dir, fam := &bookingDirectory{}, &bookingFamily{}
 	appts := appointmentsservice.New(appointmentsstore.New(pool), rec,
-		append([]appointmentsservice.Option{appointmentsservice.WithSchedule(appointmentSchedule{sched})}, appointmentOpts...)...)
+		append([]appointmentsservice.Option{appointmentsservice.WithSchedule(appointmentSchedule{sched}),
+			appointmentsservice.WithDirectory(dir), appointmentsservice.WithFamily(fam)}, appointmentOpts...)...)
 	src.svc = appts
-	return scheduling{schedule: sched, appointments: appts}
+	return scheduling{schedule: sched, appointments: appts, bookingDir: dir, bookingFamily: fam}
 }
 
 // scheduleAppointments adapts the appointments service to the schedule module's Appointments port (busy intervals for

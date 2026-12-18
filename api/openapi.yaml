@@ -17,6 +17,7 @@ security:
   - bearerAuth: []
 tags:
   - name: auth
+  - name: bookings
   - name: me
   - name: patients
   - name: facilities
@@ -5672,6 +5673,178 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /bookings:
+    post:
+      tags: [bookings]
+      operationId: createBooking
+      summary: Book a visit for a family member (patient app)
+      description: |
+        For an account without an active facility. `Idempotency-Key` is required (400 `idempotency_key_missing`); the same key and
+        body replays the original 201 with `Idempotent-Replayed: true`, the same key with another body is 422 `idempotency_conflict`
+        (the platform behaviour for every idempotent endpoint). The slot must be on the doctor's grid (`GET /directory/doctors/{id}/slots`):
+        not on it, in leave or outside hours is 422 `slot_unavailable`; taken is 409 `slot_taken`, also when 50 requests race for it. The
+        same family member with the same doctor within 2 hours of an active booking is 409 `duplicate_booking`; more than 30 bookings
+        in 24 hours is 429 `rate_limited`. `reason_code` is one of the doctor's reasons or `other`. The fee is a snapshot taken
+        now. Audited as `appointment.create` (ids only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookingCreateRequest" }
+      responses:
+        "201":
+          description: Booked (or the replayed answer)
+          headers:
+            Idempotent-Replayed: { schema: { type: string, enum: ["true"] } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [bookings]
+      operationId: listBookings
+      summary: My bookings
+      description: |
+        Bookings the account made, for every family member and facility. Upcoming ones first (soonest first), then past ones (latest
+        first). `next_cursor` is an opaque offset.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [upcoming, past, all], default: all } }
+        - { name: family_member_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/BookingSummary" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bookings/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [bookings]
+      operationId: getBooking
+      summary: One of my bookings
+      description: Another account's booking is 404 `booking_not_found`. Once checked in, `queue` is filled.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The booking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /bookings/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [bookings]
+      operationId: cancelBooking
+      summary: Cancel a booking before it starts
+      description: |
+        Only a confirmed booking before its start time; later 409 `booking_not_cancellable`. Cancelling a cancelled booking answers
+        it again (no second audit row). Audited as `appointment.cancel`; the reason is never written to the audit log.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The cancelled booking
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bookings/{id}/check-in:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [bookings]
+      operationId: checkInBooking
+      summary: Check in from the app
+      description: |
+        Opens at the start of the visit's day (facility time zone) and closes when the visit ends: before that 409 `check_in_not_open`,
+        after it or for a cancelled booking 409 `booking_not_active`, twice 409 `already_checked_in`. The front desk links the
+        patient record on arrival; the app check-in does not. Audited as `visit.check_in`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                method: { type: string, enum: [app, qr], default: app }
+      responses:
+        "200":
+          description: The booking, now `checked_in`, with its queue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Booking" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bookings/{id}/queue:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [bookings]
+      operationId: getBookingQueue
+      summary: Queue position of a checked-in booking
+      description: Before check-in, or for a video visit, 409 `not_checked_in`. The wait is an estimate of 10 minutes per visit ahead.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The queue
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookingQueue" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5912,6 +6085,87 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    BookingCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [doctor_id, family_member_id, visit_type, starts_at, reason_code]
+      properties:
+        doctor_id: { type: string, format: uuid, description: "The directory doctor id (profile id)" }
+        family_member_id: { type: string, format: uuid }
+        visit_type: { type: string, enum: [in_person, video] }
+        starts_at: { type: string, format: date-time }
+        reason_code: { type: string, maxLength: 30, description: "One of the doctor's reasons, or `other`" }
+        reason_note: { type: string, maxLength: 300 }
+    BookingQueue:
+      type: object
+      required: [booking_id, state, position, ahead, estimated_wait_minutes, updated_at]
+      properties:
+        booking_id: { type: string, format: uuid }
+        state: { type: string, enum: [not_checked_in, waiting, called, in_room, done] }
+        position: { type: integer, description: "1 is next; 0 when not waiting" }
+        ahead: { type: integer }
+        estimated_wait_minutes: { type: integer }
+        updated_at: { type: string, format: date-time }
+    BookingDoctor:
+      type: object
+      required: [id, name, avatar_tone]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        avatar_tone: { type: string }
+        specialty: { $ref: "#/components/schemas/DoctorSpecialty" }
+    BookingFacility:
+      type: object
+      required: [id, name, address]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string }
+        phone: { type: string, nullable: true }
+    BookingCheckIn:
+      type: object
+      required: [opens_at, available]
+      properties:
+        opens_at: { type: string, format: date-time }
+        available: { type: boolean }
+        qr_payload: { type: string, example: "medikmu:checkin:AP-4821:1a2b3c4d" }
+    BookingStatus:
+      type: string
+      enum: [confirmed, checked_in, in_progress, completed, cancelled, no_show]
+    BookingSummary:
+      type: object
+      required: [id, code, status, visit_type, starts_at, reason, doctor, facility, family_member, check_in, can_cancel]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: AP-4821 }
+        status: { $ref: "#/components/schemas/BookingStatus" }
+        visit_type: { type: string, enum: [in_person, video] }
+        starts_at: { type: string, format: date-time }
+        reason: { type: string }
+        doctor: { $ref: "#/components/schemas/BookingDoctor" }
+        facility: { $ref: "#/components/schemas/BookingFacility" }
+        family_member:
+          type: object
+          required: [id, full_name]
+          properties:
+            id: { type: string, format: uuid }
+            full_name: { type: string }
+        check_in: { $ref: "#/components/schemas/BookingCheckIn" }
+        can_cancel: { type: boolean }
+    Booking:
+      allOf:
+        - $ref: "#/components/schemas/BookingSummary"
+        - type: object
+          required: [ends_at, timezone, reason_code, reason_note, fee, shared_note, created_at]
+          properties:
+            ends_at: { type: string, format: date-time }
+            timezone: { type: string, example: Asia/Jakarta }
+            reason_code: { type: string, nullable: true }
+            reason_note: { type: string }
+            fee: { type: integer, nullable: true, description: "IDR, a snapshot taken when booked" }
+            shared_note: { type: string, nullable: true, description: "Reserved for a note shared by the doctor; always null for now" }
+            created_at: { type: string, format: date-time }
+            queue: { $ref: "#/components/schemas/BookingQueue" }
     DoctorSpecialty:
       type: object
       required: [code, label]

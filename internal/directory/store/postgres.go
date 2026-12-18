@@ -29,23 +29,25 @@ func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 
 const cols = `dp.id::text, m.user_id::text, u.full_name, dp.title, dp.specialty, dp.bio, dp.languages, dp.years_experience::int,
 	dp.slot_minutes::int, dp.fee_in_person_idr, dp.fee_video_idr, (pc.licence_verified_at IS NOT NULL),
-	f.id::text, f.name, COALESCE(NULLIF(f.city, ''), f.address), f.timezone,
+	f.id::text, f.name, COALESCE(NULLIF(f.city, ''), f.address), f.timezone, f.phone,
 	rv.avg, COALESCE(rv.n, 0)::int`
 
-const from = `
+const fromAny = `
 	FROM doctor_profiles dp
 	JOIN memberships m ON m.facility_id = dp.facility_id AND m.user_id = dp.user_id AND m.role = 'doctor'
 	JOIN users u ON u.id = dp.user_id
 	JOIN facilities f ON f.id = dp.facility_id AND f.kind <> 'pharmacy'
 	LEFT JOIN practitioner_credentials pc ON pc.user_id = dp.user_id
-	LEFT JOIN LATERAL (SELECT round(avg(r.rating), 1)::float8 AS avg, count(*) AS n FROM doctor_reviews r WHERE r.doctor_profile_id = dp.id) rv ON true
+	LEFT JOIN LATERAL (SELECT round(avg(r.rating), 1)::float8 AS avg, count(*) AS n FROM doctor_reviews r WHERE r.doctor_profile_id = dp.id) rv ON true`
+
+const from = fromAny + `
 	WHERE dp.listed_publicly AND dp.bookable`
 
 func scan(row pgx.Row) (domain.Doctor, error) {
 	var d domain.Doctor
 	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.Title, &d.Specialty, &d.About, &d.Languages, &d.YearsExperience,
 		&d.SlotMinutes, &d.FeeInPerson, &d.FeeVideo, &d.LicenceVerified,
-		&d.Facility.ID, &d.Facility.Name, &d.Facility.Address, &d.Facility.Timezone, &d.Rating, &d.ReviewCount)
+		&d.Facility.ID, &d.Facility.Name, &d.Facility.Address, &d.Facility.Timezone, &d.Facility.Phone, &d.Rating, &d.ReviewCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Doctor{}, domain.ErrNotFound
 	}
@@ -144,4 +146,10 @@ func (s *Postgres) Reviews(ctx context.Context, doctorID string, cur *domain.Rev
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// DoctorByUser returns a doctor of one facility whether or not they are still listed: a booking made earlier must stay
+// readable. It is never used to list or search.
+func (s *Postgres) DoctorByUser(ctx context.Context, facilityID, userID string) (domain.Doctor, error) {
+	return scan(s.pool.QueryRow(ctx, `SELECT `+cols+fromAny+` WHERE dp.facility_id::text = $1 AND dp.user_id::text = $2`, strings.ToLower(facilityID), strings.ToLower(userID)))
 }

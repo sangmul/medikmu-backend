@@ -178,8 +178,12 @@ func run() error {
 	).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	// Public doctor directory of the patient app (#26): listed doctors, reviews and open slots, 60 reads a minute per user.
-	mounts = append(mounts, directoryhttp.New(directoryservice.New(directorystore.New(pool), directorySlots{scheduleSvc}),
-		authSvc.VerifyAccessToken, directoryhttp.WithLimiter(httpx.NewLimiter(60, 30))).Mount)
+	directorySvc := directoryservice.New(directorystore.New(pool), directorySlots{scheduleSvc})
+	mounts = append(mounts, directoryhttp.New(directorySvc, authSvc.VerifyAccessToken, directoryhttp.WithLimiter(httpx.NewLimiter(60, 30))).Mount)
+	// The patient app's bookings (#27) use the directory (doctor ids, fees, slot grid) and the family module.
+	sched.bookingDir.dir = directorySvc
+	sched.bookingFamily.svc = familySvc
+	mounts = append(mounts, appointmentshttp.NewBookings(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithBookingIdempotency(idemStore)).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
 	// Visits, queue board and call settings are the same service; the vitals badge comes from the records module
 	// and the lab counts from the labs module, both through WithVisitExtras (visitExtras adapter).

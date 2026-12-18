@@ -172,8 +172,8 @@ Pass `next_cursor` back unchanged; stop when it is `null`. `limit` is 1–100 (d
 - Searching patients (`?q=`) matches name, MRN prefix and phone digits.
 
 ## Not built yet (do not depend on it)
- an SMS provider outside development, passkeys and BPJS sign-in, appointments and booking,
-`Idempotency-Key`, and BPJS card activity status. See [endpoints-roadmap.md](endpoints-roadmap.md).
+ an SMS provider outside development, passkeys and BPJS sign-in, video consultations (the `video` visit type books a slot, the session is post-MVP),
+and BPJS card activity status. See [endpoints-roadmap.md](endpoints-roadmap.md).
 
 ## Phone sign-in (patient app)
 SMS codes need a provider, and none is chosen yet. **Only development has the console fake** (`APP_ENV=development` prints the code to the API

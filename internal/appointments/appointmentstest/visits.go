@@ -24,7 +24,7 @@ func (m *MemStore) Transition(_ context.Context, facilityID, id string, t domain
 			return domain.Appointment{}, domain.ErrPatientNotFound
 		}
 	}
-	if t.To == domain.StatusWaiting && r.a.Status == domain.StatusBooked && r.a.Patient == nil && t.PatientID == "" {
+	if t.To == domain.StatusWaiting && r.a.Status == domain.StatusBooked && r.a.Patient == nil && t.PatientID == "" && !t.Unlinked {
 		return domain.Appointment{}, domain.ErrPatientRequired
 	}
 	a := &r.a
