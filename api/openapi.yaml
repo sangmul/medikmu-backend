@@ -21,6 +21,7 @@ tags:
   - name: links
   - name: privacy
   - name: patient-records
+  - name: growth
   - name: me
   - name: patients
   - name: facilities
@@ -6768,6 +6769,245 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/growth/measurements:
+    parameters:
+      - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [growth]
+      operationId: createGrowthMeasurement
+      summary: Record a child's weight, length/height and head circumference
+      description: |
+        Roles admin, doctor, nurse. `by` is the authenticated user. `lying`: a child up to day 730 is measured lying down,
+        older standing; the server applies the 0.7 cm WHO adjustment. Z-scores and categories are computed on read from the WHO
+        tables (not stored). Weight 0.5-30 kg, length 35-130 cm, head 25-60 cm; the date not in the future, not before birth,
+        and within 1856 days of it. A value beyond the WHO flag limits is 422 `measurement_unlikely` (`details` lists indicator
+        and z) unless `confirmed` is true. One live measurement per child per day (409 `measurement_exists`; void it first).
+        Audited (`growth.create`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date]
+              properties:
+                date: { type: string, format: date }
+                weight_kg: { type: number }
+                length_cm: { type: number }
+                head_cm: { type: number }
+                lying: { type: boolean, default: false }
+                note: { type: string, maxLength: 200 }
+                confirmed: { type: boolean, default: false }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthMeasurement" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [growth]
+      operationId: listGrowthMeasurements
+      summary: A child's measurements
+      description: Roles admin, doctor, nurse. Ascending by date; voided rows only with `include_voided=true`. At most 300. Audited (`growth.read`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: include_voided, in: query, schema: { type: boolean, default: false } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: The measurements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/GrowthMeasurement" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/growth/chart:
+    parameters:
+      - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [growth]
+      operationId: getGrowthChart
+      summary: WHO curves with a child's points
+      description: Roles admin, doctor, nurse. Same body as `GET /kia/growth/chart`. Audited (`growth.read`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: indicator, in: query, schema: { type: string, enum: [wfa, lfa, wfl, wfh, bfa, hcfa], default: wfa } }
+      responses:
+        "200":
+          description: The chart
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthChart" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /growth/measurements/{id}/void:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [growth]
+      operationId: voidGrowthMeasurement
+      summary: Void a measurement entered by mistake
+      description: Roles admin, doctor. The row is kept (never deleted) and the day is free for a new measurement. Audited (`growth.void`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 200 }
+      responses:
+        "200":
+          description: Voided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthMeasurement" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/growth:
+    get:
+      tags: [growth]
+      operationId: getKiaGrowth
+      summary: The Buku KIA growth screen
+      description: |
+        Patient context, owner of the member. The newest non-voided value of each indicator (weight, length/height and weight
+        for length/height for age, head size) across all active links, scored with the member's sex. `age_days` is today's.
+        Older than 1856 days: `age_out_of_range: true` and no indicators. No measurements: `indicators: []`,
+        `measured_on: null`, `next_weighing: null`. `next_weighing` is one month after the last measurement (`badge_tone` amber
+        when overdue); there is no Posyandu schedule yet. Audited per facility (`growth.view`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family_member_id, sex, birth_date, age_days, age_label, measured_on, indicators, next_weighing]
+                properties:
+                  family_member_id: { type: string, format: uuid }
+                  sex: { type: string, enum: [F, M] }
+                  birth_date: { type: string, format: date }
+                  age_days: { type: integer }
+                  age_label: { type: string }
+                  measured_on: { type: string, format: date, nullable: true }
+                  age_out_of_range: { type: boolean }
+                  indicators:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/GrowthResult"
+                        - type: object
+                          required: [suffix]
+                          properties:
+                            suffix: { type: string }
+                  next_weighing:
+                    type: object
+                    nullable: true
+                    required: [title, detail, date, badge_tone]
+                    properties:
+                      title: { type: string }
+                      detail: { type: string }
+                      date: { type: string, format: date }
+                      badge_tone: { type: string, enum: [green, amber] }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/growth/measurements:
+    get:
+      tags: [growth]
+      operationId: listKiaGrowthMeasurements
+      summary: The member's measurements
+      description: Patient context, owner. Non-voided measurements of every linked record, ascending, with the facility name. No staff names or notes. Audited per facility (`growth.view`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: The measurements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, date, age_days, weight_kg, length_cm, head_cm, results, facility_name]
+                      properties:
+                        id: { type: string, format: uuid }
+                        date: { type: string, format: date }
+                        age_days: { type: integer }
+                        weight_kg: { type: number, nullable: true }
+                        length_cm: { type: number, nullable: true }
+                        head_cm: { type: number, nullable: true }
+                        results: { type: array, items: { $ref: "#/components/schemas/GrowthResult" } }
+                        facility_name: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/growth/chart:
+    get:
+      tags: [growth]
+      operationId: getKiaGrowthChart
+      summary: WHO curves with the member's points
+      description: |
+        Patient context, owner. Curves at -3, -2, 0, +2, +3 SD sampled every 30 days (days 0 to 1856), or every 1 cm for `wfl`
+        (45-110, x axis `length_cm`) and `wfh` (65-120, `height_cm`). Points are the non-voided measurements that have the
+        indicator. Audited per facility (`growth.view`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: indicator, in: query, schema: { type: string, enum: [wfa, lfa, wfl, wfh, bfa, hcfa], default: wfa } }
+      responses:
+        "200":
+          description: The chart
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GrowthChart" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7008,6 +7248,79 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    GrowthCategory:
+      type: object
+      required: [code, label, tone, note]
+      properties:
+        code: { type: string, example: normal }
+        label: { type: string, example: Normal }
+        tone: { type: string, enum: [red, amber, green, blue, neutral] }
+        note: { type: string, nullable: true }
+    GrowthResult:
+      type: object
+      required: [indicator, label, value, unit, z, category]
+      properties:
+        indicator: { type: string, enum: [wfa, lfa, wfl, wfh, bfa, hcfa] }
+        label: { type: string }
+        value: { type: number }
+        unit: { type: string }
+        z: { type: number }
+        category: { $ref: "#/components/schemas/GrowthCategory" }
+        flagged: { type: boolean, description: Staff responses only. }
+    GrowthMeasurement:
+      type: object
+      required: [id, patient_id, date, age_days, age_label, weight_kg, length_cm, head_cm, lying, by, note, recorded_at, results]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        age_days: { type: integer }
+        age_label: { type: string }
+        weight_kg: { type: number, nullable: true }
+        length_cm: { type: number, nullable: true }
+        head_cm: { type: number, nullable: true }
+        lying: { type: boolean }
+        by: { type: string }
+        note: { type: string }
+        recorded_at: { type: string, format: date-time }
+        results: { type: array, items: { $ref: "#/components/schemas/GrowthResult" } }
+        voided:
+          type: object
+          required: [at, by, reason]
+          properties:
+            at: { type: string, format: date-time }
+            by: { type: string }
+            reason: { type: string }
+    GrowthChart:
+      type: object
+      required: [indicator, sex, unit, x_axis, curves, points, range]
+      properties:
+        indicator: { type: string, enum: [wfa, lfa, wfl, wfh, bfa, hcfa] }
+        sex: { type: string, enum: [F, M] }
+        unit: { type: string }
+        x_axis: { type: string, enum: [age_days, length_cm, height_cm] }
+        curves:
+          type: object
+          description: 'Keys "-3", "-2", "0", "2", "3"; each a list of [x, value] pairs.'
+          additionalProperties:
+            type: array
+            items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }
+        points:
+          type: array
+          items:
+            type: object
+            required: [date, x, value, z]
+            properties:
+              date: { type: string, format: date }
+              x: { type: number }
+              value: { type: number }
+              z: { type: number }
+        range:
+          type: object
+          required: [from, to]
+          properties:
+            from: { type: number }
+            to: { type: number }
     PatientPrescription:
       type: object
       required: [id, code, status, issued_on, valid_until, doctor, facility, pharmacy, family_member_id]

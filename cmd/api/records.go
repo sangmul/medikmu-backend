@@ -15,6 +15,9 @@ import (
 	familystore "github.com/sangmul/medikmu-backend/internal/family/store"
 	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
+	growthservice "github.com/sangmul/medikmu-backend/internal/growth/service"
+	growthstore "github.com/sangmul/medikmu-backend/internal/growth/store"
+	growthwho "github.com/sangmul/medikmu-backend/internal/growth/who"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	labsstore "github.com/sangmul/medikmu-backend/internal/labs/store"
 	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
@@ -53,7 +56,9 @@ type clinicalStack struct {
 	// modules make before a facility other than the treating one reads a member's data.
 	privacy *privacyservice.Service
 	// view is the patient app's read-only view of records, vitals and lab results (#30).
-	view     *patientviewservice.Service
+	view *patientviewservice.Service
+	// growth is the growth module (#32): staff measurements and the patient app's Buku KIA growth.
+	growth   *growthservice.Service
 	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
@@ -121,7 +126,13 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	familySvc := familyservice.New(familystore.New(pool))
 	view := patientviewservice.New(viewMembers{links, familySvc}, viewChart{patients, records, sch.appointments}, viewLabs{labs}, patientviewstore.New(pool), rec,
 		patientviewservice.WithMedicines(viewRx{prescriptions}, patientviewstore.New(pool)))
-	return clinicalStack{view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	// The WHO tables are embedded and checked by the who package's tests: a failure here is a broken build, not a runtime condition.
+	tables, err := growthwho.Load()
+	if err != nil {
+		panic(err)
+	}
+	growth := growthservice.New(growthstore.New(pool), growthPatients{patients}, tables, rec, growthservice.WithMembers(growthMembers{links, familySvc}))
+	return clinicalStack{growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
