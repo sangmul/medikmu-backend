@@ -1,0 +1,65 @@
+package main
+
+import (
+	"context"
+	"errors"
+
+	familydomain "github.com/sangmul/medikmu-backend/internal/family/domain"
+	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
+	growthdomain "github.com/sangmul/medikmu-backend/internal/growth/domain"
+	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
+	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
+	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+)
+
+// growthPatients answers the growth module's Patients port from the patients service (no audit: growth audits its own reads).
+type growthPatients struct{ svc *patientsservice.Service }
+
+var _ growthdomain.Patients = growthPatients{}
+
+func (g growthPatients) Subject(ctx context.Context, facilityID, patientID string) (growthdomain.Subject, error) {
+	p, err := g.svc.Profile(ctx, facilityID, patientID)
+	if errors.Is(err, patientsdomain.ErrNotFound) {
+		return growthdomain.Subject{}, growthdomain.ErrPatientNotFound
+	}
+	if err != nil {
+		return growthdomain.Subject{}, err
+	}
+	sub := growthdomain.Subject{ID: p.ID, Sex: p.Sex}
+	if !p.BirthDate.IsZero() {
+		sub.BirthDate = p.BirthDate.Format("2006-01-02")
+	}
+	return sub, nil
+}
+
+// growthMembers is the access rule for the patient app: a family member of the caller and their active links.
+type growthMembers struct {
+	links  *linksservice.Service
+	family *familyservice.Service
+}
+
+var _ growthdomain.Members = growthMembers{}
+
+func (g growthMembers) Member(ctx context.Context, userID, memberID string) (growthdomain.Member, error) {
+	who := authctx.Principal{UserID: userID}
+	m, err := g.family.Get(ctx, who, memberID)
+	if errors.Is(err, familydomain.ErrNotFound) {
+		return growthdomain.Member{}, growthdomain.ErrFamilyMemberNotFound
+	}
+	if err != nil {
+		return growthdomain.Member{}, err
+	}
+	views, err := g.links.List(ctx, who, m.ID)
+	if err != nil {
+		return growthdomain.Member{}, err
+	}
+	out := growthdomain.Member{ID: m.ID, Sex: m.Sex, Links: make([]growthdomain.Link, len(views))}
+	if !m.BirthDate.IsZero() {
+		out.BirthDate = m.BirthDate.Format("2006-01-02")
+	}
+	for i, v := range views {
+		out.Links[i] = growthdomain.Link{PatientID: v.PatientID, FacilityID: v.FacilityID, FacilityName: v.FacilityName}
+	}
+	return out, nil
+}
