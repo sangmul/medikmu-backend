@@ -56,6 +56,8 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/push"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
 	rxhttp "github.com/sangmul/medikmu-backend/internal/prescriptions/http"
+	printinghttp "github.com/sangmul/medikmu-backend/internal/printing/http"
+	printingservice "github.com/sangmul/medikmu-backend/internal/printing/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
@@ -187,6 +189,10 @@ func run() error {
 	// records.go; the pharmacy hand-off (#24) is wired there too (directory, queue, settings, notices).
 	mounts = append(mounts, rxhttp.New(stack.rx, authSvc.VerifyAccessToken, rxhttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
+	// Printable PDFs (#25): prescription, lab report, requisition, patient summary and ECG.
+	printSvc := printingservice.New(printSource{rx: stack.rx, labs: labsSvc, records: recordsSvc, patients: patientsSvc}, auditor,
+		printingservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}))
+	mounts = append(mounts, printinghttp.New(printSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, auditloghttp.New(auditlogservice.New(auditlogstore.New(pool), auditor), authSvc.VerifyAccessToken,
 		auditloghttp.WithEventLimiter(httpx.NewLimiter(60, 30))).Mount)
