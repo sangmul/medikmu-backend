@@ -62,6 +62,7 @@ import (
 	rxhttp "github.com/sangmul/medikmu-backend/internal/prescriptions/http"
 	printinghttp "github.com/sangmul/medikmu-backend/internal/printing/http"
 	printingservice "github.com/sangmul/medikmu-backend/internal/printing/service"
+	privacyhttp "github.com/sangmul/medikmu-backend/internal/privacy/http"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
@@ -172,6 +173,8 @@ func run() error {
 		).Mount,
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
+		// Privacy (#29): the patient's access log, grants and codes; redeeming a code is 10 a minute per staff user.
+		privacyhttp.New(stack.privacy, authSvc.VerifyAccessToken, privacyhttp.WithLimiters(httpx.NewLimiter(10, 10), httpx.NewLimiter(10, 5))).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
 	mounts = append(mounts, doctorshttp.New(

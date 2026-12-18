@@ -19,6 +19,7 @@ tags:
   - name: auth
   - name: bookings
   - name: links
+  - name: privacy
   - name: me
   - name: patients
   - name: facilities
@@ -6030,6 +6031,186 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /me/access-log:
+    get:
+      tags: [privacy]
+      operationId: listAccessLog
+      summary: Who viewed my records
+      description: |
+        Patient context. The audit rows about the records linked to the caller's family members (all of them, or one with
+        `family_member_id`), newest first, in the patient's words: `action` (view, create, update, export), `resource`
+        (record, lab_result, prescription, kia_book), the person's display name and role, the facility name and the `basis`
+        (`treatment` for the treating facility, `patient_grant` for a facility that redeemed a code). Only an allowlist of
+        record accesses appears; the patient's own reads are omitted; no user ids, emails or other patients' data are exposed.
+        `from` and `to` are inclusive dates read in Asia/Jakarta. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AccessLogEntry" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/sharing-grants:
+    get:
+      tags: [privacy]
+      operationId: listSharingGrants
+      summary: Who may open this family member's record
+      description: |
+        Patient context, owner of the member. The treating facilities (an active link: `access: treating`, `locked: true`, always
+        allowed) and the other facilities that redeemed a code (`access: read`). Posyandu and PAUD are not facilities and stay
+        code-based visitors for now.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/SharingGrant" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/sharing-grants/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [privacy]
+      operationId: setSharingGrant
+      summary: Allow or block a facility
+      description: |
+        Patient context, owner of the member. Blocking takes effect on the grantee's next request. The treating facility's own
+        access cannot be turned off here (409 `grant_locked`), only by unlinking. Audited as `sharing_grant.update`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "200":
+          description: The grant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharingGrant" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/sharing-codes:
+    post:
+      tags: [privacy]
+      operationId: createSharingCode
+      summary: A short-lived code to show a facility ("Show my book")
+      description: |
+        Patient context, owner of the member. `KIA-2610-4821` (prefix KIA, REC or ALL by scope), valid 10 minutes, single use, stored
+        hashed. A new code retires the member's older unused codes of that scope. Audited as `sharing_code.create`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id, scope]
+              properties:
+                family_member_id: { type: string, format: uuid }
+                scope: { type: string, enum: [kia, records, all] }
+      responses:
+        "201":
+          description: The code (shown once)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, scope, expires_at]
+                properties:
+                  code: { type: string, example: KIA-2610-4821 }
+                  scope: { type: string, enum: [kia, records, all] }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sharing-codes/redeem:
+    post:
+      tags: [privacy]
+      operationId: redeemSharingCode
+      summary: Open a family member's record with a code (staff)
+      description: |
+        Roles admin, doctor, nurse, staff of the active facility. Consumes the code and gives the caller's facility an allowed
+        grant the patient can turn off (`GET /me/sharing-grants`). The answer is the person's name, birth date and sex only, never an
+        id. A wrong, expired or used code is the same 404 `code_invalid`. 10 attempts a minute per user (429 `rate_limited`). A grant
+        from a code does not expire on its own (`expires_at` is null); the patient ends it. Audited as `sharing_code.redeem`; the
+        patient sees it in `GET /me/access-log`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { type: string, example: KIA-2610-4821 }
+      responses:
+        "200":
+          description: Redeemed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [patient, scope, access, expires_at]
+                properties:
+                  patient:
+                    type: object
+                    required: [full_name, birth_date, sex]
+                    properties:
+                      full_name: { type: string }
+                      birth_date: { type: string, format: date }
+                      sex: { type: string, enum: [F, M] }
+                  scope: { type: string, enum: [kia, records, all] }
+                  access: { type: string, enum: [read] }
+                  expires_at: { type: string, format: date-time, nullable: true }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -6270,6 +6451,40 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    AccessLogEntry:
+      type: object
+      required: [id, family_member_id, at, action, resource, actor, basis]
+      properties:
+        id: { type: string, format: uuid }
+        family_member_id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        action: { type: string, enum: [view, create, update, export] }
+        resource: { type: string, enum: [record, lab_result, prescription, vitals, growth, immunization, kia_book, document] }
+        actor:
+          type: object
+          required: [name, role, facility_name]
+          properties:
+            name: { type: string }
+            role: { type: string }
+            facility_name: { type: string, nullable: true }
+        basis: { type: string, enum: [treatment, patient_grant, emergency, self] }
+    SharingGrant:
+      type: object
+      required: [id, grantee, scope, access, allowed, locked, updated_at]
+      properties:
+        id: { type: string, description: "A uuid, or `treating-<facility id>` for a treating facility" }
+        grantee:
+          type: object
+          required: [type, id, name]
+          properties:
+            type: { type: string, enum: [facility] }
+            id: { type: string, format: uuid }
+            name: { type: string }
+        scope: { type: string, enum: [kia, records, all] }
+        access: { type: string, enum: [read, treating] }
+        allowed: { type: boolean }
+        locked: { type: boolean, description: "True for the treating facility: it cannot be turned off here" }
+        updated_at: { type: string, format: date-time }
     PatientLinkFacility:
       type: object
       required: [id, name]
