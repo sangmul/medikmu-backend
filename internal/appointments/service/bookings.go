@@ -517,3 +517,9 @@ func (s *Service) SetPatient(ctx context.Context, facilityID, id, patientID stri
 func (s *Service) DoneVisits(ctx context.Context, facilityID, patientID string, from, to time.Time, limit, offset int) ([]domain.Appointment, error) {
 	return s.store.DoneVisits(ctx, facilityID, patientID, from, to, limit, offset)
 }
+
+// HasBookingWith tells whether the account booked the family member with the doctor and the booking is not cancelled. It is the
+// rule for opening a chat; the caller (the chat service) has authorized the account.
+func (s *Service) HasBookingWith(ctx context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error) {
+	return s.store.HasBookingWith(ctx, userID, familyMemberID, facilityID, doctorUserID)
+}

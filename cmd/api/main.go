@@ -24,6 +24,9 @@ import (
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
+	chathttp "github.com/sangmul/medikmu-backend/internal/chat/http"
+	chatservice "github.com/sangmul/medikmu-backend/internal/chat/service"
+	chatstore "github.com/sangmul/medikmu-backend/internal/chat/store"
 	directoryhttp "github.com/sangmul/medikmu-backend/internal/directory/http"
 	directoryservice "github.com/sangmul/medikmu-backend/internal/directory/service"
 	directorystore "github.com/sangmul/medikmu-backend/internal/directory/store"
@@ -198,6 +201,13 @@ func run() error {
 	// The patient app's bookings (#27) use the directory (doctor ids, fees, slot grid) and the family module.
 	sched.bookingDir.dir = directorySvc
 	sched.bookingFamily.svc = familySvc
+	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
+	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
+		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}))
+	filesSvc.RegisterAuthorizer(chatMessageAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
+		return chatSvc.CanReadFile(ctx, who, f.AttachedToID)
+	})
+	mounts = append(mounts, chathttp.New(chatSvc, authSvc.VerifyAccessToken, chathttp.WithSendLimiter(httpx.NewLimiter(30, 10))).Mount)
 	mounts = append(mounts, appointmentshttp.NewBookings(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithBookingIdempotency(idemStore)).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
 	// Visits, queue board and call settings are the same service; the vitals badge comes from the records module

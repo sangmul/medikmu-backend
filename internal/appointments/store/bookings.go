@@ -154,3 +154,15 @@ func (s *Postgres) DoneVisits(ctx context.Context, facilityID, patientID string,
 	}
 	return out, rows.Err()
 }
+
+// HasBookingWith tells whether the account booked the member with that doctor and the booking is not cancelled.
+func (s *Postgres) HasBookingWith(ctx context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM appointments WHERE booked_by_user_id::text = $1 AND family_member_id::text = $2
+		AND facility_id::text = $3 AND doctor_user_id::text = $4 AND kind <> 'open' AND status <> 'cancelled')`,
+		strings.ToLower(userID), strings.ToLower(familyMemberID), strings.ToLower(facilityID), strings.ToLower(doctorUserID)).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check booking with doctor: %w", err)
+	}
+	return ok, nil
+}
