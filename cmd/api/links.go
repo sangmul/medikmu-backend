@@ -6,11 +6,13 @@ import (
 
 	appointmentsdomain "github.com/sangmul/medikmu-backend/internal/appointments/domain"
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
+	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
 	linksdomain "github.com/sangmul/medikmu-backend/internal/links/domain"
 	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	privacydomain "github.com/sangmul/medikmu-backend/internal/privacy/domain"
 )
 
 // linkPatients adapts the patients service to the links module's Patients port.
@@ -83,4 +85,60 @@ func (l *patientLinkStatus) Linked(ctx context.Context, facilityID, patientID st
 		return false, nil
 	}
 	return l.svc.Linked(ctx, facilityID, patientID)
+}
+
+// privacyMembers answers the privacy module's Members port from the links and family modules: the access rule decides
+// ownership and which patient records a member has.
+type privacyMembers struct {
+	links  *linksservice.Service
+	family *familyservice.Service
+}
+
+var _ privacydomain.Members = privacyMembers{}
+
+func (p privacyMembers) PatientIDs(ctx context.Context, userID, memberID string) ([]string, error) {
+	refs, err := p.links.PatientsFor(ctx, userID, memberID)
+	if errors.Is(err, linksdomain.ErrFamilyMemberNotFound) {
+		return nil, privacydomain.ErrFamilyMemberNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(refs))
+	for i, r := range refs {
+		ids[i] = r.PatientID
+	}
+	return ids, nil
+}
+
+func (p privacyMembers) Owns(ctx context.Context, userID, memberID string) error {
+	_, err := p.PatientIDs(ctx, userID, memberID)
+	return err
+}
+
+func (p privacyMembers) Links(ctx context.Context, userID, memberID string) ([]privacydomain.LinkInfo, error) {
+	views, err := p.links.List(ctx, authctx.Principal{UserID: userID}, memberID)
+	if errors.Is(err, linksdomain.ErrFamilyMemberNotFound) {
+		return nil, privacydomain.ErrFamilyMemberNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]privacydomain.LinkInfo, len(views))
+	for i, v := range views {
+		out[i] = privacydomain.LinkInfo{FacilityID: v.FacilityID, FacilityName: v.FacilityName, LinkedAt: v.CreatedAt}
+	}
+	return out, nil
+}
+
+func (p privacyMembers) MemberIDsOf(ctx context.Context, userID string) ([]string, error) {
+	ms, err := p.family.List(ctx, authctx.Principal{UserID: userID})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+	}
+	return ids, nil
 }

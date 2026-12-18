@@ -11,6 +11,8 @@ import (
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
+	familyservice "github.com/sangmul/medikmu-backend/internal/family/service"
+	familystore "github.com/sangmul/medikmu-backend/internal/family/store"
 	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
@@ -24,6 +26,8 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	rxservice "github.com/sangmul/medikmu-backend/internal/prescriptions/service"
 	rxstore "github.com/sangmul/medikmu-backend/internal/prescriptions/store"
+	privacyservice "github.com/sangmul/medikmu-backend/internal/privacy/service"
+	privacystore "github.com/sangmul/medikmu-backend/internal/privacy/store"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
 	recordsstore "github.com/sangmul/medikmu-backend/internal/records/store"
@@ -42,7 +46,10 @@ type clinicalStack struct {
 	// (a stack built without it answers 503 signing_unavailable on sign).
 	rx *rxservice.Service
 	// links is the links module (#28): the access rule of every patient-facing health endpoint and the front desk's link.
-	links    *linksservice.Service
+	links *linksservice.Service
+	// privacy is the privacy module (#29): the patient's access log, sharing grants and codes. Allowed is the check other
+	// modules make before a facility other than the treating one reads a member's data.
+	privacy  *privacyservice.Service
 	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
@@ -60,6 +67,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}), patientsservice.WithLinks(linkStatus))
 	links := linksservice.New(linksstore.New(pool), rec, linksservice.WithPatients(linkPatients{patients}), linksservice.WithAppointments(linkAppointments{sch.appointments}))
 	linkStatus.svc = links
+	privacy := privacyservice.New(privacystore.New(pool), privacyMembers{links, familyservice.New(familystore.New(pool))}, rec)
 	doctors := doctorsservice.New(doctorsstore.New(pool), rec)
 	recordsStore := recordsstore.New(pool)
 	// Labs (#20) sits beside records: it needs appointments (hold the visit at the lab) and patients, and both the queue
@@ -106,7 +114,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
-	return clinicalStack{scheduling: sch, patients: patients, links: links, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	return clinicalStack{scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
