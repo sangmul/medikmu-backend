@@ -24,6 +24,9 @@ import (
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
+	directoryhttp "github.com/sangmul/medikmu-backend/internal/directory/http"
+	directoryservice "github.com/sangmul/medikmu-backend/internal/directory/service"
+	directorystore "github.com/sangmul/medikmu-backend/internal/directory/store"
 	doctorshttp "github.com/sangmul/medikmu-backend/internal/doctors/http"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
@@ -174,6 +177,9 @@ func run() error {
 		authSvc.VerifyAccessToken,
 	).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
+	// Public doctor directory of the patient app (#26): listed doctors, reviews and open slots, 60 reads a minute per user.
+	mounts = append(mounts, directoryhttp.New(directoryservice.New(directorystore.New(pool), directorySlots{scheduleSvc}),
+		authSvc.VerifyAccessToken, directoryhttp.WithLimiter(httpx.NewLimiter(60, 30))).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
 	// Visits, queue board and call settings are the same service; the vitals badge comes from the records module
 	// and the lab counts from the labs module, both through WithVisitExtras (visitExtras adapter).
