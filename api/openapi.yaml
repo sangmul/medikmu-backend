@@ -24,6 +24,7 @@ tags:
   - name: growth
   - name: immunization
   - name: maternal
+  - name: kia-book
   - name: me
   - name: patients
   - name: facilities
@@ -7719,6 +7720,230 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /kia/birth-plan:
+    get:
+      tags: [kia-book]
+      operationId: getKiaBirthPlan
+      summary: The birth plan checklist
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        The 10 fixed lines (`due`, `family`, `money`, `jkn`, `place`, `ktp`, `donor`, `vehicle`, `sticker`, `kb`). The detail of `due` is derived from the active pregnancy and that of `jkn` from the member's BPJS card number (the card's status is not known: there is no BPJS integration). A woman's member only: 422 `member_sex_not_female`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaBirthPlan" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/birth-plan/items/{itemId}:
+    put:
+      tags: [kia-book]
+      operationId: setKiaBirthPlanItem
+      summary: Tick or untick a line of the birth plan
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        Returns the whole plan. 404 `item_not_found`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id, done]
+              properties:
+                family_member_id: { type: string, format: uuid }
+                done: { type: boolean }
+      responses:
+        "200":
+          description: The plan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaBirthPlan" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/movement-counts:
+    post:
+      tags: [kia-book]
+      operationId: addKiaMovement
+      summary: Count one baby movement
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        Counts one movement today in the member's zone, in one atomic statement: the count never goes down or past the goal of 10. At the
+        goal the response is still 200 with `completed_at`. Needs an active pregnancy (409 `no_active_pregnancy`) and a woman's member (422
+        `member_sex_not_female`). Rate limited to one tap a second per member (429 `rate_limited`). Fewer than 10 movements in 12 hours is
+        a danger sign that the app shows; the server draws no conclusion.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: X-Timezone, in: header, schema: { type: string, example: Asia/Jakarta }, description: IANA zone that defines the member's day. Default Asia/Jakarta. }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id]
+              properties:
+                family_member_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The day's count
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaMovementCount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [kia-book]
+      operationId: getKiaMovementCount
+      summary: A day's baby movement count
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        `date` defaults to today in the member's zone (`X-Timezone`); a future date is 422. `since` is the first tap of the day and `elapsed_minutes` runs to the completion, or to now for today, or to the last tap for an earlier day. No taps: `count` 0 and `since`, `elapsed_minutes` null.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: X-Timezone, in: header, schema: { type: string, example: Asia/Jakarta }, description: IANA zone that defines the member's day. Default Asia/Jakarta. }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaMovementCount" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/milestones:
+    get:
+      tags: [kia-book]
+      operationId: getKiaMilestones
+      summary: The child's development questions
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        The KPSP age is the largest of 3, 6, 9, 12, 15, 18, 21, 24, 30, 36, 42, 48, 54, 60, 66, 72 months at or below the child's age (up to 83 months); younger or older: `age_band` null and no questions. The question bank is server content with a `bank_version`; answers are kept by question id. Only the 24-month questions exist so far: for the other ages `content_available` is false and `questions` empty until the approved KPSP text is supplied. The server draws no medical conclusion from the answers.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaMilestones" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/milestones/answers:
+    put:
+      tags: [kia-book]
+      operationId: answerKiaMilestone
+      summary: Answer a development question
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        `answer` true or false, or null to clear it; the field must be present. The question must belong to the child's current age band
+        (404 `question_not_found`). Returns the whole milestones body.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id, question_id, answer]
+              properties:
+                family_member_id: { type: string, format: uuid }
+                question_id: { type: string, example: m24-09 }
+                answer: { type: boolean, nullable: true }
+      responses:
+        "200":
+          description: The milestones
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaMilestones" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/share:
+    get:
+      tags: [kia-book]
+      operationId: getKiaShare
+      summary: Who may open the book
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        The sharing grants that cover the book (scope `kia`, and the treating facilities' scope `all`, locked), as in `GET /me/sharing-grants`, and when a clinic last wrote in the book. The code to show comes from `POST /me/sharing-codes` and toggles use `PUT /me/sharing-grants/{id}`; there are no duplicates here. `last_updated` is the newest visit, dose or measurement date among the linked records (a date, not a timestamp), or null.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaShare" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/book/pdf:
+    get:
+      tags: [kia-book]
+      operationId: getKiaBookPdf
+      summary: The whole book as a PDF
+      description: |
+        Patient context, owner of the member (another account's member: 404 `family_member_not_found`). Patient-entered data: no facility, not audited when read by its owner. `Cache-Control: no-store`.
+        A PDF streamed in the response (like the other patient documents; no signed URL and no polling) built only from the member's
+        active links: pregnancy and visits, visits after birth (mother, a woman of 12 or older), vaccines, growth and milestones (child, up to
+        6 years). `parts` picks `mother`, `child` or both; by default what applies. A part that does not apply is 422. 409 `pdf_not_ready`
+        when there is nothing to print. Rate limited per account. Audited (`kia.export`) against each linked facility record.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: parts, in: query, schema: { type: string, example: "mother,child" } }
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7959,6 +8184,76 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    KiaBirthPlan:
+      type: object
+      properties:
+        family_member_id: { type: string, format: uuid }
+        due_date: { type: string, format: date, nullable: true }
+        birth_place_note: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, title, detail, done]
+            properties:
+              id: { type: string, enum: [due, family, money, jkn, place, ktp, donor, vehicle, sticker, kb] }
+              title: { type: string }
+              detail: { type: string, nullable: true }
+              done: { type: boolean }
+        done_count: { type: integer }
+        updated_at: { type: string, format: date-time, nullable: true }
+    KiaMovementCount:
+      type: object
+      required: [date, count, goal, since, elapsed_minutes, completed_at]
+      properties:
+        date: { type: string, format: date }
+        count: { type: integer, minimum: 0, maximum: 10 }
+        goal: { type: integer, example: 10 }
+        since: { type: string, format: date-time, nullable: true }
+        elapsed_minutes: { type: integer, nullable: true }
+        completed_at: { type: string, format: date-time, nullable: true }
+    KiaMilestones:
+      type: object
+      properties:
+        family_member_id: { type: string, format: uuid }
+        age_band: { type: string, nullable: true, example: 24_months }
+        age_band_label: { type: string, nullable: true, example: 2 years }
+        content_available: { type: boolean }
+        bank_version: { type: string }
+        questions:
+          type: array
+          items:
+            type: object
+            required: [id, question, answer]
+            properties:
+              id: { type: string, example: m24-09 }
+              question: { type: string }
+              answer: { type: boolean, nullable: true }
+        yes_count: { type: integer }
+        answered: { type: integer }
+        total: { type: integer }
+    KiaShare:
+      type: object
+      required: [grants, last_updated]
+      properties:
+        grants:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              grantee: { type: object, properties: { type: { type: string }, id: { type: string }, name: { type: string } } }
+              scope: { type: string }
+              access: { type: string }
+              allowed: { type: boolean }
+              locked: { type: boolean }
+              updated_at: { type: string, format: date-time }
+        last_updated:
+          type: object
+          nullable: true
+          properties:
+            date: { type: string, format: date }
+            by: { type: string }
     AncCheck:
       type: object
       required: [key, status]
