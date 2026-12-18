@@ -162,7 +162,7 @@ func TestPharmacyQueueFiltersAndValidation(t *testing.T) {
 		t.Errorf("status filter: %+v", page)
 	}
 	// The audit row of a search holds the filters' count, never the text.
-	e.svc.PharmacyList(t.Context(), apt, service.PharmacyQueue{Q: "salsabila"})
+	_, _ = e.svc.PharmacyList(t.Context(), apt, service.PharmacyQueue{Q: "salsabila"})
 	if m := fmt.Sprint(lastAudit(e).Metadata); strings.Contains(strings.ToLower(m), "salsabila") {
 		t.Errorf("audit leaks the search: %s", m)
 	}
@@ -429,7 +429,7 @@ func TestPharmacyReturnAndResend(t *testing.T) {
 	}
 	// A returned prescription can also be voided by its doctor.
 	id2 := e.sent(t)
-	e.svc.Return(t.Context(), apt, id2, service.ActionRequest{Reason: "not in stock"})
+	_, _ = e.svc.Return(t.Context(), apt, id2, service.ActionRequest{Reason: "not in stock"})
 	if v, err := e.svc.Void(t.Context(), doctor, id2, "no longer needed"); err != nil || v.Status != "void" {
 		t.Errorf("void returned: %+v %v", v, err)
 	}
@@ -438,7 +438,7 @@ func TestPharmacyReturnAndResend(t *testing.T) {
 func TestResendRefusesAnEditedPrescription(t *testing.T) {
 	e := newEnv(t)
 	id := e.sent(t)
-	e.svc.Return(t.Context(), apt, id, service.ActionRequest{Reason: "dose is wrong"})
+	_, _ = e.svc.Return(t.Context(), apt, id, service.ActionRequest{Reason: "dose is wrong"})
 	// The store refuses a resend whose prescription changed after the safety check read it.
 	p, _ := e.store.Get(t.Context(), facA, id)
 	err := e.store.Resend(t.Context(), facA, id, domain.ResendInput{ActorID: doctor.UserID, Destination: domain.Destination{Kind: "pharmacy", PharmacyID: pharmaID, PharmacyName: "x"},
@@ -500,8 +500,8 @@ func TestPharmacistRequired(t *testing.T) {
 func TestCollectValidationAndDispenserFailure(t *testing.T) {
 	e := newEnv(t)
 	id := e.sent(t)
-	e.svc.Verify(t.Context(), apt, id, service.ActionRequest{})
-	e.svc.Ready(t.Context(), apt, id, service.ActionRequest{})
+	_, _ = e.svc.Verify(t.Context(), apt, id, service.ActionRequest{})
+	_, _ = e.svc.Ready(t.Context(), apt, id, service.ActionRequest{})
 
 	for _, c := range []struct {
 		req   service.ActionRequest
