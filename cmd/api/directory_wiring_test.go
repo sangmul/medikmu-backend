@@ -37,7 +37,7 @@ func TestDoctorDirectoryEndToEnd(t *testing.T) {
 		}
 		return authctx.Principal{}, fmt.Errorf("unknown token")
 	}
-	sched := stack.scheduling.schedule
+	sched := stack.schedule
 	srv := httpx.NewRouter(config.Config{},
 		doctorshttp.New(doctorsservice.New(doctorsstore.New(pool), au, doctorsservice.WithHours(doctorHours{sched})), verify).Mount,
 		schedulehttp.New(sched, verify).Mount,

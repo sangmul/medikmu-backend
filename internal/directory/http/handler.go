@@ -129,7 +129,9 @@ type reasonJSON struct {
 	Label string `json:"label"`
 }
 
-var tones = []string{"teal", "indigo", "coral", "amber"}
+var tones = [...]string{"teal", "indigo", "coral", "amber"}
+
+const toneCount uint32 = 4
 
 // shortName drops the credentials after the first comma: "dr. Anindya Prameswari, Sp.A" becomes "dr. Anindya Prameswari".
 func shortName(n string) string {
@@ -150,7 +152,7 @@ func toSummary(l service.Listed) summaryJSON {
 		ID: l.ID, Name: l.Name, ShortName: shortName(l.Name),
 		Specialty:  specialtyJSON{Code: l.Specialty, Label: domain.SpecialtyLabels[l.Specialty]},
 		Facility:   facilityJSON{ID: l.Facility.ID, Name: l.Facility.Name, Address: l.Facility.Address, Timezone: l.Facility.Timezone},
-		AvatarTone: tones[h.Sum32()%uint32(len(tones))], Rating: l.Rating, ReviewCount: l.ReviewCount, YearsExperience: l.YearsExperience,
+		AvatarTone: tones[h.Sum32()%toneCount], Rating: l.Rating, ReviewCount: l.ReviewCount, YearsExperience: l.YearsExperience,
 		FeeInPerson: l.FeeInPerson, SupportsVideo: l.SupportsVideo(), LicenceVerified: l.LicenceVerified, NextSlots: next,
 	}
 	if l.SupportsVideo() {

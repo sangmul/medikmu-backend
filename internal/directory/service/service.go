@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -16,6 +17,10 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/directory/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 )
+
+// ErrForbidden is returned when there is no signed-in user. The routes already require a token, so this only guards
+// service callers that pass an empty principal.
+var ErrForbidden = errors.New("forbidden")
 
 // Service is the directory.
 type Service struct {
@@ -78,7 +83,7 @@ var uuidShape = func(s string) bool {
 				return false
 			}
 		default:
-			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 				return false
 			}
 		}
@@ -120,7 +125,7 @@ func (s *Service) freeSlots(ctx context.Context, d domain.Doctor) (free []time.T
 // directory a broad query may omit some: narrow it with q, specialty or facility_id.
 func (s *Service) List(ctx context.Context, who authctx.Principal, in ListInput) (Page, error) {
 	if !signedIn(who) {
-		return Page{}, domainForbidden
+		return Page{}, ErrForbidden
 	}
 	fields := map[string]string{}
 	if in.Specialty != "" {
@@ -241,7 +246,7 @@ func decodeOffset(c string) (int, bool) {
 // Specialties returns the filter chips: only specialties with a listed doctor.
 func (s *Service) Specialties(ctx context.Context, who authctx.Principal) ([]domain.Specialty, error) {
 	if !signedIn(who) {
-		return nil, domainForbidden
+		return nil, ErrForbidden
 	}
 	codes, err := s.store.Specialties(ctx)
 	if err != nil {
@@ -270,7 +275,7 @@ func (s *Service) find(ctx context.Context, id string) (domain.Doctor, error) {
 // Get returns one listed doctor.
 func (s *Service) Get(ctx context.Context, who authctx.Principal, id string) (Detail, error) {
 	if !signedIn(who) {
-		return Detail{}, domainForbidden
+		return Detail{}, ErrForbidden
 	}
 	d, err := s.find(ctx, id)
 	if err != nil {
@@ -301,7 +306,7 @@ type ReviewPage struct {
 // Reviews pages the reviews of a listed doctor, newest first.
 func (s *Service) Reviews(ctx context.Context, who authctx.Principal, id string, limit int, cursor string) (ReviewPage, error) {
 	if !signedIn(who) {
-		return ReviewPage{}, domainForbidden
+		return ReviewPage{}, ErrForbidden
 	}
 	fields := map[string]string{}
 	if limit == 0 {
@@ -362,7 +367,7 @@ type SlotsResult struct {
 // to from+13 days (at most 31 days in all). Taken slots are returned with Available false; past slots are omitted.
 func (s *Service) Slots(ctx context.Context, who authctx.Principal, id, from, to, visitType string) (SlotsResult, error) {
 	if !signedIn(who) {
-		return SlotsResult{}, domainForbidden
+		return SlotsResult{}, ErrForbidden
 	}
 	d, err := s.find(ctx, id)
 	if err != nil {

@@ -2361,7 +2361,7 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: { $ref: "#/components/schemas/DoctorSummary" }
+                    items: { $ref: "#/components/schemas/DirectoryDoctorSummary" }
                   next_cursor: { type: string, nullable: true }
         "400":
           $ref: "#/components/responses/Error"
@@ -5563,7 +5563,7 @@ paths:
                 type: object
                 required: [data, next_cursor]
                 properties:
-                  data: { type: array, items: { $ref: "#/components/schemas/DoctorSummary" } }
+                  data: { type: array, items: { $ref: "#/components/schemas/DirectoryDoctorSummary" } }
                   next_cursor: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
@@ -5605,7 +5605,7 @@ paths:
           description: The doctor
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/DoctorDetail" }
+              schema: { $ref: "#/components/schemas/DirectoryDoctorDetail" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -5918,7 +5918,7 @@ components:
       properties:
         code: { type: string, example: pediatrics }
         label: { type: string, example: Dokter Anak }
-    DoctorSummary:
+    DirectoryDoctorSummary:
       type: object
       required: [id, name, short_name, specialty, facility, avatar_url, avatar_tone, rating, review_count, years_experience, patient_count, fee_in_person, fee_video, supports_video, licence_verified, next_slots]
       properties:
@@ -5954,9 +5954,9 @@ components:
         rating: { type: number }
         text: { type: string }
         created_at: { type: string, format: date-time }
-    DoctorDetail:
+    DirectoryDoctorDetail:
       allOf:
-        - $ref: "#/components/schemas/DoctorSummary"
+        - $ref: "#/components/schemas/DirectoryDoctorSummary"
         - type: object
           required: [about, languages, slot_minutes, reasons, reviews]
           properties:
