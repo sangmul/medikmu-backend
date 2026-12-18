@@ -29,6 +29,8 @@ type Service struct {
 	chart   domain.Chart
 	labs    domain.Labs
 	views   domain.Views
+	rx      domain.Prescriptions
+	meds    domain.Meds
 	audit   audit.Recorder
 	now     func() time.Time
 }
@@ -38,6 +40,12 @@ type Option func(*Service)
 
 // WithClock overrides the clock (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithMedicines connects the prescriptions and the patient's medicine data (#31). Without them those endpoints answer
+// nothing.
+func WithMedicines(rx domain.Prescriptions, meds domain.Meds) Option {
+	return func(s *Service) { s.rx, s.meds = rx, meds }
+}
 
 // New builds a Service.
 func New(members domain.Members, chart domain.Chart, labs domain.Labs, views domain.Views, rec audit.Recorder, opts ...Option) *Service {

@@ -38,6 +38,7 @@ type Service struct {
 	settings      domain.Settings      // optional (#24): pharmacist_required
 	notifier      domain.Notifier      // optional (#24)
 	dispenser     domain.Dispenser     // optional (#24)
+	patientReader domain.PatientReader // optional (#31): the patient app's reads
 	now           func() time.Time
 }
 
@@ -558,4 +559,27 @@ func (s *Service) PrescriptionIDsForVisit(ctx context.Context, facilityID, visit
 		return nil, nil
 	}
 	return s.store.IDsForVisit(ctx, facilityID, visitID)
+}
+
+// WithPatientReader connects the patient app's reads (#31).
+func WithPatientReader(r domain.PatientReader) Option {
+	return func(s *Service) { s.patientReader = r }
+}
+
+// PatientPrescriptions lists a patient's prescriptions (no drafts) for the patient app, newest first. Like
+// CurrentMedicines it neither authorizes nor audits: the patientview module resolved the account's link and audits the
+// read. Without a reader (not wired) it returns nothing.
+func (s *Service) PatientPrescriptions(ctx context.Context, facilityID, patientID string, limit int) ([]domain.Prescription, error) {
+	if s.patientReader == nil {
+		return nil, nil
+	}
+	return s.patientReader.PatientPrescriptions(ctx, facilityID, patientID, limit)
+}
+
+// PharmacyContact returns how to reach the pharmacy of a prescription.
+func (s *Service) PharmacyContact(ctx context.Context, pharmacyFacilityID string) (domain.PharmacyContact, error) {
+	if s.patientReader == nil {
+		return domain.PharmacyContact{}, domain.ErrNotFound
+	}
+	return s.patientReader.PharmacyContact(ctx, pharmacyFacilityID)
 }

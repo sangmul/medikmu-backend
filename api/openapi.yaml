@@ -6479,6 +6479,295 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /me/prescriptions:
+    get:
+      tags: [patient-records]
+      operationId: listMyPrescriptions
+      summary: Prescriptions of a family member
+      description: |
+        Patient context, owner of the member. Signed prescriptions of every linked facility, newest first; drafts are never shown.
+        `status` folds the facility's states: `issued` (signed, at the pharmacy or being prepared), `ready_to_collect`, `collected`,
+        `expired` (not collected within 30 days of signing) and `cancelled` (void). `status=active` keeps `issued` and
+        `ready_to_collect`. `pharmacy` is null for a paper prescription; `open_hours` is always null until facilities have
+        structured hours. Offset cursor. Audited per facility (`prescription.list`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [active, all], default: all } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/PatientPrescription"
+                        - type: object
+                          required: [items_count]
+                          properties:
+                            items_count: { type: integer }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/prescriptions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyPrescription
+      summary: One prescription
+      description: |
+        Patient context. Found among the caller's family members' linked records; another account's or another patient's
+        prescription, and a draft, are the same 404 `prescription_not_found`. Only patient-appropriate fields: no prices and no
+        internal pharmacy status. `qr_payload` is the code plus the first block of the id, nothing about the patient. `route` is
+        null (the prescribing form has no route) and `notes_for_patient` is null until the web form has the field. Audited
+        (`prescription.view`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The prescription
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PatientPrescription"
+                  - type: object
+                    required: [qr_payload, items, notes_for_patient]
+                    properties:
+                      qr_payload: { type: string }
+                      notes_for_patient: { type: string, nullable: true }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, drug_name, dose, frequency, route, instruction, as_needed, duration_days, quantity, is_compound]
+                          properties:
+                            id: { type: string, format: uuid }
+                            drug_name: { type: string }
+                            dose: { type: string }
+                            frequency: { type: string }
+                            route: { type: string, nullable: true }
+                            instruction: { type: string }
+                            as_needed: { type: boolean }
+                            duration_days: { type: integer, nullable: true }
+                            quantity: { type: string }
+                            is_compound: { type: boolean }
+                            components:
+                              type: array
+                              items:
+                                type: object
+                                required: [name, amount]
+                                properties:
+                                  name: { type: string }
+                                  amount: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /me/prescriptions/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyPrescriptionPdf
+      summary: A prescription as a PDF
+      description: |
+        Patient context. Same access rule as the detail. A cancelled prescription has no PDF (409 `pdf_not_ready`). Streamed
+        (`application/pdf`, `Cache-Control: no-store`, `?download=1` for an attachment) instead of a signed URL: it is rendered
+        per request and never stored. Audited as `prescription.export`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /me/prescriptions/{id}/refill-requests:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [patient-records]
+      operationId: requestMyPrescriptionRefill
+      summary: Ask the clinic for a refill
+      description: |
+        Patient context, owner. Stores a pending request at the prescribing facility (`refill_requests`; the doctor's inbox is a
+        web feature). 409 `refill_not_allowed` for a cancelled prescription, one older than its 30 days of validity, or one with a
+        medicine the catalog marks `controlled` (narcotics, psychotropics); 409 `refill_pending` while an earlier request is open
+        (one per prescription). `note` is at most 300 characters. Audited (`refill.request`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 300 }
+                pharmacy_pickup: { type: boolean }
+      responses:
+        "201":
+          description: Requested
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, prescription_id, status, created_at]
+                properties:
+                  id: { type: string, format: uuid }
+                  prescription_id: { type: string, format: uuid }
+                  status: { type: string, enum: [pending] }
+                  created_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/medications:
+    get:
+      tags: [patient-records]
+      operationId: getMyMedications
+      summary: The doses of one day
+      description: |
+        Patient context, owner of the member. The dose schedule is derived from the prescription lines when read (nothing is
+        generated or stored): the doctor's `doses_per_day`, else the "3x sehari" in the frequency, else once a day; 1x is 07:00
+        (19:00 when the line says night), 2x 07:00 and 19:00, 3x 07:00, 13:00 and 19:00, 4x 06:00, 12:00, 18:00 and 22:00. An
+        as-needed line shows one entry a day. A line runs from the day of signing for its number of days (30 days when it has none).
+        `dose.id` is opaque and stable (line, date, time). `date` defaults to today in `X-Timezone` (an IANA name, default
+        Asia/Jakarta). `active_prescription` is the newest issued, ready or collected prescription, else null.
+        Audited per facility (`medication.view`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: X-Timezone, in: header, schema: { type: string, example: Asia/Jakarta } }
+      responses:
+        "200":
+          description: The day
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family_member_id, date, doses, summary, active_prescription, reminders]
+                properties:
+                  family_member_id: { type: string, format: uuid }
+                  date: { type: string, format: date }
+                  doses: { type: array, items: { $ref: "#/components/schemas/MedicationDose" } }
+                  summary:
+                    type: object
+                    required: [taken, total]
+                    properties:
+                      taken: { type: integer }
+                      total: { type: integer }
+                  active_prescription:
+                    type: object
+                    nullable: true
+                    required: [id, code, status, issued_on, doctor_name, pharmacy_name, open_hours]
+                    properties:
+                      id: { type: string, format: uuid }
+                      code: { type: string }
+                      status: { type: string, enum: [issued, ready_to_collect, collected] }
+                      issued_on: { type: string, format: date }
+                      doctor_name: { type: string }
+                      pharmacy_name: { type: string, nullable: true }
+                      open_hours: { type: string, nullable: true }
+                  reminders: { $ref: "#/components/schemas/MedicationReminders" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/medications/doses/{doseId}/taken:
+    parameters:
+      - { name: doseId, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [patient-records]
+      operationId: setMyDoseTaken
+      summary: Mark a dose taken or not
+      description: |
+        Patient context, owner. Idempotent set (the app toggles). `taken_at` defaults to now and may not be more than 5 minutes in
+        the future. 404 `dose_not_found` for an id that is not a dose of this member's prescriptions (also another member's);
+        409 `dose_out_of_course` when the date is outside the line's course. Rate limited (60 a minute per account, 429
+        `rate_limited`). Patient-generated data: not audited per toggle.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id, taken]
+              properties:
+                family_member_id: { type: string, format: uuid }
+                taken: { type: boolean }
+                taken_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The updated dose
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicationDose" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /me/medications/reminders:
+    put:
+      tags: [patient-records]
+      operationId: setMyMedicationReminders
+      summary: Dose reminders of a family member
+      description: |
+        Patient context, owner. Stores the setting; without one the reminders are off, 10 minutes ahead. Sending the reminders
+        belongs to the notifications module; this only keeps the choice.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [family_member_id, enabled, lead_minutes]
+              properties:
+                family_member_id: { type: string, format: uuid }
+                enabled: { type: boolean }
+                lead_minutes: { type: integer, minimum: 0, maximum: 120 }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicationReminders" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -6719,6 +7008,57 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    PatientPrescription:
+      type: object
+      required: [id, code, status, issued_on, valid_until, doctor, facility, pharmacy, family_member_id]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: RX-26-004517 }
+        status: { type: string, enum: [issued, ready_to_collect, collected, expired, cancelled] }
+        issued_on: { type: string, format: date }
+        valid_until: { type: string, format: date }
+        doctor:
+          type: object
+          required: [name]
+          properties:
+            name: { type: string }
+        facility:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        pharmacy:
+          type: object
+          nullable: true
+          required: [name, address, open_hours, phone]
+          properties:
+            name: { type: string }
+            address: { type: string, nullable: true }
+            open_hours: { type: string, nullable: true }
+            phone: { type: string, nullable: true }
+        family_member_id: { type: string, format: uuid }
+    MedicationDose:
+      type: object
+      required: [id, schedule_id, prescription_item_id, name, instruction, time, as_needed, taken, taken_at, course_day, course_days]
+      properties:
+        id: { type: string }
+        schedule_id: { type: string, format: uuid }
+        prescription_item_id: { type: string, format: uuid }
+        name: { type: string }
+        instruction: { type: string }
+        time: { type: string, example: "07:00" }
+        as_needed: { type: boolean }
+        taken: { type: boolean }
+        taken_at: { type: string, format: date-time, nullable: true }
+        course_day: { type: integer }
+        course_days: { type: integer }
+    MedicationReminders:
+      type: object
+      required: [enabled, lead_minutes]
+      properties:
+        enabled: { type: boolean }
+        lead_minutes: { type: integer, minimum: 0, maximum: 120 }
     RecordEntry:
       type: object
       required: [id, name, detail, severity, facility_name, recorded_on]
