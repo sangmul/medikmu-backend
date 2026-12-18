@@ -23,6 +23,7 @@ tags:
   - name: patient-records
   - name: growth
   - name: immunization
+  - name: maternal
   - name: me
   - name: patients
   - name: facilities
@@ -7280,6 +7281,444 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/pregnancies:
+    parameters:
+      - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [maternal]
+      operationId: bookPregnancy
+      summary: Book a pregnancy
+      description: |
+        Roles admin, doctor, nurse. `lmp` (first day of the last period) not in the future and at most 44 weeks ago; `para` less than
+        `gravida` (this pregnancy included); `risks` from the fixed list; optional `pre_pregnancy_weight_kg` and `height_cm` give the BMI and
+        the recommended weight gain in the patient app. One active pregnancy per patient (409 `pregnancy_active_exists`, also a unique
+        index). The due date (LMP + 280 days), week and trimester (weeks 0-13, 14-27, 28+) are computed. Audited (`pregnancy.create`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lmp, gravida, para]
+              properties:
+                lmp: { type: string, format: date }
+                gravida: { type: integer, minimum: 1, maximum: 20 }
+                para: { type: integer, minimum: 0 }
+                risks: { type: array, items: { type: string } }
+                pre_pregnancy_weight_kg: { type: number, nullable: true }
+                height_cm: { type: number, nullable: true }
+      responses:
+        "201":
+          description: Booked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pregnancy" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [maternal]
+      operationId: listPregnancies
+      summary: A patient's pregnancies at this facility
+      description: Roles admin, doctor, nurse. Newest first. Audited (`pregnancy.read`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The pregnancies
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Pregnancy" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [maternal]
+      operationId: getPregnancy
+      summary: A pregnancy with its visits (staff view)
+      description: |
+        Roles admin, doctor, nurse. Antenatal visits with the clinical `alerts` of their readings and the staff-only `note`, trimester
+        `progress`, and, once delivered, the postnatal (KF) and newborn (KN) visits and the care at birth. Audited (`pregnancy.read`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The pregnancy
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Pregnancy"
+                  - type: object
+                    properties:
+                      visits: { type: array, items: { $ref: "#/components/schemas/AncVisit" } }
+                      progress: { type: array, items: { type: object, properties: { trimester: { type: integer }, done: { type: integer }, required: { type: integer } } } }
+                      postnatal_visits: { type: array, items: { $ref: "#/components/schemas/PostnatalVisit" } }
+                      neonatal_visits: { type: array, items: { $ref: "#/components/schemas/NeonatalVisit" } }
+                      birth_care: { allOf: [{ $ref: "#/components/schemas/BirthCare" }], nullable: true, type: object }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}/visits:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [maternal]
+      operationId: addAncVisit
+      summary: Record an antenatal visit
+      description: |
+        Roles admin, doctor, nurse. `by` is the authenticated user. Bounds: weight 25-200 kg, both blood pressure numbers with systolic
+        above diastolic, LiLA 10-50 cm, fundal height 5-60 cm, fetal heart rate 40-240, Hb 2-20 g/dL; at least one reading, check or note;
+        the date not in the future and not before the LMP (422 `date_before_lmp`). `checks` are structured results (keys `blood_tests`,
+        `triple_elimination`, `usg_t1`, `usg_t3`, `glucose`, `td`; status `done` or `abnormal`). `note` is staff-only; `shared_note` is shown
+        to the mother. The response carries the staff `alerts` (blood pressure from 140/90 warn and 160/110 stop, Hb under 11 warn and under 7
+        stop, fetal heart rate outside 110-160 from week 20). 409 `pregnancy_closed`. Audited (`anc_visit.create`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date]
+              properties:
+                date: { type: string, format: date }
+                weight_kg: { type: number }
+                bp_sys: { type: integer }
+                bp_dia: { type: integer }
+                lila_cm: { type: number }
+                fundal_cm: { type: number }
+                fhr: { type: integer }
+                hb: { type: number }
+                td: { type: boolean }
+                checks: { type: array, items: { $ref: "#/components/schemas/AncCheck" } }
+                note: { type: string, maxLength: 300 }
+                shared_note: { type: string, nullable: true, maxLength: 300 }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AncVisit" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}/outcome:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [maternal]
+      operationId: closePregnancy
+      summary: Close a pregnancy with its outcome
+      description: |
+        Roles admin, doctor, nurse. `kind` is one of `Live birth, normal`, `Live birth, caesarean`, `Stillbirth` (status `delivered`),
+        `Miscarriage`, `Referred, outcome not known` (status `ended`); `status` must match. 409 `pregnancy_closed`; 422 `date_before_lmp`.
+        Audited (`pregnancy.close`) with the status only: the outcome kind is sensitive and never in an audit payload.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status, date, kind]
+              properties:
+                status: { type: string, enum: [delivered, ended] }
+                date: { type: string, format: date }
+                kind: { type: string }
+                note: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: Closed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pregnancy" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}/postnatal-visits:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [maternal]
+      operationId: addPostnatalVisit
+      summary: Record a mother's visit after birth (KF)
+      description: |
+        Roles admin, doctor, nurse. The server works out the window from the days since birth (day 0): KF1 day 0-2, KF2 3-7, KF3 8-28, KF4
+        29-42. Blood pressure is required. 409 `visit_exists_for_day`; 422 `not_delivered`, `after_postnatal_period` (over 42 days),
+        `bp_required`. The response carries staff `alerts`. `vitamin_a` and the optional `family_planning` method feed the patient app.
+        Audited (`postnatal_visit.create`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date, lochia, fundus, feeding]
+              properties:
+                date: { type: string, format: date }
+                bp_sys: { type: integer }
+                bp_dia: { type: integer }
+                temp_c: { type: number }
+                lochia: { type: string, enum: [Normal, Heavy, Foul smelling] }
+                fundus: { type: string, enum: [Firm, Soft] }
+                feeding: { type: string, enum: [Breast milk only, Breast milk and formula, Formula only] }
+                vitamin_a: { type: boolean }
+                family_planning: { type: string, maxLength: 60 }
+                signs: { type: array, items: { type: string } }
+                note: { type: string, maxLength: 300 }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PostnatalVisit" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}/neonatal-visits:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [maternal]
+      operationId: addNeonatalVisit
+      summary: Record a newborn visit (KN)
+      description: |
+        Roles admin, doctor, nurse. Windows from the days since birth: KN1 day 0-2, KN2 3-7, KN3 8-28. At least the weight, temperature or
+        breathing rate. 409 `visit_exists_for_day`; 422 `not_live_birth`, `after_neonatal_period` (over 28 days). The response carries staff
+        `alerts` (danger signs, cord). Audited (`neonatal_visit.create`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date, feeding, cord]
+              properties:
+                date: { type: string, format: date }
+                weight_g: { type: integer }
+                length_cm: { type: number }
+                head_cm: { type: number }
+                temp_c: { type: number }
+                breaths_per_min: { type: integer }
+                feeding: { type: string, enum: [Breast milk only, Breast milk and formula, Formula only] }
+                cord: { type: string, enum: [Dry, Moist, Red or discharging] }
+                signs: { type: array, items: { type: string } }
+                counselled: { type: boolean }
+                given_now: { type: array, items: { type: string, enum: [Vitamin K1, Hepatitis B0] } }
+                referred: { type: boolean }
+                note: { type: string, maxLength: 300 }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NeonatalVisit" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pregnancies/{id}/birth-care:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [maternal]
+      operationId: saveBirthCare
+      summary: Record the care given at birth
+      description: |
+        Roles admin, doctor, nurse. One record per pregnancy, saved again to correct it. `done` has the booleans `cord`, `imd`, `vitK1`, `eye`,
+        `hepB0`; the optional birth measurements, hepatitis B0 batch and `screenings` (`thyroid`, `heart`: `done` or `pending`) are shown in
+        the patient app. 422 `not_live_birth`. Audited (`birth_care.save`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date, done]
+              properties:
+                date: { type: string, format: date }
+                done: { type: object, additionalProperties: { type: boolean } }
+                hepb0_batch_no: { type: string, maxLength: 60 }
+                birth_weight_g: { type: integer }
+                birth_length_cm: { type: number }
+                birth_head_cm: { type: number }
+                screenings: { type: object, additionalProperties: { type: string, enum: [done, pending] } }
+                note: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BirthCare" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/due:
+    get:
+      tags: [maternal]
+      operationId: listKiaDue
+      summary: Mothers and babies who need a visit (staff dashboard)
+      description: |
+        Roles admin, doctor, nurse. Delivered pregnancies of this facility from the last 56 days with a KF or KN visit due or missed, the
+        most missed first. Antenatal follow-up (missing antenatal visits) is not included yet. Audited (`pregnancy.read`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pregnancy_id: { type: string, format: uuid }
+                        patient_id: { type: string, format: uuid }
+                        patient_name: { type: string }
+                        birth_date: { type: string, format: date }
+                        day: { type: integer }
+                        live_birth: { type: boolean }
+                        kf_due: { type: array, items: { type: string } }
+                        kf_missed: { type: array, items: { type: string } }
+                        kn_due: { type: array, items: { type: string } }
+                        kn_missed: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /kia/antenatal:
+    get:
+      tags: [maternal]
+      operationId: getKiaAntenatal
+      summary: The Buku KIA pregnancy screens
+      description: |
+        Patient context, owner of the member (a female family member: 422 `member_sex_not_female`; 404 `family_member_not_found`). Reads every active link and is audited per facility (`kia.view`). Plain language only: findings carry `badge` and `tone`, and the alerts tell the mother whom to contact, never to be "referred"; staff-only notes are not returned. `Cache-Control: no-store`.
+        The member's active pregnancy (the most recently updated across her records) or `{ "pregnancy": null }`. Week and trimester from the LMP (28 weeks starts trimester 3, as on the web), `due_date` = LMP + 280 days, six planned visits (2/1/3 per trimester), the latest visit's findings, structured checks, body and weight (IOM recommended gain from the pre-pregnancy BMI) and a suggested next visit.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaAntenatal" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/antenatal/visits:
+    get:
+      tags: [maternal]
+      operationId: getKiaAntenatalVisits
+      summary: Her antenatal visits
+      description: |
+        Patient context, owner of the member (a female family member: 422 `member_sex_not_female`; 404 `family_member_not_found`). Reads every active link and is audited per facility (`kia.view`). Plain language only: findings carry `badge` and `tone`, and the alerts tell the mother whom to contact, never to be "referred"; staff-only notes are not returned. `Cache-Control: no-store`.
+        The visits of the active pregnancy (or `pregnancy_id`), oldest first. Only the `shared_note` is returned, as `note_for_patient`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: pregnancy_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaAntenatalVisits" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/postnatal:
+    get:
+      tags: [maternal]
+      operationId: getKiaPostnatal
+      summary: The visits after birth (KF1-KF4)
+      description: |
+        Patient context, owner of the member (a female family member: 422 `member_sex_not_female`; 404 `family_member_not_found`). Reads every active link and is audited per facility (`kia.view`). Plain language only: findings carry `badge` and `tone`, and the alerts tell the mother whom to contact, never to be "referred"; staff-only notes are not returned. `Cache-Control: no-store`.
+        The latest delivered pregnancy: each window with `state` done, due, missed or upcoming, what the visit covers while due, vitamin A (2 capsules) and the family planning method. No delivered pregnancy: `{ "kf": [] }`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaPostnatal" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/neonatal:
+    get:
+      tags: [maternal]
+      operationId: getKiaNeonatal
+      summary: The first 28 days (KN1-KN3)
+      description: |
+        Patient context, owner of the member (a female family member: 422 `member_sex_not_female`; 404 `family_member_not_found`). Reads every active link and is audited per facility (`kia.view`). Plain language only: findings carry `badge` and `tone`, and the alerts tell the mother whom to contact, never to be "referred"; staff-only notes are not returned. `Cache-Control: no-store`.
+        The baby of the latest live birth, under the mother's delivery record: birth measurements, care at birth, the three windows, screenings. Not yet linked to a baby family member (`family_member_id` is null). No live birth: empty lists.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KiaNeonatal" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7520,6 +7959,234 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    AncCheck:
+      type: object
+      required: [key, status]
+      properties:
+        key: { type: string, enum: [blood_tests, triple_elimination, usg_t1, usg_t3, glucose, td] }
+        status: { type: string, enum: [done, abnormal] }
+        value: { type: string, maxLength: 60, description: "Result text such as Non-reactive." }
+    Alert:
+      type: object
+      required: [level, text]
+      properties:
+        level: { type: string, enum: [warn, stop] }
+        text: { type: string, description: Staff wording. }
+    Pregnancy:
+      type: object
+      required: [id, patient_id, status, lmp, due_date, gravida, para, risks, outcome]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        status: { type: string, enum: [active, delivered, ended] }
+        lmp: { type: string, format: date }
+        due_date: { type: string, format: date }
+        week: { type: integer, description: Active pregnancies only. }
+        trimester: { type: integer, description: Active pregnancies only. }
+        gravida: { type: integer }
+        para: { type: integer }
+        risks: { type: array, items: { type: string } }
+        pre_pregnancy_weight_kg: { type: number, nullable: true }
+        height_cm: { type: number, nullable: true }
+        facility_name: { type: string }
+        outcome:
+          type: object
+          nullable: true
+          properties:
+            date: { type: string, format: date }
+            kind: { type: string }
+            note: { type: string }
+    AncVisit:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        weeks: { type: integer }
+        weight_kg: { type: number, nullable: true }
+        bp_sys: { type: integer, nullable: true }
+        bp_dia: { type: integer, nullable: true }
+        lila_cm: { type: number, nullable: true }
+        fundal_cm: { type: number, nullable: true }
+        fhr: { type: integer, nullable: true }
+        hb: { type: number, nullable: true }
+        td: { type: boolean }
+        checks: { type: array, items: { $ref: "#/components/schemas/AncCheck" } }
+        note: { type: string }
+        shared_note: { type: string, nullable: true }
+        by: { type: string }
+        alerts: { type: array, items: { $ref: "#/components/schemas/Alert" } }
+    PostnatalVisit:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        window: { type: string, enum: [KF1, KF2, KF3, KF4] }
+        bp_sys: { type: integer }
+        bp_dia: { type: integer }
+        temp_c: { type: number, nullable: true }
+        lochia: { type: string }
+        fundus: { type: string }
+        feeding: { type: string }
+        vitamin_a: { type: boolean }
+        family_planning: { type: string, nullable: true }
+        signs: { type: array, items: { type: string } }
+        note: { type: string }
+        by: { type: string }
+        alerts: { type: array, items: { $ref: "#/components/schemas/Alert" } }
+    NeonatalVisit:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        window: { type: string, enum: [KN1, KN2, KN3] }
+        weight_g: { type: integer, nullable: true }
+        length_cm: { type: number, nullable: true }
+        head_cm: { type: number, nullable: true }
+        temp_c: { type: number, nullable: true }
+        breaths_per_min: { type: integer, nullable: true }
+        feeding: { type: string }
+        cord: { type: string }
+        signs: { type: array, items: { type: string } }
+        counselled: { type: boolean }
+        given_now: { type: array, items: { type: string } }
+        referred: { type: boolean }
+        note: { type: string }
+        by: { type: string }
+        alerts: { type: array, items: { $ref: "#/components/schemas/Alert" } }
+    BirthCare:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        done: { type: object, additionalProperties: { type: boolean } }
+        hepb0_batch_no: { type: string, nullable: true }
+        birth_weight_g: { type: integer, nullable: true }
+        birth_length_cm: { type: number, nullable: true }
+        birth_head_cm: { type: number, nullable: true }
+        screenings: { type: object, additionalProperties: { type: string } }
+        note: { type: string }
+        by: { type: string }
+    KiaFinding:
+      type: object
+      required: [key, label, value, badge, tone]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        value: { type: string }
+        badge: { type: string }
+        tone: { type: string, enum: [green, amber, red, neutral] }
+    KiaAntenatal:
+      type: object
+      required: [pregnancy]
+      properties:
+        pregnancy:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            family_member_id: { type: string, format: uuid }
+            status: { type: string }
+            lmp: { type: string, format: date }
+            due_date: { type: string, format: date }
+            week: { type: integer }
+            days_to_due: { type: integer }
+            trimester: { type: integer }
+            trimester_fill: { type: array, items: { type: number }, minItems: 3, maxItems: 3 }
+            gravida: { type: integer }
+            para: { type: integer }
+            risks: { type: array, items: { type: string } }
+            facility_name: { type: string }
+            visits_total: { type: integer, example: 6 }
+            visits_done: { type: integer }
+            steps: { type: array, items: { type: object, properties: { number: { type: integer }, state: { type: string, enum: [done, current, upcoming] } } } }
+            progress: { type: array, items: { type: object, properties: { trimester: { type: integer }, done: { type: integer }, required: { type: integer } } } }
+            last_visit:
+              type: object
+              nullable: true
+              properties:
+                id: { type: string, format: uuid }
+                number: { type: integer }
+                date: { type: string, format: date }
+                weeks: { type: integer }
+                facility_name: { type: string }
+                findings: { type: array, items: { $ref: "#/components/schemas/KiaFinding" } }
+            checks: { type: array, items: { type: object, properties: { key: { type: string }, title: { type: string }, detail: { type: string }, badge: { type: string }, tone: { type: string } } } }
+            body:
+              type: object
+              properties:
+                before_kg: { type: number, nullable: true }
+                bmi: { type: number, nullable: true }
+                bmi_label: { type: string, nullable: true, enum: [underweight, normal, overweight, obese] }
+                recommended_gain_kg: { type: object, nullable: true, properties: { min: { type: number }, max: { type: number } } }
+                latest_kg: { type: number, nullable: true }
+                gained_kg: { type: number, nullable: true }
+                weights: { type: array, items: { type: object, properties: { week: { type: integer }, kg: { type: number } } } }
+                tiles: { type: array, items: { $ref: "#/components/schemas/KiaFinding" } }
+            next_visit: { type: object, nullable: true, properties: { number: { type: integer }, date: { type: string, format: date }, label: { type: string } } }
+            alerts: { type: array, items: { type: object, properties: { level: { type: string, enum: [warn, stop] }, text: { type: string } } } }
+    KiaAntenatalVisits:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: integer }
+              date: { type: string, format: date }
+              weeks: { type: integer }
+              weight_kg: { type: number, nullable: true }
+              bp_sys: { type: integer, nullable: true }
+              bp_dia: { type: integer, nullable: true }
+              lila_cm: { type: number, nullable: true }
+              fundal_cm: { type: number, nullable: true }
+              fhr: { type: integer, nullable: true }
+              hb: { type: number, nullable: true }
+              td: { type: boolean }
+              note_for_patient: { type: string, nullable: true }
+              facility_name: { type: string }
+              by: { type: string }
+    KiaWindow:
+      type: object
+      properties:
+        code: { type: string, example: KF2 }
+        label: { type: string }
+        from_day: { type: integer }
+        to_day: { type: integer }
+        state: { type: string, enum: [done, due, missed, upcoming] }
+        badge: { type: string }
+        visit_id: { type: string, format: uuid }
+        items: { type: array, items: { type: string } }
+        detail: { type: string }
+    KiaPostnatal:
+      type: object
+      required: [kf]
+      properties:
+        pregnancy_id: { type: string, format: uuid, nullable: true }
+        birth_date: { type: string, format: date, nullable: true }
+        day: { type: integer, nullable: true }
+        kf: { type: array, items: { $ref: "#/components/schemas/KiaWindow" } }
+        vitamin_a: { type: object, nullable: true, properties: { given: { type: integer }, total: { type: integer }, badge: { type: string }, tone: { type: string } } }
+        family_planning: { type: object, nullable: true, properties: { method: { type: string }, badge: { type: string }, tone: { type: string } } }
+    KiaNeonatal:
+      type: object
+      required: [kn, birth_care, screenings]
+      properties:
+        pregnancy_id: { type: string, format: uuid, nullable: true }
+        baby:
+          type: object
+          nullable: true
+          properties:
+            family_member_id: { type: string, format: uuid, nullable: true }
+            birth_date: { type: string, format: date }
+            weight_g: { type: integer, nullable: true }
+            length_cm: { type: number, nullable: true }
+            head_cm: { type: number, nullable: true }
+        day: { type: integer, nullable: true }
+        birth_care: { type: array, items: { type: object, properties: { key: { type: string }, label: { type: string }, done: { type: boolean }, batch_no: { type: string } } } }
+        kn: { type: array, items: { $ref: "#/components/schemas/KiaWindow" } }
+        screenings: { type: array, items: { type: object, properties: { key: { type: string }, title: { type: string }, detail: { type: string }, badge: { type: string }, tone: { type: string } } } }
     ImmunizationScheduleDose:
       type: object
       required: [code, vaccine, dose, due_months, after, min_gap_months, protects_against]
