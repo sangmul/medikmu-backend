@@ -44,6 +44,7 @@ import (
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
 	growthhttp "github.com/sangmul/medikmu-backend/internal/growth/http"
 	immunizationhttp "github.com/sangmul/medikmu-backend/internal/immunization/http"
+	kiabookhttp "github.com/sangmul/medikmu-backend/internal/kiabook/http"
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
 	maternalhttp "github.com/sangmul/medikmu-backend/internal/maternal/http"
@@ -178,6 +179,7 @@ func run() error {
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
 		// Privacy (#29): the patient's access log, grants and codes; redeeming a code is 10 a minute per staff user.
+		kiabookhttp.New(stack.kia, authSvc.VerifyAccessToken, kiabookhttp.WithTapLimiter(httpx.NewLimiter(60, 1)), kiabookhttp.WithBookLimiter(httpx.NewLimiter(6, 3))).Mount,
 		maternalhttp.New(stack.maternal, authSvc.VerifyAccessToken).Mount,
 		immunizationhttp.New(stack.immunization, authSvc.VerifyAccessToken).Mount,
 		growthhttp.New(stack.growth, authSvc.VerifyAccessToken).Mount,

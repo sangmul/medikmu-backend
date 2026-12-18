@@ -20,6 +20,8 @@ import (
 	growthwho "github.com/sangmul/medikmu-backend/internal/growth/who"
 	immservice "github.com/sangmul/medikmu-backend/internal/immunization/service"
 	immstore "github.com/sangmul/medikmu-backend/internal/immunization/store"
+	kiaservice "github.com/sangmul/medikmu-backend/internal/kiabook/service"
+	kiastore "github.com/sangmul/medikmu-backend/internal/kiabook/store"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	labsstore "github.com/sangmul/medikmu-backend/internal/labs/store"
 	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
@@ -67,6 +69,8 @@ type clinicalStack struct {
 	immunization *immservice.Service
 	// maternal is the maternal-child module (#34).
 	maternal *matservice.Service
+	// kia is the digital Buku KIA the mother fills in (#35).
+	kia      *kiaservice.Service
 	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
@@ -142,7 +146,8 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	growth := growthservice.New(growthstore.New(pool), growthPatients{patients}, tables, rec, growthservice.WithMembers(growthMembers{links, familySvc}))
 	immunization := immservice.New(immstore.New(pool), immunizationPatients{patients}, rec, immservice.WithMembers(immunizationMembers{links, familySvc}))
 	maternal := matservice.New(matstore.New(pool), maternalPatients{patients}, rec, matservice.WithMembers(maternalMembers{links, familySvc}))
-	return clinicalStack{maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	kia := kiaservice.New(kiastore.New(pool), kiaMembers{links, familySvc}, kiaPregnancies{maternal}, kiaGrants{privacy}, kiaBook{maternal, immunization, growth}, rec)
+	return clinicalStack{kia: kia, maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
