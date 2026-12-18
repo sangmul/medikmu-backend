@@ -25,6 +25,7 @@ tags:
   - name: immunization
   - name: maternal
   - name: kia-book
+  - name: chat
   - name: me
   - name: patients
   - name: facilities
@@ -7893,6 +7894,219 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /conversations:
+    post:
+      tags: [chat]
+      operationId: startConversation
+      summary: Open a chat with a doctor about a family member
+      description: |
+        Patient context. Get-or-create and idempotent: one conversation per (doctor, family member). 201 when new, 200 with the existing one.
+        Allowed only for a family member the caller owns (404 `family_member_not_found`, also for another account's member) who has at least one booking with this doctor that is not cancelled (403 `chat_not_allowed`). 404 `doctor_not_found` for an unknown or unlisted doctor. Staff get 403. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctor_id, family_member_id]
+              properties:
+                doctor_id: { type: string, format: uuid, description: The public doctor id of the directory }
+                family_member_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The conversation already existed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conversation" }
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conversation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [chat]
+      operationId: listConversations
+      summary: My conversations
+      description: |
+        A parent sees their own; a doctor sees their own; a facility admin sees the facility's. Newest activity first. Staff lists are audited (`conversation.list`, no patient id). A patient item has `doctor`, `family_member` and `reply_time`; a staff item has `patient` (`id` is the linked record at the facility or null, `parent_name`, `child_name`). `last_message.preview` names attachments (`[Foto]`, `[Hasil lab]`) and never carries their content. `q` matches names and message text. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: unread, in: query, description: Only conversations with unread messages, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  conversations:
+                    type: array
+                    items: { $ref: "#/components/schemas/Conversation" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /conversations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [chat]
+      operationId: getConversation
+      summary: One conversation
+      description: Only a participant (the parent, the doctor, or an admin of the doctor's facility); anyone else gets 404 `conversation_not_found`. A staff read is audited (`conversation.view`). `can_send` is false while archived.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conversation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [chat]
+      operationId: updateConversation
+      summary: Archive or reopen
+      description: Either participant may. Messages are never deleted. An archived conversation refuses new messages (409 `conversation_archived`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, archived] }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Conversation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /conversations/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [chat]
+      operationId: listMessages
+      summary: Messages of a conversation
+      description: |
+        Ascending order within a page. Without a cursor: the newest `limit`. `before` (a `next_cursor` or a message id) returns the page of older messages, `after` the newer ones; not both. `next_cursor` continues in the direction asked and is null at the end. `unread_count` is what the caller has not read. A staff read is audited (`conversation.view`). Attachments are downloaded through `GET /files/{id}` (`download_path`); only the participants may. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: before, in: query, schema: { type: string } }
+        - { name: after, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  messages:
+                    type: array
+                    items: { $ref: "#/components/schemas/ChatMessage" }
+                  next_cursor: { type: string, nullable: true }
+                  unread_count: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [chat]
+      operationId: sendMessage
+      summary: Send a message
+      description: |
+        Idempotent by `client_message_id` (a uuid the app makes): a repeat returns 200 with the stored message, 201 for a new one. Types: `text` (max 4000 characters), `image` (`attachment.file_id` of a ready, unattached `chat_attachment` upload by the sender, image or PDF; optional `caption`, max 200), `lab_result` (parent only; `lab_result_id` of a result of the member's record at the conversation's facility, which that doctor can already read; audited as `conversation.lab_share`). 409 `conversation_archived`; 422 `validation_failed`; 429 `rate_limited` at 30 messages a minute per account. Staff, admins included, send as the doctor. The other side gets a notification with ids only: never the text.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type: { type: string, enum: [text, image, lab_result], default: text }
+                text: { type: string, maxLength: 4000 }
+                client_message_id: { type: string, format: uuid }
+                lab_result_id: { type: string, format: uuid }
+                attachment:
+                  type: object
+                  properties:
+                    file_id: { type: string, format: uuid }
+                    caption: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Repeated `client_message_id`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "201":
+          description: Sent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatMessage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /conversations/{id}/read:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [chat]
+      operationId: markConversationRead
+      summary: Mark the other side's messages read
+      description: Sets `read_at` once, on the other side's unread messages, up to `up_to_message_id` (all by default). Safe to repeat.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                up_to_message_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  read_count: { type: integer }
+                  unread_count: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /kia/share:
     get:
       tags: [kia-book]
@@ -8184,6 +8398,73 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    Conversation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [open, archived] }
+        can_send: { type: boolean }
+        unread_count: { type: integer }
+        last_message:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            sender_role: { type: string, enum: [patient, doctor] }
+            type: { type: string }
+            preview: { type: string }
+            sent_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        doctor:
+          type: object
+          description: Patient context only
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            avatar_tone: { type: string, enum: [purple, blue, orange, teal] }
+        family_member:
+          type: object
+          description: Patient context only
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        reply_time: { type: string, description: Patient context only }
+        patient:
+          type: object
+          description: Staff context only
+          properties:
+            id: { type: string, format: uuid, nullable: true }
+            parent_name: { type: string }
+            child_name: { type: string }
+    ChatMessage:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        type: { type: string, enum: [text, image, lab_result, booking, system] }
+        text: { type: string }
+        sender:
+          type: object
+          properties:
+            role: { type: string, enum: [patient, doctor] }
+            name: { type: string }
+        mine: { type: boolean }
+        sent_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time }
+        read_at: { type: string, format: date-time, nullable: true }
+        client_message_id: { type: string, format: uuid, nullable: true }
+        lab_result_id: { type: string, format: uuid, nullable: true }
+        attachment:
+          type: object
+          nullable: true
+          properties:
+            file_id: { type: string, format: uuid }
+            kind: { type: string, enum: [image, pdf] }
+            content_type: { type: string }
+            size_bytes: { type: integer }
+            caption: { type: string }
+            download_path: { type: string, example: /api/v1/files/0b9e0c7e-0000-4000-8000-000000000000 }
     KiaBirthPlan:
       type: object
       properties:

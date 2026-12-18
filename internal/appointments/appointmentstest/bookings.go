@@ -144,3 +144,16 @@ func (m *MemStore) DoneVisits(_ context.Context, facilityID, patientID string, f
 	}
 	return all, nil
 }
+
+func (m *MemStore) HasBookingWith(_ context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		a := r.a
+		if a.BookedByUserID == userID && a.FamilyMemberID == familyMemberID && a.FacilityID == facilityID && a.Doctor.ID == doctorUserID &&
+			a.Status != domain.StatusCancelled && a.Kind != domain.KindOpen {
+			return true, nil
+		}
+	}
+	return false, nil
+}
