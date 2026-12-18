@@ -147,7 +147,9 @@ func run() error {
 	// (scheduling.go, records.go); the stack connects them.
 	stack := newClinicalStack(pool, auditor, filesSvc)
 	sched, patientsSvc, recordsSvc, labsSvc := stack.scheduling, stack.patients, stack.records, stack.labs
-	stack.rxSigner.auth = authSvc // the signing PIN and signing tokens of the doctor
+	stack.rxSigner.auth = authSvc               // the signing PIN and signing tokens of the doctor
+	stack.rxSettings.facilities = facilitiesSvc // pharmacist_required of the pharmacy
+	stack.rxNotices.svc = notifSvc              // a prescription the pharmacy returned tells its doctor
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
@@ -182,7 +184,7 @@ func run() error {
 	// Labs (#20): catalog, outside-lab suggestions and orders. Results and review extend the same module.
 	mounts = append(mounts, labshttp.New(labsSvc, authSvc.VerifyAccessToken, labshttp.WithIdempotency(idemStore)).Mount)
 	// Prescriptions (#22): drafts, signing and current medicines. The safety engine and formulary (#23) are wired in
-	// records.go; the pharmacy directory (#24) plugs in with rxservice.WithPharmacies.
+	// records.go; the pharmacy hand-off (#24) is wired there too (directory, queue, settings, notices).
 	mounts = append(mounts, rxhttp.New(stack.rx, authSvc.VerifyAccessToken, rxhttp.WithIdempotency(idemStore)).Mount)
 	mounts = append(mounts, settingshttp.New(settingsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, notificationshttp.New(notifSvc, authSvc.VerifyAccessToken).Mount)

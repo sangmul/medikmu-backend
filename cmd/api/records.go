@@ -40,6 +40,10 @@ type clinicalStack struct {
 	// (a stack built without it answers 503 signing_unavailable on sign).
 	rx       *rxservice.Service
 	rxSigner *rxSigner
+	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
+	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
+	rxSettings *rxSettings
+	rxNotices  *rxNotices
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
@@ -87,12 +91,15 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	rxStore := rxstore.New(pool)
 	// The safety engine (#23) reads the same reference data as the formulary endpoints; signing and POST /prescriptions/check
 	// run the same function.
+	settings, notices := &rxSettings{}, &rxNotices{}
 	prescriptions := rxservice.New(rxStore, rec, rxVisits{sch.appointments}, rxPatients{patients},
 		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}),
-		rxservice.WithReference(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)))
+		rxservice.WithReference(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)),
+		// The pharmacy hand-off (#24): the directory and the cross-facility queue are the prescriptions store's own queries.
+		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
-	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs, rx: prescriptions, rxSigner: signer}
+	return clinicalStack{scheduling: sch, patients: patients, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.

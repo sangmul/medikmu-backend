@@ -39,6 +39,9 @@ type env struct {
 	safety    *rxtest.Safety
 	visits    *rxtest.Visits
 	audit     *audit.Memory
+	settings  *rxtest.Settings
+	notifier  *rxtest.Notifier
+	dispense  *rxtest.Dispenser
 }
 
 func newEnv(t *testing.T) *env {
@@ -55,9 +58,12 @@ func newEnv(t *testing.T) *env {
 	visits.Add(facA, domain.VisitRef{ID: visKen, PatientID: patKen, Status: "in_room"})
 	visits.Add(facB, domain.VisitRef{ID: visBob, PatientID: patBob, Status: "in_room"})
 	st := rxtest.NewStore(patients)
-	e := &env{authStore: as, auth: auth, store: st, signer: rxtest.NewSigner(), safety: &rxtest.Safety{}, visits: visits, audit: &audit.Memory{}}
+	e := &env{authStore: as, auth: auth, store: st, signer: rxtest.NewSigner(), safety: &rxtest.Safety{}, visits: visits, audit: &audit.Memory{},
+		settings: &rxtest.Settings{Required: map[string]bool{}}, notifier: &rxtest.Notifier{}, dispense: &rxtest.Dispenser{}}
+	st.Facilities[facA] = "Klinik Sehat Bersama"
 	svc := service.New(st, e.audit, visits, patients, service.WithSigner(e.signer), service.WithSafety(e.safety), service.WithReference(rxtest.NewReference()), service.WithPharmacies(&rxtest.Pharmacies{Names: map[string]string{pharmaID: "Apotek Klinik Sehat Bersama"}}),
-		service.WithWeights(&rxtest.Weights{ByPatient: map[string]float64{patKen: 11.8}}), service.WithClock(func() time.Time { return time.Date(2026, 12, 2, 3, 14, 0, 0, time.UTC) }))
+		service.WithWeights(&rxtest.Weights{ByPatient: map[string]float64{patKen: 11.8}}), service.WithClock(func() time.Time { return time.Date(2026, 12, 2, 3, 14, 0, 0, time.UTC) }),
+		service.WithPharmacyStore(st), service.WithSettings(e.settings), service.WithNotifier(e.notifier), service.WithDispenser(e.dispense))
 	h := rxhttp.New(svc, auth.VerifyAccessToken, rxhttp.WithIdempotency(idempotency.NewMemory()))
 	router := httpx.NewRouter(config.Config{}, h.Mount)
 	e.handler = func(method, path, token, body string, headers ...string) *httptest.ResponseRecorder {

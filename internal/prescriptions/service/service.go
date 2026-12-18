@@ -33,7 +33,12 @@ type Service struct {
 	safety     domain.SafetyChecker // optional (#23)
 	reference  domain.Reference     // optional (#23): formulary, compound agents, templates, frequent medicines
 	stock      domain.Stock         // optional: the in-house pharmacy's stock
-	now        func() time.Time
+
+	pharmacyStore domain.PharmacyStore // optional (#24): the cross-facility hand-off
+	settings      domain.Settings      // optional (#24): pharmacist_required
+	notifier      domain.Notifier      // optional (#24)
+	dispenser     domain.Dispenser     // optional (#24)
+	now           func() time.Time
 }
 
 // Option customises a Service.
@@ -81,6 +86,12 @@ func (s *Service) record(ctx context.Context, who authctx.Principal, action, res
 		return fmt.Errorf("audit %s: %w", action, err)
 	}
 	return nil
+}
+
+// auditEntry builds an entry in facilityID's log for an action of who (a user of another facility).
+func auditEntry(facilityID string, who authctx.Principal, action, resourceID, patientID string, meta map[string]any) audit.Entry {
+	return audit.Entry{FacilityID: facilityID, ActorID: who.UserID, ActorRole: who.Role, Action: action, Resource: "prescription",
+		ResourceID: resourceID, PatientID: patientID, Metadata: meta}
 }
 
 func invalid(fields map[string]string) error { return &domain.ValidationError{Fields: fields} }
@@ -201,7 +212,7 @@ func (s *Service) Update(ctx context.Context, who authctx.Principal, id string, 
 	if p.Doctor.ID != who.UserID {
 		return domain.Prescription{}, domain.ErrForbidden
 	}
-	if p.Status != domain.StatusDraft {
+	if p.Status != domain.StatusDraft && p.Status != domain.StatusReturnedToDoctor { // a returned prescription is corrected, then resent
 		return domain.Prescription{}, domain.ErrSigned
 	}
 	in.PatientID = strings.TrimSpace(in.PatientID)

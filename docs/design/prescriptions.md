@@ -7,7 +7,7 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
 | Issue | Adds | Where it plugs in |
 |---|---|---|
 | #23 safety checks, compounds, formulary (done) | the safety engine, formulary and compound agents, templates, frequent medicines, the live check endpoint | `domain/safety` (pure rules) behind `service.NewSafety` (`domain.SafetyChecker`, wired with `WithSafety`); `Sign` runs it, blocks on stop-level issues (422 `safety_check_failed`) and stores the issues in `safety_snapshot`; the reference data is `domain.Reference` (`WithReference`) |
-| #24 pharmacy hand-off | `GET /pharmacies`, the pharmacy queue and the statuses after `sent_to_pharmacy` | implement `domain.Pharmacies` (`service.WithPharmacies`); the pharmacy statuses already exist in the CHECK and in `domain`; add columns and endpoints in a new migration. The pharmacy facility reads only through its own endpoints, never by loosening the `facility_id` filters here |
+| #24 pharmacy hand-off (done) | `GET /pharmacies`, the pharmacy queue and actions, `POST /prescriptions/{id}/resend` | `domain.Pharmacies` and `domain.PharmacyStore` (both implemented by the Postgres store), `domain.Settings`, `domain.Notifier`, `domain.Dispenser`; see "Pharmacy hand-off (#24)" below. The pharmacy facility reads only through its own endpoints, never by loosening the `facility_id` filters of the clinic's |
 | #25 PDF | `GET /prescriptions/{id}/pdf` | reads `service.Get` |
 | #31 patient app | `/me/prescriptions`, `/me/medications` | add `...ForSelf` service methods with a relationship check; `service.CurrentMedicines` (no audit, no role) is the shared projection, the caller audits |
 
@@ -27,7 +27,7 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
   is an addition to the request body of the issue. The port is `domain.Signer` (adapter `rxSigner` in `cmd/api/prescriptions.go`, built on
   `auth/service.AuthorizeSigning`); without a signer signing fails closed (503 `signing_unavailable`). The token is consumed last, after the
   state, destination and safety checks, so a refused request does not burn it.
-- **Resend after a pharmacy return** is not part of #22 (it belongs to #24 with `returned_to_doctor`).
+- **Resend after a pharmacy return** is #24 (see below).
 - **Nurse and pharmacist** get 403 on every endpoint. An admin may read, list and void but not write.
 
 ## Behaviour worth knowing
@@ -61,10 +61,6 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
 
 ## Not wired yet (honest list)
 
-- **Pharmacy directory** (#24): `domain.Pharmacies` is not connected, so `destination.kind: "pharmacy"` always answers 422 `pharmacy_not_found`
-  in the running API; the `sent_to_pharmacy` path (status, `rx.send` audit row, destination columns) is tested with a fake directory and in the store.
-  `pharmacy_id` is the pharmacy facility's id (`prescriptions.pharmacy_facility_id`). The pharmacy fields of `GET /prescriptions/{id}`
-  (`verified_by_name`, `verified_at`, `ready_at`, `return_reason`, `pharmacy_note`, `collected_by`) are `null` until #24 fills them.
 - **`GET /prescriptions` filters** use facility-local days of creation (`from`, `to`).
 
 ## Safety engine and reference data (#23)
@@ -94,3 +90,43 @@ lifecycle up to "sent". Later issues extend the same module instead of adding ne
 - **Roles.** Doctor: everything. Pharmacist: `GET /compound-agents` only. Nurse and admin: none of these endpoints.
 - **Audit.** `rx.check` (patient id, line and issue counts) and `rx.formulary_read` (only with `patient_id`; patient id and result count). Never lines, names,
   queries or messages. Reference reads without a patient write nothing.
+
+## Pharmacy hand-off (#24)
+
+A prescription sent to a pharmacy is the one thing in the system visible across facilities. The rule that keeps it safe: **the pharmacy
+endpoints select with `pharmacy_facility_id = <caller's facility>` and project a narrow struct (`domain.PharmacyRx`), in
+`store/pharmacy.go`, never through the clinic's `facility_id` filters**. A third facility, or the clinic's paper copies and drafts, are
+404. `domain.PharmacyRx` has no field for an MRN, phone, address, NIK, diagnosis or note, so a projection leak is a compile error; the
+HTTP and e2e tests also assert the JSON.
+
+- **State machine** (`domain.CanTransition`, table-tested over every pair): `draft` to `signed` or `sent_to_pharmacy`; `signed` to `void`;
+  `sent_to_pharmacy` to `preparing`, `returned_to_doctor` or `void`; `preparing` to `ready_for_pickup` or `returned_to_doctor`;
+  `ready_for_pickup` to `collected`; `returned_to_doctor` to `sent_to_pharmacy` (resend) or `void`. `collected` and `void` are terminal.
+- **Concurrency**: `PharmacyTransition` locks the row `FOR UPDATE`; of two pharmacists verifying at once one wins and the other gets 409
+  `invalid_transition` (tested on a 2-connection pool).
+- **Collect and the dispense hook**: `domain.Dispenser` runs inside that lock before the status is written. If it fails nothing changes and the
+  request fails; if the commit fails after it succeeded, a retry calls it again, so the hook must be idempotent per prescription id. The
+  pharmacy agent (#60/#61) plugs it in with `WithDispenser`; it is not connected yet, so a collect only records the hand-over.
+- **Roles**: the pharmacy's `pharmacist`, `admin` and `staff` read; `pharmacist` acts; `admin` and `staff` act only while the pharmacy's
+  `pharmacist_required` setting is off (403 `pharmacist_required`), read through `domain.Settings` (adapter over the facilities service).
+  Doctors, nurses and finance get 403 on the pharmacy endpoints.
+- **Directory**: a pharmacy appears in `GET /pharmacies` when it is a `pharmacy` facility whose settings have `accepts_prescriptions: true`
+  (new in `PUT /facilities/current/settings`, pharmacies only; omitted keeps the saved value). A pharmacy created by the same account as the
+  clinic is `in_house` and the default, an interim rule until there is an organisation concept. Verification by platform staff is not
+  required yet (no tool to verify exists); revisit before real data.
+- **Edit window**: migration 000029 relaxes the immutability triggers for `returned_to_doctor`: lines, weight and visit may change (author only,
+  through `PUT /prescriptions/{id}`), nothing else, the number never. `POST /prescriptions/{id}/resend` re-runs the safety check, refuses a
+  prescription edited since it was read (409 `rx_changed`), keeps the number and the history and clears the pharmacy's verification, reason
+  and note. It asks no signing PIN (the issue's contract); the clinical lead may want one when lines changed.
+- **Audit**: each pharmacy action writes a row in the pharmacy's log (`rx.pharmacy_list`, `rx.pharmacy_read`, `rx.verify`, `rx.return`,
+  `rx.ready`, `rx.collect`) and, for actions on a prescription, an `rx.pharmacy_event` row in the prescribing facility's log with the
+  patient id (its patient's data was read or changed). Rows hold ids, the number and the new status; never the reason, note, search text or
+  collector's name.
+- **Notifications**: a return tells the prescribing doctor (staff `system` notification with `reason: prescription_returned`, ids only,
+  best effort). The patient's "ready for pickup" notice needs the patient app account link (#31); `domain.Notifier.Ready` is called and the
+  adapter does nothing until then.
+- **History**: `prescription_events` rows of pharmacy steps carry the pharmacy's facility id; the clinic's `status_history` reads by
+  prescription id, so it shows every step.
+- **Open questions kept open**: what a pharmacy may see of the patient (name, birth date, sex, allergies, payment type; compliance to confirm
+  under the PDP Law), whether registration consent covers sending to an outside pharmacy, and the pharmacy-side substitution workflow
+  (free text in `pharmacy_note`).

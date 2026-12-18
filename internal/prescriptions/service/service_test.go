@@ -48,6 +48,9 @@ type env struct {
 	pharmacy *rxtest.Pharmacies
 	au       *audit.Memory
 	clock    *time.Time
+	settings *rxtest.Settings
+	notifier *rxtest.Notifier
+	dispense *rxtest.Dispenser
 }
 
 func newEnv(t *testing.T, opts ...service.Option) *env {
@@ -63,11 +66,15 @@ func newEnv(t *testing.T, opts ...service.Option) *env {
 	st := rxtest.NewStore(patients)
 	st.People[doctor.UserID], st.People[doctor2.UserID] = "dr. Anindya Prameswari, Sp.A", "dr. Budi"
 	e := &env{store: st, visits: visits, signer: rxtest.NewSigner(), safety: &rxtest.Safety{}, weights: &rxtest.Weights{ByPatient: map[string]float64{patKen: 11.8}},
-		pharmacy: &rxtest.Pharmacies{Names: map[string]string{pharmaID: "Apotek Klinik Sehat Bersama"}}, au: &audit.Memory{}}
+		pharmacy: &rxtest.Pharmacies{Names: map[string]string{pharmaID: "Apotek Klinik Sehat Bersama"}}, au: &audit.Memory{},
+		settings: &rxtest.Settings{Required: map[string]bool{}}, notifier: &rxtest.Notifier{}, dispense: &rxtest.Dispenser{}}
+	st.Facilities[facA] = "Klinik Sehat Bersama"
+	st.PaymentTypes[patKen] = "bpjs"
 	clock := time.Date(2026, 12, 2, 3, 14, 0, 0, time.UTC)
 	e.clock = &clock
 	all := append([]service.Option{service.WithClock(func() time.Time { return *e.clock }), service.WithSigner(e.signer), service.WithWeights(e.weights),
-		service.WithPharmacies(e.pharmacy), service.WithSafety(e.safety)}, opts...)
+		service.WithPharmacies(e.pharmacy), service.WithSafety(e.safety),
+		service.WithPharmacyStore(st), service.WithSettings(e.settings), service.WithNotifier(e.notifier), service.WithDispenser(e.dispense)}, opts...)
 	e.svc = service.New(st, e.au, visits, patients, all...)
 	return e
 }

@@ -8,6 +8,9 @@ import (
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
 	authdomain "github.com/sangmul/medikmu-backend/internal/auth/domain"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
+	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
+	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
+	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
@@ -20,8 +23,7 @@ import (
 // The prescriptions module reads visits from appointments, patients from patients, the latest weight from records and
 // checks the signing PIN with the auth module; records in turn shows the current medicines and the prescription ids of
 // a visit. Neither module imports the other: these adapters implement each side's port. The safety engine and the
-// formulary (#23) are wired in records.go; the pharmacy directory (#24) is an optional port that is not wired yet (see
-// docs/design/prescriptions.md).
+// formulary (#23) and the pharmacy hand-off (#24) are wired in records.go (see docs/design/prescriptions.md).
 
 // rxVisits adapts the appointments service to the prescriptions module's Visits port.
 type rxVisits struct{ svc *appointmentsservice.Service }
@@ -129,3 +131,37 @@ func (m rxMedicines) CurrentMedicines(ctx context.Context, facilityID, patientID
 	}
 	return out, nil
 }
+
+// rxSettings adapts the facilities service to the prescriptions module's Settings port. The read is the facility's own
+// settings, so the adapter asks as an admin of that facility. Until main sets facilities, no pharmacist is required.
+type rxSettings struct{ facilities *facilitiesservice.Service }
+
+var _ rxdomain.Settings = (*rxSettings)(nil)
+
+func (s *rxSettings) PharmacistRequired(ctx context.Context, facilityID string) (bool, error) {
+	if s.facilities == nil {
+		return false, nil
+	}
+	st, err := s.facilities.Settings(ctx, authctx.Principal{FacilityID: facilityID, Role: "admin"})
+	if err != nil {
+		return false, err
+	}
+	return st.PharmacistRequired, nil
+}
+
+// rxNotices adapts the notifications service to the prescriptions module's Notifier port. A returned prescription tells
+// its doctor (a staff "system" notification, ids only). The ready notice for the patient needs the patient's app account,
+// which the patient-app prescriptions (#31) connect; until then it does nothing.
+type rxNotices struct{ svc *notificationsservice.Service }
+
+var _ rxdomain.Notifier = (*rxNotices)(nil)
+
+func (n *rxNotices) Returned(ctx context.Context, x rxdomain.Notice) error {
+	if n.svc == nil {
+		return nil
+	}
+	return n.svc.Notify(ctx, notificationsdomain.Event{UserID: x.PrescriberID, FacilityID: x.PrescriberFacilityID, Kind: notificationsdomain.KindSystem,
+		Data: map[string]any{"reason": "prescription_returned", "prescription_id": x.PrescriptionID}, DedupeKey: "rx_returned:" + x.PrescriptionID})
+}
+
+func (n *rxNotices) Ready(context.Context, rxdomain.Notice) error { return nil }

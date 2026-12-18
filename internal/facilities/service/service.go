@@ -240,6 +240,10 @@ func (s *Service) UpdateSettings(ctx context.Context, who authctx.Principal, in 
 	default:
 		return domain.Settings{}, &domain.ValidationError{Fields: map[string]string{"pharmacy_billing": "pilih separate atau combined"}}
 	}
+	if in.AcceptsPrescriptions && fac.Kind != domain.KindPharmacy {
+		return domain.Settings{}, &domain.ValidationError{Code: "not_applicable",
+			Fields: map[string]string{"accepts_prescriptions": "hanya berlaku untuk apotek"}}
+	}
 	if !in.AcceptedPayments.Any() {
 		return domain.Settings{}, &domain.ValidationError{Code: "no_payment_method",
 			Fields: map[string]string{"accepted_payments": "aktifkan minimal satu metode pembayaran"}}

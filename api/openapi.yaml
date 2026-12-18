@@ -4841,8 +4841,9 @@ paths:
       summary: One prescription with its status history
       description: |
         Roles doctor (any doctor of the facility; a draft only its author) and admin. The pharmacy fields
-        (`verified_by_name`, `verified_at`, `ready_at`, `return_reason`, `pharmacy_note`, `collected_by`) are always `null`
-        until the pharmacy hand-off exists. Audited as `rx.read`. The JSON is `Cache-Control: no-store`.
+        (`verified_by_name`, `verified_at`, `ready_at`, `return_reason`, `pharmacy_note`, `collected_by`) are filled by the
+        pharmacy hand-off and `null` until the pharmacy does that step; `collected_by` is the collector's name, or the
+        patient's name when the patient or guardian took it. `status_history` includes the pharmacy's steps. Audited as `rx.read`. The JSON is `Cache-Control: no-store`.
       responses:
         "200":
           description: The prescription
@@ -4859,10 +4860,11 @@ paths:
     put:
       tags: [prescriptions]
       operationId: updatePrescription
-      summary: Replace the content of a draft
+      summary: Replace the content of a draft, or of a prescription the pharmacy returned
       description: |
-        The author only. Same body as the create request without `patient_id`; items, weight and visit are replaced. Audited as
-        `rx.update`. The JSON is `Cache-Control: no-store`.
+        The author only, while the status is `draft` or `returned_to_doctor` (the doctor corrects a returned prescription, then
+        calls `POST /prescriptions/{id}/resend`); any other status is 409 `rx_signed`. Same body as the create request without
+        `patient_id`; items, weight and visit are replaced. Audited as `rx.update`. The JSON is `Cache-Control: no-store`.
       requestBody:
         required: true
         content:
@@ -4916,8 +4918,8 @@ paths:
         (403 `invalid_pin`, 409 `signing_pin_not_set`, 423 `signing_locked`). The token is consumed only after every
         other check passed, so a rejected request keeps it.
         `destination.kind` `paper` gives status `signed`; `pharmacy` gives `sent_to_pharmacy` and needs a `pharmacy_id` the
-        caller may send to (422 `pharmacy_not_found`; there is no pharmacy directory yet, so every `pharmacy_id` is unknown
-        until the pharmacy hand-off exists). The safety check runs on the server; a stop-level issue blocks signing (422
+        caller may send to: an id from `GET /pharmacies` (422 `pharmacy_not_found` for any other, including a pharmacy that
+        did not opt in). The safety check runs on the server; a stop-level issue blocks signing (422
         `safety_check_failed`, details keyed by line), warnings do not and are stored with the prescription. It is the same
         engine as `POST /prescriptions/check`; interactions between medicines are not checked.
         The number `RX-yy-nnnnnn` is allocated here, per facility and year, unique and gapless also under concurrency. A
@@ -5180,6 +5182,345 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "503":
           description: "`unavailable`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /pharmacies:
+    get:
+      tags: [prescriptions]
+      operationId: listPharmacies
+      summary: Destinations for "Send to"
+      description: |
+        Roles doctor and admin. The caller's in-house pharmacy first (`kind: in_house`, the one with `is_default`), then outside
+        pharmacies. Only pharmacy facilities that opted in (`accepts_prescriptions` in the facility settings) appear, and never
+        the caller's own facility. A pharmacy owned by the same account as the clinic is "in house" until an organisation
+        concept exists. The paper-copy option is client side. No patient data, so no audit row.
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Part of the name" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: The destinations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Pharmacy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions:
+    get:
+      tags: [prescriptions]
+      operationId: listPharmacyPrescriptions
+      summary: The pharmacy's queue
+      description: |
+        For staff of the PHARMACY facility (the token's facility is the pharmacy): roles pharmacist, admin and staff may read.
+        This is the one place where a prescription is visible across facilities, and it is deliberately narrow: only
+        prescriptions addressed to the caller's facility (`pharmacy_facility_id`), each projected to what dispensing needs. The
+        patient shows name, birth date, sex, allergies and payment type: no record number, phone, address or NIK. No diagnoses,
+        notes or other prescriptions of the patient are ever included, and a prescription of another pharmacy or of no pharmacy
+        is simply not there. Newest sent first. `counts` tally the whole queue, not the filtered page.
+        Audited as `rx.pharmacy_list` in the pharmacy's log (status filter and count only, never the search text).
+        `Cache-Control: no-store`.
+      parameters:
+        - name: status
+          in: query
+          description: "Comma list of `sent_to_pharmacy`, `preparing`, `ready_for_pickup`, `returned_to_doctor`, `collected`, `void`. Default `sent_to_pharmacy,preparing,ready_for_pickup`."
+          schema: { type: string }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Patient name or prescription number" }
+        - { name: from, in: query, schema: { type: string, format: date }, description: "First day sent, in the pharmacy's timezone" }
+        - { name: to, in: query, schema: { type: string, format: date }, description: "Last day sent (inclusive)" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: A page of the queue
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor, counts]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/PharmacyPrescription" }
+                  next_cursor: { type: string, nullable: true }
+                  counts:
+                    type: object
+                    required: [sent_to_pharmacy, preparing, ready_for_pickup, collected_today]
+                    properties:
+                      sent_to_pharmacy: { type: integer }
+                      preparing: { type: integer }
+                      ready_for_pickup: { type: integer }
+                      collected_today: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [prescriptions]
+      operationId: getPharmacyPrescription
+      summary: One prescription of the pharmacy's queue
+      description: |
+        Roles as the queue. The queue object plus `pharmacy_note`, `return_reason`, `collected_at`, `collected_by_name` and
+        `status_history`. 404 `not_found` when the prescription is not addressed to the caller's facility, whoever the caller
+        is. Audited as `rx.pharmacy_read` in the pharmacy's log, and as `rx.pharmacy_event` in the prescribing facility's log
+        (its patient's data was read). `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: The prescription
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacyPrescriptionDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/verify:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: verifyPharmacyPrescription
+      summary: Accept a prescription for preparation
+      description: |
+        `sent_to_pharmacy` to `preparing`. Role pharmacist; admin and staff only while the facility setting
+        `pharmacist_required` is off (else 403 `pharmacist_required`). The body is optional. Two pharmacists acting at once:
+        one wins, the other gets 409 `invalid_transition`. Audited as `rx.verify` in the pharmacy's log and `rx.pharmacy_event`
+        in the prescribing facility's log; neither holds the note.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500, description: "Shown to the doctor, e.g. a substitute brand" }
+      responses:
+        "200":
+          description: Now preparing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, verified_by_name, verified_at, pharmacy_note]
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { type: string, enum: [preparing] }
+                  verified_by_name: { type: string, nullable: true }
+                  verified_at: { type: string, format: date-time, nullable: true }
+                  pharmacy_note: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` or `pharmacist_required`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`invalid_transition`, details `{status: <current status>}`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/return:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: returnPharmacyPrescription
+      summary: Send a prescription back to the doctor
+      description: |
+        `sent_to_pharmacy` or `preparing` to `returned_to_doctor`. Roles as verify. `reason` is required (5 to 300
+        characters), else 422 `invalid_request` with `{"reason": "Tell the doctor why, in a few words."}`. The doctor is notified
+        (a staff notification with ids only). The doctor may then correct the lines with `PUT /prescriptions/{id}` and send it
+        again with `POST /prescriptions/{id}/resend`. Audited as `rx.return` (the reason is not in the audit row).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 5, maxLength: 300 }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Returned
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, return_reason, pharmacy_note]
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { type: string, enum: [returned_to_doctor] }
+                  return_reason: { type: string }
+                  pharmacy_note: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` or `pharmacist_required`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`invalid_transition`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/ready:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: readyPharmacyPrescription
+      summary: Mark a prepared prescription ready for pickup
+      description: |
+        `preparing` to `ready_for_pickup`. Roles as verify. The body is optional. The patient is notified through the
+        notifications module once the patient app's account link exists (#31); until then the event is emitted and nothing is
+        delivered. Audited as `rx.ready`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, ready_at, pharmacy_note]
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { type: string, enum: [ready_for_pickup] }
+                  ready_at: { type: string, format: date-time, nullable: true }
+                  pharmacy_note: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` or `pharmacist_required`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`invalid_transition`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/collect:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: collectPharmacyPrescription
+      summary: Hand the medicine over
+      description: |
+        `ready_for_pickup` to `collected`. Roles as verify. `id_checked` must be true (422 `id_not_checked`); `collector_name`
+        (3 to 120 characters) is required when `collected_by` is `other`. Honours `Idempotency-Key`: a double tap replays the
+        first response and hands over once. The pharmacy agent's dispense hook (stock deduction, sale, optional bill line) runs
+        under the prescription's row lock before the status changes: when it fails the status does not change and the request
+        fails; the hook must be idempotent per prescription id. Until the pharmacy agent ships the hook is not connected.
+        Audited as `rx.collect` (the collector's name is not in the audit row).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [collected_by, id_checked]
+              properties:
+                collected_by: { type: string, enum: [patient_or_guardian, other] }
+                collector_name: { type: string, minLength: 3, maxLength: 120 }
+                id_checked: { type: boolean }
+      responses:
+        "200":
+          description: Collected
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, collected_at, collected_by_name]
+                properties:
+                  id: { type: string, format: uuid }
+                  status: { type: string, enum: [collected] }
+                  collected_at: { type: string, format: date-time, nullable: true }
+                  collected_by_name: { type: string, nullable: true, description: "The collector's name, or the patient's name when `patient_or_guardian`" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden` or `pharmacist_required`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`invalid_transition`, or `request_in_progress` for the same key"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request` or `id_not_checked`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/{id}/resend:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [prescriptions]
+      operationId: resendPrescription
+      summary: Send a returned prescription to a pharmacy again
+      description: |
+        Role doctor, the author. Only from `returned_to_doctor` (else 409 `invalid_transition`). The doctor may first correct the
+        lines, weight and visit with `PUT /prescriptions/{id}`, which is allowed in `returned_to_doctor` as well as `draft`. The
+        safety check runs again and a stop-level issue is 422 `safety_check_failed`. The destination must be a pharmacy
+        (`pharmacy_not_found` for one the facility may not send to); it may differ from the first. The number and the status
+        history are kept; the verification, return reason and pharmacy note are cleared. No signing PIN is asked: the
+        corrected prescription is sent on the strength of the original signature. Audited as `rx.resend`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination]
+              properties:
+                destination:
+                  type: object
+                  required: [kind, pharmacy_id]
+                  properties:
+                    kind: { type: string, enum: [pharmacy] }
+                    pharmacy_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Sent again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrescriptionDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`invalid_transition` or `rx_changed`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "422":
+          description: "`invalid_request`, `pharmacy_not_found` or `safety_check_failed`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -6042,6 +6383,12 @@ components:
       properties:
         pharmacy_billing: { type: string, enum: [separate, combined] }
         pharmacist_required: { type: boolean }
+        accepts_prescriptions:
+          type: boolean
+          description: |
+            Pharmacy facilities only: when true the pharmacy appears in the "Send to" list of clinics (`GET /pharmacies`) and
+            may receive prescriptions. Default `false`; `true` on any other facility kind is 422 `not_applicable`. On `PUT`
+            it may be left out, which keeps the saved value.
         accepted_payments: { $ref: "#/components/schemas/PaymentMethods" }
         updated_at: { type: string, format: date-time }
     InviteAcceptRequest:
@@ -7665,6 +8012,77 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         signed_at: { type: string, format: date-time, nullable: true }
+    Pharmacy:
+      type: object
+      required: [id, name, kind, address, phone, is_default]
+      properties:
+        id: { type: string, format: uuid, description: "The pharmacy facility's id (`destination.pharmacy_id`)" }
+        name: { type: string }
+        kind: { type: string, enum: [in_house, external] }
+        address: { type: string }
+        phone: { type: string }
+        is_default: { type: boolean }
+    PharmacyPrescription:
+      type: object
+      required: [id, number, status, patient, weight_kg, prescriber, items, sent_at, verified_by_name, ready_at]
+      description: A prescription as the pharmacy sees it. No record number, phone, address, NIK, diagnosis or note.
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        status: { $ref: "#/components/schemas/RxStatus" }
+        patient:
+          type: object
+          required: [full_name, birth_date, sex, allergies, payment_type]
+          properties:
+            full_name: { type: string }
+            birth_date: { type: string, format: date }
+            sex: { type: string, enum: [F, M] }
+            allergies: { type: array, items: { type: string } }
+            payment_type: { type: string, enum: [bpjs, private, insurance] }
+        weight_kg: { type: number, nullable: true }
+        prescriber:
+          type: object
+          required: [full_name, facility_name]
+          properties:
+            full_name: { type: string }
+            facility_name: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, strength, dose, frequency, duration, quantity, instructions, compound]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              dose: { type: string }
+              frequency: { type: string }
+              duration: { type: string }
+              quantity: { type: string, nullable: true }
+              instructions: { type: string, nullable: true }
+              compound: { type: object, nullable: true, allOf: [{ $ref: "#/components/schemas/Compound" }] }
+        sent_at: { type: string, format: date-time }
+        verified_by_name: { type: string, nullable: true }
+        ready_at: { type: string, format: date-time, nullable: true }
+    PharmacyPrescriptionDetail:
+      allOf:
+        - $ref: "#/components/schemas/PharmacyPrescription"
+        - type: object
+          required: [verified_at, pharmacy_note, return_reason, collected_at, collected_by_name, status_history]
+          properties:
+            verified_at: { type: string, format: date-time, nullable: true }
+            pharmacy_note: { type: string, nullable: true }
+            return_reason: { type: string, nullable: true }
+            collected_at: { type: string, format: date-time, nullable: true }
+            collected_by_name: { type: string, nullable: true }
+            status_history:
+              type: array
+              items:
+                type: object
+                required: [status, at]
+                properties:
+                  status: { $ref: "#/components/schemas/RxStatus" }
+                  at: { type: string, format: date-time }
     PrescriptionDetail:
       allOf:
         - $ref: "#/components/schemas/Prescription"

@@ -437,21 +437,37 @@ func TestVoidRules(t *testing.T) {
 	if err := f.st.Void(t.Context(), f.facA, p.ID, domain.VoidInput{ActorID: f.doc, Reason: "x", At: at}); !errors.Is(err, domain.ErrNotSigned) {
 		t.Errorf("draft: %v", err)
 	}
-	f.sign(t, p, at)
-	set := func(status string) {
+	// The pharmacy hand-off (#24) moves a sent prescription through these states.
+	ph := f.pharmacies(t)
+	p = f.sendTo(t, ph.p1, at)
+	step := func(to string) {
 		t.Helper()
-		// The pharmacy hand-off (#24) moves prescriptions through these states; here the column is set directly.
-		if _, err := f.pool.Exec(t.Context(), `UPDATE prescriptions SET status = $2 WHERE id = $1`, p.ID, status); err != nil {
+		in := domain.TransitionInput{To: to, ActorID: ph.apt1, At: at}
+		switch to {
+		case "collected":
+			in.Collection = &domain.Collection{Kind: "patient_or_guardian"}
+		case "returned_to_doctor":
+			in.Reason = "Wrong dose"
+		}
+		if _, err := f.st.PharmacyTransition(t.Context(), ph.p1, p.ID, in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for status, want := range map[string]error{"preparing": domain.ErrInPreparation, "ready_for_pickup": domain.ErrInPreparation, "collected": domain.ErrCollected} {
-		set(status)
+	voidWant := func(status string, want error) {
+		t.Helper()
 		if err := f.st.Void(t.Context(), f.facA, p.ID, domain.VoidInput{ActorID: f.doc, Reason: "x", At: at}); !errors.Is(err, want) {
 			t.Errorf("%s: %v", status, err)
 		}
 	}
-	set("returned_to_doctor")
+	step("preparing")
+	voidWant("preparing", domain.ErrInPreparation)
+	step("ready_for_pickup")
+	voidWant("ready_for_pickup", domain.ErrInPreparation)
+	step("collected")
+	voidWant("collected", domain.ErrCollected)
+
+	p = f.sendTo(t, ph.p1, at)
+	step("returned_to_doctor")
 	if err := f.st.Void(t.Context(), f.facA, p.ID, domain.VoidInput{ActorID: f.doc, Reason: "Wrong dose", At: at.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
