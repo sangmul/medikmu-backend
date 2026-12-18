@@ -290,7 +290,7 @@ func toWinAnsi(s string) []byte {
 		case r == '\n' || r == '\r':
 			out = append(out, ' ')
 		case r >= 32 && r < 127, r >= 0xa0 && r <= 0xff:
-			out = append(out, byte(r))
+			out = append(out, byte(r&0xff)) // r is in 32..255 here
 		default:
 			if b, ok := winAnsi[r]; ok {
 				out = append(out, b)
