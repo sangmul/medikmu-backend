@@ -118,3 +118,29 @@ func (m *MemStore) LinkPatient(_ context.Context, facilityID, id, patientID stri
 	r.a.Patient = &pp
 	return nil
 }
+
+// DoneVisits mirrors the Postgres store.
+func (m *MemStore) DoneVisits(_ context.Context, facilityID, patientID string, from, to time.Time, limit, offset int) ([]domain.Appointment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []domain.Appointment
+	for _, r := range m.rows {
+		a := r.a
+		if a.FacilityID != facilityID || a.Patient == nil || !strings.EqualFold(a.Patient.ID, patientID) || a.Status != domain.StatusDone {
+			continue
+		}
+		if (!from.IsZero() && a.StartsAt.Before(from)) || (!to.IsZero() && !a.StartsAt.Before(to)) {
+			continue
+		}
+		all = append(all, a)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].StartsAt.After(all[j].StartsAt) })
+	if offset >= len(all) {
+		return []domain.Appointment{}, nil
+	}
+	all = all[offset:]
+	if limit < len(all) {
+		all = all[:limit]
+	}
+	return all, nil
+}

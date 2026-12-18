@@ -124,3 +124,33 @@ func (s *Postgres) LinkPatient(ctx context.Context, facilityID, id, patientID st
 		return domain.ErrPatientNotFound
 	}
 }
+
+// DoneVisits lists the completed visits of a patient of the facility, newest first.
+func (s *Postgres) DoneVisits(ctx context.Context, facilityID, patientID string, from, to time.Time, limit, offset int) ([]domain.Appointment, error) {
+	if !uuidRe.MatchString(patientID) {
+		return []domain.Appointment{}, nil
+	}
+	var fromArg, toArg *time.Time
+	if !from.IsZero() {
+		fromArg = &from
+	}
+	if !to.IsZero() {
+		toArg = &to
+	}
+	rows, err := s.pool.Query(ctx, selectCols+` WHERE a.facility_id::text = $1 AND a.patient_id::text = $2 AND a.status = 'done' AND a.kind <> 'open'
+		AND ($3::timestamptz IS NULL OR a.starts_at >= $3) AND ($4::timestamptz IS NULL OR a.starts_at < $4)
+		ORDER BY a.starts_at DESC, a.id LIMIT $5 OFFSET $6`, strings.ToLower(facilityID), strings.ToLower(patientID), fromArg, toArg, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list done visits: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.Appointment{}
+	for rows.Next() {
+		a, err := scan(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan visit: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

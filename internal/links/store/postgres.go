@@ -28,14 +28,14 @@ var _ domain.Store = (*Postgres)(nil)
 func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 
 const viewCols = `l.id::text, l.family_member_id::text, l.patient_id::text, l.facility_id::text, l.user_id::text, l.status, l.created_via,
-	l.consent_at, l.consent_version, l.created_at, l.revoked_at, f.name, COALESCE(NULLIF(f.city, ''), f.address), p.mrn`
+	l.consent_at, l.consent_version, l.created_at, l.revoked_at, f.name, COALESCE(NULLIF(f.city, ''), f.address), f.timezone, p.mrn`
 
 const viewFrom = ` FROM patient_links l JOIN facilities f ON f.id = l.facility_id JOIN patients p ON p.id = l.patient_id`
 
 func scanView(row pgx.Row) (domain.View, error) {
 	var v domain.View
 	err := row.Scan(&v.ID, &v.FamilyMemberID, &v.PatientID, &v.FacilityID, &v.UserID, &v.Status, &v.CreatedVia,
-		&v.ConsentAt, &v.ConsentVersion, &v.CreatedAt, &v.RevokedAt, &v.FacilityName, &v.FacilityAddress, &v.MRN)
+		&v.ConsentAt, &v.ConsentVersion, &v.CreatedAt, &v.RevokedAt, &v.FacilityName, &v.FacilityAddress, &v.FacilityZone, &v.MRN)
 	return v, err
 }
 

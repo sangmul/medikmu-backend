@@ -187,18 +187,20 @@ func TestPatientBookingsEndToEnd(t *testing.T) {
 	if code, _, _, _ := do("GET", "/api/v1/bookings", "nobody", "", nil); code != 401 {
 		t.Errorf("anonymous: %d", code)
 	}
-	if code, m, _, _ := do("POST", "/api/v1/bookings/"+id+"/check-in", "a", "", nil); code != 200 && errCode(m) != "check_in_not_open" {
-		t.Errorf("check-in: %d %v", code, m)
-	}
-
 	// Cancel, twice, and rebook the freed slot.
 	for i := 0; i < 2; i++ {
 		if code, m, _, _ := do("PATCH", "/api/v1/bookings/"+id+"/cancel", "a", "", map[string]any{"reason": "Anak sudah sembuh"}); code != 200 || m["status"] != "cancelled" {
 			t.Fatalf("cancel %d: %d %v", i, code, m)
 		}
 	}
-	if code, _, raw, _ := create("a", memA, free[0], "key-7"); code != 201 {
-		t.Errorf("rebook: %d %s", code, raw)
+	code, rebooked, raw, _ := create("a", memA, free[0], "key-7")
+	if code != 201 {
+		t.Fatalf("rebook: %d %s", code, raw)
+	}
+	// Check-in opens at the start of the visit's local day, so whether it is open depends on the day the test runs. It is
+	// done last, on the booking nothing else touches, so either answer leaves the rest of the test unaffected.
+	if code, m, _, _ := do("POST", "/api/v1/bookings/"+rebooked["id"].(string)+"/check-in", "a", "", nil); code != 200 && errCode(m) != "check_in_not_open" {
+		t.Errorf("check-in: %d %v", code, m)
 	}
 
 	// 50 accounts race for one slot: exactly one wins.

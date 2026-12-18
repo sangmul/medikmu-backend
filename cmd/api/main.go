@@ -49,6 +49,7 @@ import (
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
 	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
+	patientviewhttp "github.com/sangmul/medikmu-backend/internal/patientview/http"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
@@ -174,6 +175,7 @@ func run() error {
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
 		// Privacy (#29): the patient's access log, grants and codes; redeeming a code is 10 a minute per staff user.
+		patientviewhttp.New(stack.view, authSvc.VerifyAccessToken).Mount,
 		privacyhttp.New(stack.privacy, authSvc.VerifyAccessToken, privacyhttp.WithLimiters(httpx.NewLimiter(10, 10), httpx.NewLimiter(10, 5))).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
