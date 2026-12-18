@@ -114,6 +114,23 @@ func (s *Service) Practitioner(ctx context.Context, who authctx.Principal) (Prac
 	return s.view(ctx, who, p), nil
 }
 
+// PractitionerOf returns the professional profile and name of any user, for the printed documents of other modules (the
+// doctor's STR and SIP on a prescription). Like the other module ports it checks no role and writes no audit row: the
+// calling module authorizes and audits its own document.
+func (s *Service) PractitionerOf(ctx context.Context, userID string) (domain.Practitioner, string, error) {
+	p, err := s.store.Practitioner(ctx, userID)
+	if err != nil {
+		return domain.Practitioner{}, "", err
+	}
+	name := ""
+	if s.dir != nil {
+		if n, err := s.dir.FullName(ctx, userID); err == nil {
+			name = n
+		}
+	}
+	return p, name, nil
+}
+
 func (s *Service) view(ctx context.Context, who authctx.Principal, p domain.Practitioner) PractitionerView {
 	v := PractitionerView{UserID: who.UserID, FacilityID: who.FacilityID, Practitioner: p}
 	if s.dir != nil {

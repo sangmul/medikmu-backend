@@ -33,6 +33,7 @@ tags:
   - name: records
   - name: labs
   - name: prescriptions
+  - name: printing
 paths:
   /auth/register:
     post:
@@ -5524,6 +5525,175 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /prescriptions/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printPrescription
+      summary: Prescription as a PDF
+      description: |
+        Roles doctor and admin of the prescribing facility. A draft is private to its author and watermarked "DRAFT, not valid"; a
+        void prescription is watermarked "VOID". The letterhead is the caller's facility; the doctor's STR and SIP come from the
+        practitioner profile. The verification QR is left out until the documents module (Phase 4) exists. Audited as
+        `pdf.prescription` (ids and the template version only). Template `rx-1`.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+        - { name: strict, in: query, required: false, description: "`1` refuses a void prescription with 409 `rx_void` instead of watermarking it", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_void` (only with `strict=1`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /pharmacy/prescriptions/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printPharmacyPrescription
+      summary: Prescription addressed to the caller's pharmacy, as a PDF
+      description: |
+        The pharmacy's copy of a prescription sent to it (same rules and visibility as `GET /pharmacy/prescriptions/{id}`: another
+        pharmacy, the prescriber and a draft are 404). It carries the pharmacy view of the patient (name, age, weight, allergies) and
+        no contact details. Audited as `pdf.prescription` in the pharmacy's own log.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+        - { name: strict, in: query, required: false, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`rx_void` (only with `strict=1`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-results/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printLabResult
+      summary: Laboratory report as a PDF
+      description: |
+        Roles doctor and admin. The flagged analytes are listed in an alert line and flagged in the table. Template `lab-result-1`.
+        Audited as `pdf.lab_result`.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`result_pending` (no values yet) or `no_values` (an outside lab's document: use the uploaded file)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /lab-orders/{id}/requisition.pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printLabRequisition
+      summary: Laboratory requisition of an outside-lab order as a PDF
+      description: |
+        Roles doctor, nurse, admin and staff. Includes the "Before you go" list (the fasting line only when a test needs it).
+        Audited as `pdf.lab_requisition`.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`not_external` (internal orders have no requisition)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /patients/{id}/summary.pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printPatientSummary
+      summary: Patient summary as a PDF
+      description: |
+        Role doctor. The same projections as `GET /patients/{id}/chart-summary`; only measured vitals are printed. Immunizations
+        are left out until the mobile immunization module exists. Audited as `pdf.patient_summary`.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /ecg/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [printing]
+      operationId: printEcg
+      summary: ECG recording as a PDF
+      description: |
+        Role doctor. The measures and the interpretation; the trace of a stored device file is not redrawn (the page says a file is
+        stored). Audited as `pdf.ecg`.
+      parameters:
+        - { name: download, in: query, required: false, description: "`1` sends the file as an attachment", schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The document
+          headers:
+            Content-Disposition: { schema: { type: string }, description: "`inline; filename=...`, or `attachment` with `download=1`" }
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /prescription-templates:
     get:
       tags: [prescriptions]
