@@ -24,6 +24,8 @@ import (
 	labsstore "github.com/sangmul/medikmu-backend/internal/labs/store"
 	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
 	linksstore "github.com/sangmul/medikmu-backend/internal/links/store"
+	matservice "github.com/sangmul/medikmu-backend/internal/maternal/service"
+	matstore "github.com/sangmul/medikmu-backend/internal/maternal/store"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
@@ -63,7 +65,9 @@ type clinicalStack struct {
 	growth *growthservice.Service
 	// immunization is the immunization module (#33).
 	immunization *immservice.Service
-	rxSigner     *rxSigner
+	// maternal is the maternal-child module (#34).
+	maternal *matservice.Service
+	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
 	rxSettings *rxSettings
@@ -137,7 +141,8 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	}
 	growth := growthservice.New(growthstore.New(pool), growthPatients{patients}, tables, rec, growthservice.WithMembers(growthMembers{links, familySvc}))
 	immunization := immservice.New(immstore.New(pool), immunizationPatients{patients}, rec, immservice.WithMembers(immunizationMembers{links, familySvc}))
-	return clinicalStack{immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	maternal := matservice.New(matstore.New(pool), maternalPatients{patients}, rec, matservice.WithMembers(maternalMembers{links, familySvc}))
+	return clinicalStack{maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.

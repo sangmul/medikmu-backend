@@ -9,6 +9,7 @@ import (
 	growthdomain "github.com/sangmul/medikmu-backend/internal/growth/domain"
 	immdomain "github.com/sangmul/medikmu-backend/internal/immunization/domain"
 	linksservice "github.com/sangmul/medikmu-backend/internal/links/service"
+	matdomain "github.com/sangmul/medikmu-backend/internal/maternal/domain"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
@@ -129,6 +130,50 @@ func (g immunizationMembers) All(ctx context.Context, userID string) ([]immdomai
 			return nil, err
 		}
 		out = append(out, im)
+	}
+	return out, nil
+}
+
+// maternalPatients answers the maternal module's Patients port from the patients service.
+type maternalPatients struct{ svc *patientsservice.Service }
+
+var _ matdomain.Patients = maternalPatients{}
+
+func (g maternalPatients) Subject(ctx context.Context, facilityID, patientID string) (matdomain.Subject, error) {
+	p, err := g.svc.Profile(ctx, facilityID, patientID)
+	if errors.Is(err, patientsdomain.ErrNotFound) {
+		return matdomain.Subject{}, matdomain.ErrPatientNotFound
+	}
+	if err != nil {
+		return matdomain.Subject{}, err
+	}
+	return matdomain.Subject{ID: p.ID, Name: p.FullName}, nil
+}
+
+// maternalMembers is the access rule for the patient app.
+type maternalMembers struct {
+	links  *linksservice.Service
+	family *familyservice.Service
+}
+
+var _ matdomain.Members = maternalMembers{}
+
+func (g maternalMembers) Member(ctx context.Context, userID, memberID string) (matdomain.Member, error) {
+	who := authctx.Principal{UserID: userID}
+	m, err := g.family.Get(ctx, who, memberID)
+	if errors.Is(err, familydomain.ErrNotFound) {
+		return matdomain.Member{}, matdomain.ErrFamilyMemberNotFound
+	}
+	if err != nil {
+		return matdomain.Member{}, err
+	}
+	views, err := g.links.List(ctx, who, m.ID)
+	if err != nil {
+		return matdomain.Member{}, err
+	}
+	out := matdomain.Member{ID: m.ID, Name: m.FullName, Sex: m.Sex, Links: make([]matdomain.Link, len(views))}
+	for i, v := range views {
+		out.Links[i] = matdomain.Link{PatientID: v.PatientID, FacilityID: v.FacilityID, FacilityName: v.FacilityName}
 	}
 	return out, nil
 }

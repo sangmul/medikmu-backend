@@ -46,6 +46,7 @@ import (
 	immunizationhttp "github.com/sangmul/medikmu-backend/internal/immunization/http"
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
+	maternalhttp "github.com/sangmul/medikmu-backend/internal/maternal/http"
 	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
 	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
@@ -177,6 +178,7 @@ func run() error {
 		patientshttp.New(patientsSvc, authSvc.VerifyAccessToken).Mount,
 		linkshttp.New(stack.links, authSvc.VerifyAccessToken).Mount,
 		// Privacy (#29): the patient's access log, grants and codes; redeeming a code is 10 a minute per staff user.
+		maternalhttp.New(stack.maternal, authSvc.VerifyAccessToken).Mount,
 		immunizationhttp.New(stack.immunization, authSvc.VerifyAccessToken).Mount,
 		growthhttp.New(stack.growth, authSvc.VerifyAccessToken).Mount,
 		patientviewhttp.New(stack.view, authSvc.VerifyAccessToken, patientviewhttp.WithDoseLimiter(httpx.NewLimiter(60, 30))).Mount,
