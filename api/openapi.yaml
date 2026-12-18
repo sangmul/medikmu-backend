@@ -22,6 +22,7 @@ tags:
   - name: privacy
   - name: patient-records
   - name: growth
+  - name: immunization
   - name: me
   - name: patients
   - name: facilities
@@ -7008,6 +7009,277 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /immunizations/schedule:
+    get:
+      tags: [immunization]
+      operationId: getImmunizationSchedule
+      summary: The national childhood schedule
+      description: |
+        Any signed-in user. Reference data without personal data: the 20 doses of Buku KIA 2024 (`hb0` ... `mr2`), `Cache-Control:
+        public, max-age=3600`. A dose is overdue `overdue_after_months` (3) after its `due_months`. `version` changes when the content does.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The schedule
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, overdue_after_months, data]
+                properties:
+                  version: { type: string, example: buku-kia-2024 }
+                  overdue_after_months: { type: integer, example: 3 }
+                  data: { type: array, items: { $ref: "#/components/schemas/ImmunizationScheduleDose" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/immunizations:
+    parameters:
+      - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [immunization]
+      operationId: listPatientImmunizations
+      summary: A child's schedule with the doses given at this facility
+      description: |
+        Roles admin, doctor, nurse. The 20 scheduled doses with `state` (given, due, overdue, upcoming, blocked) from the patient's date
+        of birth and the non-voided doses recorded at this facility; custom (off-schedule) doses are listed apart; voided doses are in
+        `voided` only with `include_voided=true`. Audited (`immunization.read`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: include_voided, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: The schedule
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [patient_id, birth_date, age_months, summary, doses, custom_doses, voided]
+                properties:
+                  patient_id: { type: string, format: uuid }
+                  birth_date: { type: string, format: date }
+                  age_months: { type: integer }
+                  summary: { $ref: "#/components/schemas/ImmunizationSummary" }
+                  doses: { type: array, items: { $ref: "#/components/schemas/ImmunizationDose" } }
+                  custom_doses: { type: array, items: { $ref: "#/components/schemas/ImmunizationRecord" } }
+                  voided: { type: array, items: { $ref: "#/components/schemas/ImmunizationRecord" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [immunization]
+      operationId: recordImmunization
+      summary: Record a dose
+      description: |
+        Roles admin, doctor, nurse. `code` is a schedule code or `custom` (then `custom` names the vaccine). Rules, in order: field
+        validation (422 `validation_failed`: batch_no, expiry, site in `Left thigh|Right thigh|Left upper arm|Right upper arm|Oral`,
+        vaccinator, date not in the future, Asia/Jakarta), vial expired before the date (422 `vial_expired`), date before birth (422
+        `date_before_birth`), no `consent_id` (422 `consent_required`), the dose already recorded (409 `dose_already_given`, also enforced
+        by a unique index), an earlier dose missing or the minimum gap not reached (409 `dose_blocked`, `details.reason`). `consent_id`
+        and `lot_id` are opaque ids until the consent and vaccine stock modules exist. Audited (`immunization.create`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, date, batch_no, expiry, site, vaccinator]
+              properties:
+                code: { type: string, example: mr2 }
+                custom: { type: string, nullable: true, maxLength: 80 }
+                date: { type: string, format: date }
+                batch_no: { type: string, maxLength: 60 }
+                expiry: { type: string, format: date }
+                site: { type: string, enum: ["Left thigh", "Right thigh", "Left upper arm", "Right upper arm", "Oral"] }
+                vaccinator: { type: string, maxLength: 80 }
+                consent_id: { type: string, format: uuid }
+                lot_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "201":
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImmunizationRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /immunizations/{id}/void:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [immunization]
+      operationId: voidImmunization
+      summary: Void a dose entered by mistake
+      description: Roles admin, doctor, nurse. The row is kept (never deleted) and the dose can be recorded again. 409 `already_voided`. Audited (`immunization.void`).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        "200":
+          description: Voided
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImmunizationRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /immunizations/{id}/reaction:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [immunization]
+      operationId: reportImmunizationReaction
+      summary: Report an adverse event (KIPI) after a dose
+      description: |
+        Roles admin, doctor, nurse. Replaces an earlier report on a dose that is not voided (404 otherwise). Audited (`immunization.reaction`,
+        with the severity). Routing a severe reaction to the facility admin and the KIPI report to Kemenkes belong to the notifications
+        module and are not part of this endpoint yet.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [severity, note]
+              properties:
+                severity: { type: string, enum: [Mild, Moderate, Severe] }
+                note: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        "200":
+          description: Reported
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImmunizationRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/immunizations:
+    get:
+      tags: [immunization]
+      operationId: getKiaImmunizations
+      summary: The Buku KIA vaccines screen
+      description: |
+        Patient context, owner of the member. The same schedule and rules as the staff view, over the non-voided doses of every active
+        link: a dose given at clinic A counts at clinic B. The patient view has no consent or lot ids. A member without links has no
+        data (summary zeros, nothing overdue). Without a birth date: 422 `member_birth_date_missing`. Audited per facility
+        (`immunization.view`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The schedule
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family_member_id, birth_date, age_months, summary, doses, custom_doses]
+                properties:
+                  family_member_id: { type: string, format: uuid }
+                  birth_date: { type: string, format: date }
+                  age_months: { type: integer }
+                  summary: { $ref: "#/components/schemas/ImmunizationSummary" }
+                  doses: { type: array, items: { $ref: "#/components/schemas/ImmunizationDose" } }
+                  custom_doses:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, date, facility_name]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        date: { type: string, format: date }
+                        facility_name: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/immunizations/due:
+    get:
+      tags: [immunization]
+      operationId: getKiaImmunizationsDue
+      summary: Due and overdue doses
+      description: |
+        Patient context. With `family_member_id` the due and overdue doses of that member; without, those of all the caller's members up
+        to 24 months old (the Home "boosters overdue" card). Overdue first. Same `ScheduleFor` function as `GET /kia/immunizations`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The doses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [family_member_id, member_name, code, vaccine, dose, state, due_on, protects_against]
+                      properties:
+                        family_member_id: { type: string, format: uuid }
+                        member_name: { type: string }
+                        code: { type: string }
+                        vaccine: { type: string }
+                        dose: { type: string }
+                        state: { type: string, enum: [due, overdue] }
+                        due_on: { type: string, format: date }
+                        protects_against: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /kia/immunizations/card:
+    get:
+      tags: [immunization]
+      operationId: getKiaImmunizationCard
+      summary: The immunization card (PDF)
+      description: |
+        Patient context, owner. A PDF streamed in the response (like the other patient documents; no signed URL) listing the non-voided
+        doses of every active link. 409 `pdf_not_ready` when none were given. `?download=1` for an attachment. Audited (`immunization.export`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7248,6 +7520,69 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    ImmunizationScheduleDose:
+      type: object
+      required: [code, vaccine, dose, due_months, after, min_gap_months, protects_against]
+      properties:
+        code: { type: string, example: dpt4 }
+        vaccine: { type: string }
+        dose: { type: string }
+        due_months: { type: integer }
+        after: { type: string, nullable: true, description: The dose that must come first. }
+        min_gap_months: { type: integer, nullable: true }
+        protects_against: { type: string }
+    ImmunizationSummary:
+      type: object
+      required: [doses_given, doses_total, overdue_count, due_count]
+      properties:
+        doses_given: { type: integer }
+        doses_total: { type: integer }
+        overdue_count: { type: integer }
+        due_count: { type: integer }
+    ImmunizationRecord:
+      type: object
+      required: [id, date, batch_no, site, vaccinator, facility_name, reaction]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid, description: Staff responses only. }
+        code: { type: string, description: Staff responses only. }
+        custom: { type: string, nullable: true, description: Staff responses only. }
+        date: { type: string, format: date }
+        batch_no: { type: string }
+        expiry: { type: string, format: date, description: Staff responses only. }
+        site: { type: string }
+        vaccinator: { type: string }
+        consent_id: { type: string, format: uuid, description: Staff responses only. }
+        lot_id: { type: string, format: uuid, nullable: true, description: Staff responses only. }
+        state: { type: string, enum: [given], description: Staff responses only. }
+        facility_name: { type: string }
+        reaction:
+          type: object
+          nullable: true
+          required: [severity, note]
+          properties:
+            severity: { type: string, enum: [Mild, Moderate, Severe] }
+            note: { type: string }
+        voided:
+          type: object
+          required: [at, by, reason]
+          properties:
+            at: { type: string, format: date-time }
+            by: { type: string }
+            reason: { type: string }
+    ImmunizationDose:
+      type: object
+      required: [code, vaccine, dose, due_months, due_on, state, protects_against, record]
+      properties:
+        code: { type: string }
+        vaccine: { type: string }
+        dose: { type: string }
+        due_months: { type: integer }
+        due_on: { type: string, format: date, description: "Birth date plus `due_months`; a day missing in the month rolls over, as the web does." }
+        state: { type: string, enum: [given, due, overdue, upcoming, blocked] }
+        reason: { type: string, description: Present when `blocked`; English text. }
+        protects_against: { type: string }
+        record: { type: object, nullable: true, allOf: [{ $ref: "#/components/schemas/ImmunizationRecord" }] }
     GrowthCategory:
       type: object
       required: [code, label, tone, note]

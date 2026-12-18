@@ -1,0 +1,4962 @@
+[
+ {
+  "dob": "2024-09-03",
+  "today": "2026-04-13",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2024-10-06"
+   },
+   {
+    "code": "bcg",
+    "date": "2024-10-18"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-11-27"
+   },
+   {
+    "code": "dpt2",
+    "date": "2025-01-04"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-01-01"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-01-09"
+   },
+   {
+    "code": "dpt3",
+    "date": "2025-02-08"
+   },
+   {
+    "code": "rota3",
+    "date": "2025-01-26"
+   },
+   {
+    "code": "ipv2",
+    "date": "2025-06-24"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-09-11"
+   },
+   {
+    "code": "mr2",
+    "date": "2026-03-09"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2024-09-03",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "blocked",
+    "due_on": "2024-11-03",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-09-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "due",
+    "due_on": "2026-03-03",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2026-03-03",
+    "reason": ""
+   }
+  ],
+  "age_months": 19
+ },
+ {
+  "dob": "2025-01-31",
+  "today": "2025-02-15",
+  "records": [],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "due",
+    "due_on": "2025-01-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "upcoming",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "upcoming",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "upcoming",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "upcoming",
+    "due_on": "2025-03-31",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "upcoming",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "upcoming",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "upcoming",
+    "due_on": "2025-05-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "upcoming",
+    "due_on": "2025-05-01",
+    "reason": "Polio (oral), dose 2 comes first."
+   },
+   {
+    "code": "pcv2",
+    "state": "upcoming",
+    "due_on": "2025-05-01",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "upcoming",
+    "due_on": "2025-05-01",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "upcoming",
+    "due_on": "2025-05-31",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "upcoming",
+    "due_on": "2025-05-31",
+    "reason": "Polio (oral), dose 3 comes first."
+   },
+   {
+    "code": "ipv1",
+    "state": "upcoming",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "upcoming",
+    "due_on": "2025-05-31",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2025-10-31",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2026-01-31",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 0
+ },
+ {
+  "dob": "2024-02-29",
+  "today": "2024-12-25",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2024-03-01"
+   },
+   {
+    "code": "bcg",
+    "date": "2024-04-03"
+   },
+   {
+    "code": "dpt1",
+    "date": "2024-06-04"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-05-11"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-07-01"
+   },
+   {
+    "code": "dpt3",
+    "date": "2024-07-25"
+   },
+   {
+    "code": "polio4",
+    "date": "2024-08-07"
+   },
+   {
+    "code": "mr1",
+    "date": "2024-12-25"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2024-02-29",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "blocked",
+    "due_on": "2024-05-29",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "blocked",
+    "due_on": "2024-05-29",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2024-06-29",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2024-11-29",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2025-03-01",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2025-08-29",
+    "reason": "Wait until 2025-01-25: at least 6 months after the last dose."
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2025-08-29",
+    "reason": "Wait until 2025-06-25: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 9
+ },
+ {
+  "dob": "2025-08-30",
+  "today": "2028-01-29",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2025-10-17"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-11-02"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-11-18"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-11-17"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-12-27"
+   },
+   {
+    "code": "dpt3",
+    "date": "2026-02-01"
+   },
+   {
+    "code": "polio4",
+    "date": "2026-02-02"
+   },
+   {
+    "code": "ipv1",
+    "date": "2026-01-17"
+   },
+   {
+    "code": "rota3",
+    "date": "2026-01-18"
+   },
+   {
+    "code": "mr1",
+    "date": "2026-06-04"
+   },
+   {
+    "code": "ipv2",
+    "date": "2026-06-16"
+   },
+   {
+    "code": "pcv3",
+    "date": "2026-09-17"
+   },
+   {
+    "code": "mr2",
+    "date": "2027-03-10"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2025-08-30",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "overdue",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "blocked",
+    "due_on": "2025-11-30",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2026-08-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "overdue",
+    "due_on": "2027-03-02",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2027-03-02",
+    "reason": ""
+   }
+  ],
+  "age_months": 28
+ },
+ {
+  "dob": "2026-03-31",
+  "today": "2027-04-17",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2026-06-06"
+   },
+   {
+    "code": "polio1",
+    "date": "2026-05-23"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-07-02"
+   },
+   {
+    "code": "pcv1",
+    "date": "2026-06-28"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-06-07"
+   },
+   {
+    "code": "dpt2",
+    "date": "2026-08-04"
+   },
+   {
+    "code": "polio3",
+    "date": "2026-07-26"
+   },
+   {
+    "code": "dpt3",
+    "date": "2026-08-09"
+   },
+   {
+    "code": "ipv1",
+    "date": "2026-08-16"
+   },
+   {
+    "code": "rota3",
+    "date": "2026-08-11"
+   },
+   {
+    "code": "mr1",
+    "date": "2027-02-05"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2026-03-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "overdue",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2027-03-31",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2027-10-01",
+    "reason": "Wait until 2027-08-05: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 12
+ },
+ {
+  "dob": "2026-10-01",
+  "today": "2028-02-09",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2026-11-16"
+   },
+   {
+    "code": "polio1",
+    "date": "2026-11-19"
+   },
+   {
+    "code": "dpt1",
+    "date": "2026-12-21"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-12-21"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-12-27"
+   },
+   {
+    "code": "polio3",
+    "date": "2027-01-11"
+   },
+   {
+    "code": "pcv2",
+    "date": "2027-01-08"
+   },
+   {
+    "code": "rota2",
+    "date": "2027-02-02"
+   },
+   {
+    "code": "polio4",
+    "date": "2027-03-06"
+   },
+   {
+    "code": "ipv1",
+    "date": "2027-03-11"
+   },
+   {
+    "code": "mr1",
+    "date": "2027-07-21"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2026-10-01",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2027-02-01",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "overdue",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2028-04-01",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2028-04-01",
+    "reason": ""
+   }
+  ],
+  "age_months": 16
+ },
+ {
+  "dob": "2024-09-03",
+  "today": "2026-03-22",
+  "records": [
+   {
+    "code": "polio1",
+    "date": "2024-10-17"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-12-01"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-11-11"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-12-09"
+   },
+   {
+    "code": "polio3",
+    "date": "2024-12-25"
+   },
+   {
+    "code": "pcv2",
+    "date": "2024-12-08"
+   },
+   {
+    "code": "polio4",
+    "date": "2025-02-06"
+   },
+   {
+    "code": "ipv1",
+    "date": "2025-01-17"
+   },
+   {
+    "code": "rota3",
+    "date": "2025-01-09"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-10-03"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2024-09-03",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "blocked",
+    "due_on": "2024-12-03",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "overdue",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-09-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2026-03-03",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2026-03-03",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 18
+ },
+ {
+  "dob": "2025-01-31",
+  "today": "2027-02-11",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2025-02-23"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-03-11"
+   },
+   {
+    "code": "polio2",
+    "date": "2025-04-13"
+   },
+   {
+    "code": "rota1",
+    "date": "2025-05-09"
+   },
+   {
+    "code": "dpt2",
+    "date": "2025-05-16"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-05-12"
+   },
+   {
+    "code": "polio4",
+    "date": "2025-06-24"
+   },
+   {
+    "code": "ipv1",
+    "date": "2025-07-05"
+   },
+   {
+    "code": "ipv2",
+    "date": "2025-12-05"
+   },
+   {
+    "code": "mr2",
+    "date": "2026-09-02"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2025-01-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "blocked",
+    "due_on": "2025-05-01",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "overdue",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2025-05-31",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2026-01-31",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   }
+  ],
+  "age_months": 24
+ },
+ {
+  "dob": "2024-02-29",
+  "today": "2025-11-08",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2024-04-09"
+   },
+   {
+    "code": "dpt1",
+    "date": "2024-05-02"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-05-09"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-06-06"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-06-30"
+   },
+   {
+    "code": "dpt3",
+    "date": "2024-06-29"
+   },
+   {
+    "code": "polio4",
+    "date": "2024-08-04"
+   },
+   {
+    "code": "ipv1",
+    "date": "2024-07-05"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-03-30"
+   },
+   {
+    "code": "dpt4",
+    "date": "2025-09-14"
+   },
+   {
+    "code": "mr2",
+    "date": "2025-10-03"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2024-02-29",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-03-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "given",
+    "due_on": "2025-08-29",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2025-08-29",
+    "reason": ""
+   }
+  ],
+  "age_months": 20
+ },
+ {
+  "dob": "2025-08-30",
+  "today": "2026-08-31",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2025-10-03"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-11-04"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-12-04"
+   },
+   {
+    "code": "polio2",
+    "date": "2025-11-20"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-12-22"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-12-29"
+   },
+   {
+    "code": "dpt3",
+    "date": "2026-02-03"
+   },
+   {
+    "code": "polio4",
+    "date": "2026-02-02"
+   },
+   {
+    "code": "rota3",
+    "date": "2026-01-11"
+   },
+   {
+    "code": "mr1",
+    "date": "2026-07-06"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2025-08-30",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "blocked",
+    "due_on": "2025-11-30",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2026-05-30",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2026-08-30",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2027-03-02",
+    "reason": "Wait until 2027-01-06: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 12
+ },
+ {
+  "dob": "2026-03-31",
+  "today": "2026-04-21",
+  "records": [],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "due",
+    "due_on": "2026-03-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "upcoming",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "upcoming",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "upcoming",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "upcoming",
+    "due_on": "2026-05-31",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "upcoming",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "upcoming",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "upcoming",
+    "due_on": "2026-07-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "upcoming",
+    "due_on": "2026-07-01",
+    "reason": "Polio (oral), dose 2 comes first."
+   },
+   {
+    "code": "pcv2",
+    "state": "upcoming",
+    "due_on": "2026-07-01",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "upcoming",
+    "due_on": "2026-07-01",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "Polio (oral), dose 3 comes first."
+   },
+   {
+    "code": "ipv1",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2026-12-31",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2027-03-31",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 0
+ },
+ {
+  "dob": "2026-10-01",
+  "today": "2028-07-31",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2026-10-01"
+   },
+   {
+    "code": "dpt1",
+    "date": "2026-12-04"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-12-02"
+   },
+   {
+    "code": "pcv2",
+    "date": "2027-01-15"
+   },
+   {
+    "code": "dpt3",
+    "date": "2027-03-01"
+   },
+   {
+    "code": "polio4",
+    "date": "2027-03-02"
+   },
+   {
+    "code": "ipv1",
+    "date": "2027-03-01"
+   },
+   {
+    "code": "dpt4",
+    "date": "2028-04-23"
+   },
+   {
+    "code": "mr2",
+    "date": "2028-04-14"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2026-10-01",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "blocked",
+    "due_on": "2026-12-01",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "blocked",
+    "due_on": "2027-01-01",
+    "reason": "Polio (oral), dose 2 comes first."
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "overdue",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2027-02-01",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "overdue",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "given",
+    "due_on": "2028-04-01",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2028-04-01",
+    "reason": ""
+   }
+  ],
+  "age_months": 21
+ },
+ {
+  "dob": "2024-09-03",
+  "today": "2025-04-26",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2024-09-21"
+   },
+   {
+    "code": "dpt1",
+    "date": "2024-11-20"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-11-11"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-11-04"
+   },
+   {
+    "code": "rota1",
+    "date": "2024-12-05"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-12-09"
+   },
+   {
+    "code": "polio3",
+    "date": "2024-12-23"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-12-05"
+   },
+   {
+    "code": "dpt3",
+    "date": "2025-01-15"
+   },
+   {
+    "code": "polio4",
+    "date": "2025-01-22"
+   },
+   {
+    "code": "ipv1",
+    "date": "2025-01-20"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2024-09-03",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2025-09-03",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2026-03-03",
+    "reason": "Wait until 2025-07-15: at least 6 months after the last dose."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2026-03-03",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 7
+ },
+ {
+  "dob": "2025-01-31",
+  "today": "2026-08-11",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2025-03-03"
+   },
+   {
+    "code": "bcg",
+    "date": "2025-04-06"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-03-04"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-04-06"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-03-31"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-06-09"
+   },
+   {
+    "code": "pcv2",
+    "date": "2025-05-02"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-05-10"
+   },
+   {
+    "code": "mr1",
+    "date": "2025-11-03"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2025-01-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2025-05-31",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2025-10-31",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "overdue",
+    "due_on": "2026-01-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "due",
+    "due_on": "2026-07-31",
+    "reason": ""
+   }
+  ],
+  "age_months": 18
+ },
+ {
+  "dob": "2024-02-29",
+  "today": "2025-10-15",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2024-04-22"
+   },
+   {
+    "code": "polio1",
+    "date": "2024-05-05"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-05-31"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-05-12"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-06-25"
+   },
+   {
+    "code": "polio3",
+    "date": "2024-06-02"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-06-23"
+   },
+   {
+    "code": "polio4",
+    "date": "2024-07-21"
+   },
+   {
+    "code": "ipv2",
+    "date": "2024-12-20"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-03-16"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2024-02-29",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-03-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "blocked",
+    "due_on": "2025-08-29",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2025-08-29",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 19
+ },
+ {
+  "dob": "2025-08-30",
+  "today": "2026-11-02",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2025-09-30"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-11-07"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-12-04"
+   },
+   {
+    "code": "rota1",
+    "date": "2025-12-03"
+   },
+   {
+    "code": "polio3",
+    "date": "2026-01-06"
+   },
+   {
+    "code": "pcv2",
+    "date": "2025-12-20"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-12-13"
+   },
+   {
+    "code": "dpt3",
+    "date": "2026-01-02"
+   },
+   {
+    "code": "polio4",
+    "date": "2026-01-13"
+   },
+   {
+    "code": "pcv3",
+    "date": "2026-09-13"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2025-08-30",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "blocked",
+    "due_on": "2025-10-30",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2026-05-30",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2026-08-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 14
+ },
+ {
+  "dob": "2026-03-31",
+  "today": "2026-07-23",
+  "records": [
+   {
+    "code": "polio1",
+    "date": "2026-05-30"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-07-09"
+   },
+   {
+    "code": "pcv1",
+    "date": "2026-05-31"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-07-03"
+   },
+   {
+    "code": "dpt2",
+    "date": "2026-07-11"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2026-03-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "due",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "due",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "blocked",
+    "due_on": "2026-07-01",
+    "reason": "Wait until 2026-08-09: at least 1 month after the last dose."
+   },
+   {
+    "code": "pcv2",
+    "state": "due",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "blocked",
+    "due_on": "2026-07-01",
+    "reason": "Wait until 2026-08-03: at least 1 month after the last dose."
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "Wait until 2026-08-11: at least 1 month after the last dose."
+   },
+   {
+    "code": "polio4",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "Polio (oral), dose 3 comes first."
+   },
+   {
+    "code": "ipv1",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2026-12-31",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2027-03-31",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 3
+ },
+ {
+  "dob": "2026-10-01",
+  "today": "2026-11-26",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2026-11-12"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "due",
+    "due_on": "2026-10-01",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "due",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "upcoming",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "upcoming",
+    "due_on": "2026-12-01",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "upcoming",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "upcoming",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "upcoming",
+    "due_on": "2027-01-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "upcoming",
+    "due_on": "2027-01-01",
+    "reason": "Polio (oral), dose 2 comes first."
+   },
+   {
+    "code": "pcv2",
+    "state": "upcoming",
+    "due_on": "2027-01-01",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "upcoming",
+    "due_on": "2027-01-01",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "upcoming",
+    "due_on": "2027-02-01",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "upcoming",
+    "due_on": "2027-02-01",
+    "reason": "Polio (oral), dose 3 comes first."
+   },
+   {
+    "code": "ipv1",
+    "state": "upcoming",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "upcoming",
+    "due_on": "2027-02-01",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2027-07-01",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2028-04-01",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2028-04-01",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 1
+ },
+ {
+  "dob": "2024-09-03",
+  "today": "2025-07-19",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2024-10-14"
+   },
+   {
+    "code": "polio1",
+    "date": "2024-10-21"
+   },
+   {
+    "code": "dpt1",
+    "date": "2024-11-06"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-11-25"
+   },
+   {
+    "code": "rota1",
+    "date": "2024-12-04"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-12-31"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-01-08"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-01-08"
+   },
+   {
+    "code": "dpt3",
+    "date": "2025-01-08"
+   },
+   {
+    "code": "ipv1",
+    "date": "2025-01-30"
+   },
+   {
+    "code": "rota3",
+    "date": "2025-01-03"
+   },
+   {
+    "code": "mr1",
+    "date": "2025-06-21"
+   },
+   {
+    "code": "ipv2",
+    "date": "2025-07-01"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2024-09-03",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "blocked",
+    "due_on": "2024-12-03",
+    "reason": "PCV, dose 1 comes first."
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2025-09-03",
+    "reason": "PCV, dose 2 comes first."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2026-03-03",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2026-03-03",
+    "reason": "Wait until 2025-12-21: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 10
+ },
+ {
+  "dob": "2025-01-31",
+  "today": "2025-12-26",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2025-03-12"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-03-07"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-04-20"
+   },
+   {
+    "code": "polio2",
+    "date": "2025-05-09"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-04-18"
+   },
+   {
+    "code": "rota1",
+    "date": "2025-05-04"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-06-07"
+   },
+   {
+    "code": "pcv2",
+    "date": "2025-06-04"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-06-01"
+   },
+   {
+    "code": "polio4",
+    "date": "2025-06-29"
+   },
+   {
+    "code": "mr1",
+    "date": "2025-11-27"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2025-01-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2025-05-31",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2025-10-31",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2026-01-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "Wait until 2026-05-27: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 10
+ },
+ {
+  "dob": "2024-02-29",
+  "today": "2025-06-25",
+  "records": [
+   {
+    "code": "bcg",
+    "date": "2024-03-31"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-04-29"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-05-11"
+   },
+   {
+    "code": "rota1",
+    "date": "2024-06-01"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-06-24"
+   },
+   {
+    "code": "pcv2",
+    "date": "2024-06-04"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-06-22"
+   },
+   {
+    "code": "dpt3",
+    "date": "2024-07-06"
+   },
+   {
+    "code": "polio4",
+    "date": "2024-07-16"
+   },
+   {
+    "code": "mr1",
+    "date": "2024-12-21"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-03-23"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2024-02-29",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "overdue",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2024-11-29",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-03-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2025-08-29",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2025-08-29",
+    "reason": ""
+   }
+  ],
+  "age_months": 15
+ },
+ {
+  "dob": "2025-08-30",
+  "today": "2026-01-16",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2025-10-04"
+   },
+   {
+    "code": "polio1",
+    "date": "2025-10-30"
+   },
+   {
+    "code": "dpt1",
+    "date": "2025-11-20"
+   },
+   {
+    "code": "polio2",
+    "date": "2025-11-03"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-11-05"
+   },
+   {
+    "code": "pcv2",
+    "date": "2025-12-10"
+   },
+   {
+    "code": "rota2",
+    "date": "2025-12-13"
+   },
+   {
+    "code": "polio4",
+    "date": "2026-01-07"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2025-08-30",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "due",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "due",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "due",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2025-12-30",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "due",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "due",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2026-05-30",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2026-08-30",
+    "reason": "Wait until 2026-06-10: at least 6 months after the last dose."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 4
+ },
+ {
+  "dob": "2026-03-31",
+  "today": "2027-03-05",
+  "records": [
+   {
+    "code": "polio1",
+    "date": "2026-05-03"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-06-11"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-06-07"
+   },
+   {
+    "code": "polio3",
+    "date": "2026-07-14"
+   },
+   {
+    "code": "pcv2",
+    "date": "2026-07-02"
+   },
+   {
+    "code": "rota2",
+    "date": "2026-08-03"
+   },
+   {
+    "code": "ipv1",
+    "date": "2026-08-20"
+   },
+   {
+    "code": "rota3",
+    "date": "2026-08-19"
+   },
+   {
+    "code": "mr1",
+    "date": "2027-01-02"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2026-03-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "overdue",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "blocked",
+    "due_on": "2026-07-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "due",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "upcoming",
+    "due_on": "2027-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-10-01",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2027-10-01",
+    "reason": "Wait until 2027-07-02: at least 6 months after the last dose."
+   }
+  ],
+  "age_months": 11
+ },
+ {
+  "dob": "2026-10-01",
+  "today": "2029-01-04",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2026-11-01"
+   },
+   {
+    "code": "pcv1",
+    "date": "2026-12-24"
+   },
+   {
+    "code": "pcv2",
+    "date": "2027-01-26"
+   },
+   {
+    "code": "rota2",
+    "date": "2027-02-04"
+   },
+   {
+    "code": "polio4",
+    "date": "2027-02-11"
+   },
+   {
+    "code": "rota3",
+    "date": "2027-03-03"
+   },
+   {
+    "code": "mr1",
+    "date": "2027-08-01"
+   },
+   {
+    "code": "dpt4",
+    "date": "2028-04-20"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2026-10-01",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "blocked",
+    "due_on": "2026-12-01",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "blocked",
+    "due_on": "2027-01-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "blocked",
+    "due_on": "2027-01-01",
+    "reason": "Polio (oral), dose 2 comes first."
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2027-02-01",
+    "reason": "DPT-HB-Hib, dose 2 comes first."
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2027-07-01",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "overdue",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "given",
+    "due_on": "2028-04-01",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "overdue",
+    "due_on": "2028-04-01",
+    "reason": ""
+   }
+  ],
+  "age_months": 27
+ },
+ {
+  "dob": "2024-09-03",
+  "today": "2024-12-09",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2024-10-12"
+   },
+   {
+    "code": "bcg",
+    "date": "2024-11-02"
+   },
+   {
+    "code": "polio1",
+    "date": "2024-10-10"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-11-08"
+   },
+   {
+    "code": "rota1",
+    "date": "2024-11-23"
+   },
+   {
+    "code": "dpt2",
+    "date": "2024-12-07"
+   },
+   {
+    "code": "polio3",
+    "date": "2024-12-07"
+   },
+   {
+    "code": "pcv2",
+    "date": "2024-12-09"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-12-08"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2024-09-03",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2024-10-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "due",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "due",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2024-11-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-12-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2025-01-03",
+    "reason": "Wait until 2025-01-07: at least 1 month after the last dose."
+   },
+   {
+    "code": "polio4",
+    "state": "blocked",
+    "due_on": "2025-01-03",
+    "reason": "Wait until 2025-01-07: at least 1 month after the last dose."
+   },
+   {
+    "code": "ipv1",
+    "state": "upcoming",
+    "due_on": "2025-01-03",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2025-01-03",
+    "reason": "Wait until 2025-01-08: at least 1 month after the last dose."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2025-06-03",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2025-06-03",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2025-09-03",
+    "reason": "Wait until 2025-06-09: at least 6 months after the last dose."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2026-03-03",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2026-03-03",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 3
+ },
+ {
+  "dob": "2025-01-31",
+  "today": "2026-10-04",
+  "records": [
+   {
+    "code": "polio1",
+    "date": "2025-03-22"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-04-21"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-05-31"
+   },
+   {
+    "code": "dpt3",
+    "date": "2025-07-07"
+   },
+   {
+    "code": "polio4",
+    "date": "2025-06-01"
+   },
+   {
+    "code": "mr1",
+    "date": "2025-11-26"
+   },
+   {
+    "code": "ipv2",
+    "date": "2025-11-04"
+   },
+   {
+    "code": "pcv3",
+    "date": "2026-02-08"
+   },
+   {
+    "code": "mr2",
+    "date": "2026-08-02"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2025-01-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2025-03-03",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2025-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "blocked",
+    "due_on": "2025-05-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "overdue",
+    "due_on": "2025-05-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "blocked",
+    "due_on": "2025-05-01",
+    "reason": "Rotavirus, dose 1 comes first."
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2025-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2025-05-31",
+    "reason": "Rotavirus, dose 2 comes first."
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2025-10-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2026-01-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "due",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   }
+  ],
+  "age_months": 20
+ },
+ {
+  "dob": "2024-02-29",
+  "today": "2026-03-27",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2024-03-27"
+   },
+   {
+    "code": "polio1",
+    "date": "2024-04-05"
+   },
+   {
+    "code": "polio2",
+    "date": "2024-06-01"
+   },
+   {
+    "code": "pcv1",
+    "date": "2024-05-18"
+   },
+   {
+    "code": "rota1",
+    "date": "2024-05-20"
+   },
+   {
+    "code": "polio3",
+    "date": "2024-07-04"
+   },
+   {
+    "code": "pcv2",
+    "date": "2024-05-29"
+   },
+   {
+    "code": "rota2",
+    "date": "2024-06-09"
+   },
+   {
+    "code": "dpt3",
+    "date": "2024-08-01"
+   },
+   {
+    "code": "ipv1",
+    "date": "2024-07-26"
+   },
+   {
+    "code": "rota3",
+    "date": "2024-08-04"
+   },
+   {
+    "code": "mr1",
+    "date": "2024-12-07"
+   },
+   {
+    "code": "ipv2",
+    "date": "2024-12-17"
+   },
+   {
+    "code": "pcv3",
+    "date": "2025-03-25"
+   },
+   {
+    "code": "dpt4",
+    "date": "2025-10-03"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2024-02-29",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2024-03-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2024-04-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "blocked",
+    "due_on": "2024-05-29",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2024-05-29",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "overdue",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2024-06-29",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "given",
+    "due_on": "2024-11-29",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2025-03-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "given",
+    "due_on": "2025-08-29",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "overdue",
+    "due_on": "2025-08-29",
+    "reason": ""
+   }
+  ],
+  "age_months": 24
+ },
+ {
+  "dob": "2025-08-30",
+  "today": "2026-01-04",
+  "records": [
+   {
+    "code": "dpt1",
+    "date": "2025-11-19"
+   },
+   {
+    "code": "pcv1",
+    "date": "2025-11-21"
+   },
+   {
+    "code": "rota1",
+    "date": "2025-10-30"
+   },
+   {
+    "code": "dpt2",
+    "date": "2025-12-06"
+   },
+   {
+    "code": "polio3",
+    "date": "2025-12-04"
+   },
+   {
+    "code": "pcv2",
+    "date": "2025-12-25"
+   },
+   {
+    "code": "rota2",
+    "date": "2026-01-01"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2025-08-30",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2025-09-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "blocked",
+    "due_on": "2025-10-30",
+    "reason": "Polio (oral), dose 1 comes first."
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2025-10-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2025-11-30",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "blocked",
+    "due_on": "2025-12-30",
+    "reason": "Wait until 2026-01-06: at least 1 month after the last dose."
+   },
+   {
+    "code": "polio4",
+    "state": "due",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "due",
+    "due_on": "2025-12-30",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "blocked",
+    "due_on": "2025-12-30",
+    "reason": "Wait until 2026-02-01: at least 1 month after the last dose."
+   },
+   {
+    "code": "mr1",
+    "state": "upcoming",
+    "due_on": "2026-05-30",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "upcoming",
+    "due_on": "2026-05-30",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "blocked",
+    "due_on": "2026-08-30",
+    "reason": "Wait until 2026-06-25: at least 6 months after the last dose."
+   },
+   {
+    "code": "dpt4",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": "DPT-HB-Hib, dose 3 comes first."
+   },
+   {
+    "code": "mr2",
+    "state": "upcoming",
+    "due_on": "2027-03-02",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 4
+ },
+ {
+  "dob": "2026-03-31",
+  "today": "2028-05-15",
+  "records": [
+   {
+    "code": "hb0",
+    "date": "2026-05-08"
+   },
+   {
+    "code": "bcg",
+    "date": "2026-06-07"
+   },
+   {
+    "code": "dpt1",
+    "date": "2026-06-24"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-07-05"
+   },
+   {
+    "code": "pcv1",
+    "date": "2026-06-08"
+   },
+   {
+    "code": "rota1",
+    "date": "2026-06-05"
+   },
+   {
+    "code": "pcv2",
+    "date": "2026-07-18"
+   },
+   {
+    "code": "rota2",
+    "date": "2026-07-28"
+   },
+   {
+    "code": "dpt3",
+    "date": "2026-08-11"
+   },
+   {
+    "code": "ipv1",
+    "date": "2026-08-12"
+   },
+   {
+    "code": "mr1",
+    "date": "2027-01-24"
+   },
+   {
+    "code": "pcv3",
+    "date": "2027-05-02"
+   },
+   {
+    "code": "dpt4",
+    "date": "2027-10-06"
+   },
+   {
+    "code": "mr2",
+    "date": "2027-10-28"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "given",
+    "due_on": "2026-03-31",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "given",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "overdue",
+    "due_on": "2026-05-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "given",
+    "due_on": "2026-05-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "overdue",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "polio3",
+    "state": "overdue",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2026-07-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "blocked",
+    "due_on": "2026-07-31",
+    "reason": "Polio (oral), dose 3 comes first."
+   },
+   {
+    "code": "ipv1",
+    "state": "given",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "overdue",
+    "due_on": "2026-07-31",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "given",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "overdue",
+    "due_on": "2026-12-31",
+    "reason": ""
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2027-03-31",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "given",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "given",
+    "due_on": "2027-10-01",
+    "reason": ""
+   }
+  ],
+  "age_months": 25
+ },
+ {
+  "dob": "2026-10-01",
+  "today": "2028-11-16",
+  "records": [
+   {
+    "code": "polio1",
+    "date": "2026-11-04"
+   },
+   {
+    "code": "polio2",
+    "date": "2026-12-29"
+   },
+   {
+    "code": "pcv1",
+    "date": "2026-12-08"
+   },
+   {
+    "code": "pcv2",
+    "date": "2027-02-02"
+   },
+   {
+    "code": "rota2",
+    "date": "2027-01-17"
+   },
+   {
+    "code": "dpt3",
+    "date": "2027-02-15"
+   },
+   {
+    "code": "polio4",
+    "date": "2027-02-19"
+   },
+   {
+    "code": "rota3",
+    "date": "2027-03-11"
+   },
+   {
+    "code": "pcv3",
+    "date": "2027-10-16"
+   }
+  ],
+  "expected": [
+   {
+    "code": "hb0",
+    "state": "overdue",
+    "due_on": "2026-10-01",
+    "reason": ""
+   },
+   {
+    "code": "bcg",
+    "state": "overdue",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "polio1",
+    "state": "given",
+    "due_on": "2026-11-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "polio2",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv1",
+    "state": "given",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "rota1",
+    "state": "overdue",
+    "due_on": "2026-12-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt2",
+    "state": "blocked",
+    "due_on": "2027-01-01",
+    "reason": "DPT-HB-Hib, dose 1 comes first."
+   },
+   {
+    "code": "polio3",
+    "state": "overdue",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "pcv2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "rota2",
+    "state": "given",
+    "due_on": "2027-01-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt3",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "polio4",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv1",
+    "state": "overdue",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "rota3",
+    "state": "given",
+    "due_on": "2027-02-01",
+    "reason": ""
+   },
+   {
+    "code": "mr1",
+    "state": "overdue",
+    "due_on": "2027-07-01",
+    "reason": ""
+   },
+   {
+    "code": "ipv2",
+    "state": "blocked",
+    "due_on": "2027-07-01",
+    "reason": "Polio (injection, IPV), dose 1 comes first."
+   },
+   {
+    "code": "pcv3",
+    "state": "given",
+    "due_on": "2027-10-01",
+    "reason": ""
+   },
+   {
+    "code": "dpt4",
+    "state": "overdue",
+    "due_on": "2028-04-01",
+    "reason": ""
+   },
+   {
+    "code": "mr2",
+    "state": "blocked",
+    "due_on": "2028-04-01",
+    "reason": "Measles-rubella (MR), dose 1 comes first."
+   }
+  ],
+  "age_months": 25
+ }
+]
