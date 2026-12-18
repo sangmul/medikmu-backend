@@ -86,6 +86,7 @@ type View struct {
 	Link
 	FacilityName    string
 	FacilityAddress string
+	FacilityZone    string // IANA time zone of the facility
 	MRN             string
 }
 

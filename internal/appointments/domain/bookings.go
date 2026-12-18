@@ -87,6 +87,9 @@ type BookerFilter struct {
 
 // BookingStore is the patient-facing part of the store. Every method is scoped to the booking account.
 type BookingStore interface {
+	// DoneVisits lists the completed visits of a patient of the facility, newest first (the patient app's history). From and
+	// To are instants (To exclusive); either may be zero.
+	DoneVisits(ctx context.Context, facilityID, patientID string, from, to time.Time, limit, offset int) ([]Appointment, error)
 	// LinkPatient sets the patient of an appointment of the facility that has none (idempotent for the same patient).
 	// ErrNotFound, ErrPatientNotFound (not a patient of the facility), ErrPatientConflict (another patient is set).
 	LinkPatient(ctx context.Context, facilityID, id, patientID string) error

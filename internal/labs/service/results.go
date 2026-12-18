@@ -414,3 +414,27 @@ func (s *Service) RecentResults(ctx context.Context, facilityID, patientID strin
 func (s *Service) PendingResults(ctx context.Context, facilityID, patientID string) (int, error) {
 	return s.store.PendingForPatient(ctx, facilityID, patientID)
 }
+
+// PatientResults lists a patient's reviewed results at the facility, newest first, for the patient app. Only results a
+// doctor has reviewed are released to the patient. Like RecentResults it neither authorizes nor audits: the patientview
+// module resolves the account's link and audits the read. From and To are facility-local days.
+func (s *Service) PatientResults(ctx context.Context, facilityID, patientID, from, to string, limit int) ([]domain.Result, error) {
+	rows, err := s.store.ListResults(ctx, facilityID, domain.ResultFilter{PatientID: patientID, Status: domain.FilterReviewed, ResultedOnly: true, From: from, To: to, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return rows[:min(len(rows), limit)], nil
+}
+
+// PatientResult returns one result with its analytes if it belongs to the patient (ErrNotFound otherwise, also for a
+// result of another patient). It does not check release: the caller decides what an unreviewed result means.
+func (s *Service) PatientResult(ctx context.Context, facilityID, patientID, id string) (domain.Result, error) {
+	r, err := s.store.GetResult(ctx, facilityID, id)
+	if err != nil {
+		return domain.Result{}, err
+	}
+	if !strings.EqualFold(r.Patient.ID, patientID) {
+		return domain.Result{}, domain.ErrNotFound
+	}
+	return r, nil
+}

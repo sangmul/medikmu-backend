@@ -20,6 +20,7 @@ tags:
   - name: bookings
   - name: links
   - name: privacy
+  - name: patient-records
   - name: me
   - name: patients
   - name: facilities
@@ -6211,6 +6212,273 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /me/records:
+    get:
+      tags: [patient-records]
+      operationId: getMyRecords
+      summary: A family member's records tab
+      description: |
+        Patient context, owner of the member. Aggregates every active link (see `docs/client-guide.md`): allergies and conditions
+        from the facility records (de-duplicated, labelled with the facility), the newest vitals with the weight change since the
+        set before, the last five completed visits, the newest reviewed lab results as `documents` and the active `links`.
+        A member without links gets 200 with empty arrays and `latest_vitals: null`. Data of facility X is read only through the
+        link to X. Visits carry the reason, date, doctor and facility, never a diagnosis or a note. `vaccines` is empty until the
+        KIA immunization endpoints exist. Each facility read writes an audit row (`record.view`) before data is returned.
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [family_member_id, allergies, conditions, latest_vitals, history, vaccines, documents, links]
+                properties:
+                  family_member_id: { type: string, format: uuid }
+                  allergies: { type: array, items: { $ref: "#/components/schemas/RecordEntry" } }
+                  conditions: { type: array, items: { $ref: "#/components/schemas/RecordEntry" } }
+                  latest_vitals:
+                    type: object
+                    nullable: true
+                    required: [measured_on, weight_kg, weight_delta_kg, weight_delta_since, height_cm, height_note]
+                    properties:
+                      measured_on: { type: string, format: date }
+                      weight_kg: { type: number }
+                      weight_delta_kg: { type: number, nullable: true }
+                      weight_delta_since: { type: string, format: date, nullable: true }
+                      height_cm: { type: number, nullable: true }
+                      height_note: { type: string, nullable: true }
+                  history: { type: array, items: { $ref: "#/components/schemas/RecordHistoryItem" } }
+                  vaccines: { type: array, items: { type: object } }
+                  documents:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, title, subtitle, lab_result_id, file_id, date]
+                      properties:
+                        id: { type: string }
+                        kind: { type: string, enum: [lab_result] }
+                        title: { type: string }
+                        subtitle: { type: string }
+                        lab_result_id: { type: string, format: uuid, nullable: true }
+                        file_id: { type: string, nullable: true }
+                        date: { type: string, format: date }
+                  links:
+                    type: array
+                    items:
+                      type: object
+                      required: [facility_id, facility_name]
+                      properties:
+                        facility_id: { type: string, format: uuid }
+                        facility_name: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/records/history:
+    get:
+      tags: [patient-records]
+      operationId: listMyRecordHistory
+      summary: Completed visits of a family member
+      description: |
+        Patient context, owner of the member. Completed visits across the linked facilities, newest first (offset cursor, at most
+        300 rows deep). `from` and `to` are inclusive dates in each facility's time zone. Audited per facility (`record.view`).
+        `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/RecordHistoryItem" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/vitals:
+    get:
+      tags: [patient-records]
+      operationId: listMyVitals
+      summary: Measurements of a family member
+      description: |
+        Patient context, owner of the member. One point per measured quantity of each visit, newest first. `type` may repeat
+        (`weight`, `height`, `bp`, `temperature`, `heart_rate`, `spo2`); blood pressure carries `systolic` and `diastolic`
+        instead of `value`. `source` is always `clinic` (home measurements arrive with the patient extras). Audited per facility
+        (`vitals.view`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - name: type
+          in: query
+          style: form
+          explode: true
+          schema: { type: array, items: { type: string, enum: [weight, height, bp, temperature, heart_rate, spo2] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, type, unit, measured_at, source, facility_name]
+                      properties:
+                        id: { type: string }
+                        type: { type: string, enum: [weight, height, bp, temperature, heart_rate, spo2] }
+                        value: { type: number }
+                        systolic: { type: integer }
+                        diastolic: { type: integer }
+                        unit: { type: string }
+                        measured_at: { type: string, format: date-time }
+                        source: { type: string, enum: [clinic] }
+                        facility_name: { type: string }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/lab-results:
+    get:
+      tags: [patient-records]
+      operationId: listMyLabResults
+      summary: Released lab results of a family member
+      description: |
+        Patient context, owner of the member. Only results a doctor has reviewed are released; pending, unreviewed and cancelled
+        results are not listed. `status=new` keeps the ones this account has not opened yet. Newest first. Audited per facility
+        (`lab_result.list`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [all, new], default: all } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/PatientLabResultSummary" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/lab-results/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyLabResult
+      summary: One lab result
+      description: |
+        Patient context. Finds the result among the caller's family members' linked records; another account's or another
+        patient's result is the same 404 `lab_result_not_found`. A result a doctor has not reviewed is 409
+        `lab_result_not_released`. `flag` is computed by the server per item (below `ref_min` is `low`, above `ref_max` is `high`,
+        equal to a limit is `normal`). The first successful read marks the result opened (`is_new` is true in that response, false
+        afterwards) and writes the audit row `lab_result.view`; if the audit write fails no data is returned.
+        `meaning` is a template sentence, never a diagnosis. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PatientLabResultSummary"
+                  - type: object
+                    required: [reported_at, reviewed_at, meaning, doctor, doctor_note, items, pdf_available]
+                    properties:
+                      reported_at: { type: string, format: date-time, nullable: true }
+                      reviewed_at: { type: string, format: date-time, nullable: true }
+                      meaning: { type: string, nullable: true }
+                      doctor:
+                        type: object
+                        nullable: true
+                        required: [name, avatar_tone]
+                        properties:
+                          name: { type: string }
+                          avatar_tone: { type: string, enum: [teal, indigo, coral, amber] }
+                      doctor_note: { type: string, nullable: true }
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [code, name, value, unit, ref_min, ref_max, decimals, flag]
+                          properties:
+                            code: { type: string, nullable: true }
+                            name: { type: string }
+                            value: { type: number }
+                            unit: { type: string }
+                            ref_min: { type: number }
+                            ref_max: { type: number }
+                            decimals: { type: integer }
+                            flag: { type: string, enum: [low, normal, high] }
+                      pdf_available: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /me/lab-results/{id}/pdf:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyLabResultPdf
+      summary: A lab result as a PDF
+      description: |
+        Patient context. Same access rule and errors as the detail, plus 409 `pdf_not_ready` for a result without values (an
+        outside lab's document). The PDF is streamed (`application/pdf`, `Cache-Control: no-store`, `?download=1` for an
+        attachment) instead of the issue's signed URL: the file is rendered on request and never stored, so there is nothing to
+        sign. Audited as `lab_result.export`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /prescriptions/{id}/pdf:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -6451,6 +6719,40 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    RecordEntry:
+      type: object
+      required: [id, name, detail, severity, facility_name, recorded_on]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        detail: { type: string }
+        severity: { type: string, nullable: true }
+        facility_name: { type: string }
+        recorded_on: { type: string, format: date, nullable: true }
+    RecordHistoryItem:
+      type: object
+      required: [id, title, summary, date, doctor_name, facility_name]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        summary: { type: string }
+        date: { type: string, format: date }
+        doctor_name: { type: string }
+        facility_name: { type: string }
+    PatientLabResultSummary:
+      type: object
+      required: [id, title, family_member_id, member_name, collected_on, laboratory, facility_name, reviewed, is_new, abnormal_count]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        family_member_id: { type: string, format: uuid }
+        member_name: { type: string }
+        collected_on: { type: string }
+        laboratory: { type: string }
+        facility_name: { type: string }
+        reviewed: { type: boolean }
+        is_new: { type: boolean }
+        abnormal_count: { type: integer }
     AccessLogEntry:
       type: object
       required: [id, family_member_id, at, action, resource, actor, basis]

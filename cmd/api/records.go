@@ -22,6 +22,8 @@ import (
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientsstore "github.com/sangmul/medikmu-backend/internal/patients/store"
+	patientviewservice "github.com/sangmul/medikmu-backend/internal/patientview/service"
+	patientviewstore "github.com/sangmul/medikmu-backend/internal/patientview/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	rxservice "github.com/sangmul/medikmu-backend/internal/prescriptions/service"
@@ -49,7 +51,9 @@ type clinicalStack struct {
 	links *linksservice.Service
 	// privacy is the privacy module (#29): the patient's access log, sharing grants and codes. Allowed is the check other
 	// modules make before a facility other than the treating one reads a member's data.
-	privacy  *privacyservice.Service
+	privacy *privacyservice.Service
+	// view is the patient app's read-only view of records, vitals and lab results (#30).
+	view     *patientviewservice.Service
 	rxSigner *rxSigner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
@@ -114,7 +118,9 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
-	return clinicalStack{scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	familySvc := familyservice.New(familystore.New(pool))
+	view := patientviewservice.New(viewMembers{links, familySvc}, viewChart{patients, records, sch.appointments}, viewLabs{labs}, patientviewstore.New(pool), rec)
+	return clinicalStack{view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.

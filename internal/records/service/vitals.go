@@ -129,3 +129,17 @@ func (s *Service) LatestWeightKg(ctx context.Context, facilityID, patientID stri
 	}
 	return rows[0].WeightKg, true, nil
 }
+
+// PatientVitalsFeed returns a patient's vitals sets at the facility, newest first, for the patient app. Like
+// LatestWeightKg it neither authorizes nor audits: the patientview module resolves the account's link and audits the
+// read. From and To are facility-local visit days (inclusive, "" for open).
+func (s *Service) PatientVitalsFeed(ctx context.Context, facilityID, patientID, from, to string, limit int) ([]domain.Vitals, error) {
+	if !uuidRe.MatchString(patientID) {
+		return nil, nil
+	}
+	rows, err := s.store.PatientVitals(ctx, facilityID, patientID, domain.VitalsFilter{From: from, To: to, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return rows[:min(len(rows), limit)], nil
+}

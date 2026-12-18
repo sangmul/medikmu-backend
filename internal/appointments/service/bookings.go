@@ -511,3 +511,9 @@ func (s *Service) LinkFactsOf(ctx context.Context, facilityID, id string) (LinkF
 func (s *Service) SetPatient(ctx context.Context, facilityID, id, patientID string) error {
 	return s.store.LinkPatient(ctx, facilityID, id, patientID)
 }
+
+// DoneVisits lists a patient's completed visits at the facility, newest first, for the patient app's history. Like Visit
+// it neither authorizes nor audits: the patientview module resolves the link and audits the read.
+func (s *Service) DoneVisits(ctx context.Context, facilityID, patientID string, from, to time.Time, limit, offset int) ([]domain.Appointment, error) {
+	return s.store.DoneVisits(ctx, facilityID, patientID, from, to, limit, offset)
+}
