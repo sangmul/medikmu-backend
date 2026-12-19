@@ -87,22 +87,41 @@ func (s *Service) actorName(ctx context.Context, a authctx.Principal) (string, e
 
 func validID(id string) bool { return uuidRe.MatchString(id) }
 
+// admissionRules checks what every admission needs before it is looked at: inpatient care enabled, beds configured and a doctor on duty.
+func (s *Service) admissionRules(ctx context.Context, a authctx.Principal) (domain.Settings, error) {
+	set, err := s.store.Settings(ctx, a.FacilityID)
+	if err != nil {
+		return set, err
+	}
+	switch {
+	case !set.Enabled:
+		return set, domain.ErrNotEnabled
+	case set.BedCount <= 0:
+		return set, domain.ErrNoBeds
+	}
+	if !set.OnDutyConfirmed {
+		// The roster supplements the manual confirmation: a doctor on duty by the roster is enough.
+		onDuty := false
+		if s.duty != nil {
+			if onDuty, err = s.duty.OnDuty(ctx, a.FacilityID, s.now()); err != nil {
+				return set, fmt.Errorf("duty roster: %w", err)
+			}
+		}
+		if !onDuty {
+			return set, domain.ErrNoDutyDoctor
+		}
+	}
+	return set, nil
+}
+
 // Admit is POST /inpatient/admissions.
 func (s *Service) Admit(ctx context.Context, a authctx.Principal, in domain.AdmitInput) (AdmissionView, error) {
 	if err := s.admGate(ctx, a, admitRoles); err != nil {
 		return AdmissionView{}, err
 	}
-	set, err := s.store.Settings(ctx, a.FacilityID)
+	set, err := s.admissionRules(ctx, a)
 	if err != nil {
 		return AdmissionView{}, err
-	}
-	switch {
-	case !set.Enabled:
-		return AdmissionView{}, domain.ErrNotEnabled
-	case set.BedCount <= 0:
-		return AdmissionView{}, domain.ErrNoBeds
-	case !set.OnDutyConfirmed:
-		return AdmissionView{}, domain.ErrNoDutyDoctor
 	}
 	in.Diagnosis = strings.TrimSpace(in.Diagnosis)
 	in.Name, in.Age = strings.TrimSpace(in.Name), strings.TrimSpace(in.Age)

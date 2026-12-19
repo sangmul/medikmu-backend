@@ -64,6 +64,7 @@ func (h *Handler) mountAdmissions(mux *http.ServeMux, auth func(http.Handler) ht
 	mux.Handle("PUT /api/v1/inpatient/admissions/{id}/eating-walking", f(h.eatingWalking))
 	h.mountDischarge(mux, auth, idem)
 	h.mountSurgery(mux, auth)
+	h.mountReferrals(mux, auth)
 }
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }

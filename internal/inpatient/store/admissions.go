@@ -147,6 +147,18 @@ func (s *Postgres) Admit(ctx context.Context, facilityID string, r domain.AdmitR
 		return domain.Admission{}, fmt.Errorf("admit: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	a, err := admitTx(ctx, tx, facilityID, r)
+	if err != nil {
+		return domain.Admission{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Admission{}, fmt.Errorf("commit admission: %w", err)
+	}
+	return a, nil
+}
+
+// admitTx runs the admission rules and inserts the stay inside tx: the facility lock, the bed, the capacity, one active stay per patient.
+func admitTx(ctx context.Context, tx pgx.Tx, facilityID string, r domain.AdmitRecord) (domain.Admission, error) {
 	if err := facilityLock(ctx, tx, facilityID); err != nil {
 		return domain.Admission{}, err
 	}
@@ -195,9 +207,6 @@ func (s *Postgres) Admit(ctx context.Context, facilityID string, r domain.AdmitR
 	}
 	if err := addEvent(ctx, tx, facilityID, a.ID, r.ByName, "Admitted to bed "+bedName+".", r.Now); err != nil {
 		return domain.Admission{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Admission{}, fmt.Errorf("commit admission: %w", err)
 	}
 	return a, nil
 }
