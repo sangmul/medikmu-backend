@@ -230,6 +230,7 @@ func run() error {
 	billingStore := billingstore.New(pool)
 	billingSvc := billingservice.New(billingStore, billingVisits{appointmentsSvc}, billingPatients{patientsSvc}, billingFees{doctorsSvc}, auditor,
 		billingservice.WithDiagnoses(billingDiagnoses{recordsSvc}), billingservice.WithFacility(billingFacility{facilitiesSvc}), billingservice.WithTariffs(billingStore))
+	stack.view.SetInvoices(viewInvoices{billingSvc}) // the patient app reads its bills (#38)
 	tariffSvc := billingservice.NewTariffs(billingStore, billingDoctors{doctorsSvc}, billingLabs{labsSvc}, auditor)
 	mounts = append(mounts, billinghttp.New(billingSvc, authSvc.VerifyAccessToken, billinghttp.WithIdempotency(idemStore), billinghttp.WithTariffs(tariffSvc)).Mount)
 	// Licence billing (#41): Medikmu's own invoices, paid through a gateway.

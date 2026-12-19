@@ -591,3 +591,9 @@ func (s *Service) ChargeVisit(ctx context.Context, facilityID, visitID string, l
 	}
 	return Charged{BillID: b.ID}, nil
 }
+
+// PatientBills returns the newest bills of a patient of the facility, for the patient app. There is no authorization here: the
+// caller (the patientview module) has resolved the family link and audits the read. Nothing is written.
+func (s *Service) PatientBills(ctx context.Context, facilityID, patientID string, limit int) ([]domain.Bill, error) {
+	return s.store.ForPatient(ctx, facilityID, patientID, limit)
+}

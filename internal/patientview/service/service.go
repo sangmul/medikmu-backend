@@ -25,14 +25,15 @@ var (
 
 // Service holds the patient views.
 type Service struct {
-	members domain.Members
-	chart   domain.Chart
-	labs    domain.Labs
-	views   domain.Views
-	rx      domain.Prescriptions
-	meds    domain.Meds
-	audit   audit.Recorder
-	now     func() time.Time
+	members  domain.Members
+	chart    domain.Chart
+	labs     domain.Labs
+	views    domain.Views
+	rx       domain.Prescriptions
+	meds     domain.Meds
+	invoices domain.Invoices
+	audit    audit.Recorder
+	now      func() time.Time
 }
 
 // Option customises a Service.

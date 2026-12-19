@@ -140,6 +140,9 @@ type Views interface {
 // Errors of the medicines views.
 var (
 	ErrPrescriptionNotFound = errors.New("prescription not found")
+	ErrInvoiceNotFound      = errors.New("invoice not found")
+	ErrInvoiceNotPaid       = errors.New("invoice not paid")
+	ErrNotImplemented       = errors.New("not implemented")
 	ErrRefillNotAllowed     = errors.New("refill not allowed")
 	ErrRefillPending        = errors.New("refill already pending")
 	ErrDoseNotFound         = errors.New("dose not found")
@@ -228,4 +231,36 @@ type Meds interface {
 	SetReminder(ctx context.Context, userID, memberID string, r Reminder) error
 	// CreateRefill stores a pending request; ErrRefillPending when the prescription already has one.
 	CreateRefill(ctx context.Context, r Refill) (Refill, error)
+}
+
+// InvoiceLine is one line of an invoice as the patient sees it.
+type InvoiceLine struct {
+	Description string
+	Amount      int64
+	Covered     bool // paid by BPJS or the payer, not by the patient
+}
+
+// InvoicePayment is the payment that settled an invoice.
+type InvoicePayment struct {
+	ID     string
+	Method string
+	Amount int64
+	PaidAt time.Time
+}
+
+// Invoice is a facility bill of the patient, in integer rupiah.
+type Invoice struct {
+	ID       string
+	Number   string
+	IssuedOn string // the bill date, a facility-local day
+	Paid     bool
+	BPJS     bool
+	Total    int64 // the patient's share: lines that nobody else covers
+	Lines    []InvoiceLine
+	Payment  *InvoicePayment
+}
+
+// Invoices reads the bills of one linked (facility, patient) pair; the billing module sits behind it. It does not authorize or audit.
+type Invoices interface {
+	Invoices(ctx context.Context, facilityID, patientID string, limit int) ([]Invoice, error)
 }

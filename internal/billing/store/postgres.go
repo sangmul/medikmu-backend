@@ -60,9 +60,9 @@ func loadLines(ctx context.Context, q queryer, facilityID, billID string) ([]dom
 
 func loadPayment(ctx context.Context, q queryer, facilityID, billID string) (*domain.Payment, error) {
 	var p domain.Payment
-	err := q.QueryRow(ctx, `SELECT p.method, p.due, p.received, p.change_amount, p.paid_at, COALESCE(p.paid_by::text, ''), COALESCE(u.full_name, '')
+	err := q.QueryRow(ctx, `SELECT p.id::text, p.method, p.due, p.received, p.change_amount, p.paid_at, COALESCE(p.paid_by::text, ''), COALESCE(u.full_name, '')
 		FROM bill_payments p LEFT JOIN users u ON u.id = p.paid_by WHERE p.bill_id = $1 AND p.facility_id = $2`, billID, facilityID).
-		Scan(&p.Method, &p.Due, &p.Received, &p.Change, &p.PaidAt, &p.PaidByID, &p.PaidByName)
+		Scan(&p.ID, &p.Method, &p.Due, &p.Received, &p.Change, &p.PaidAt, &p.PaidByID, &p.PaidByName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -443,4 +443,67 @@ func (s *Postgres) Collected(ctx context.Context, facilityID string, from, to ti
 		return 0, fmt.Errorf("collected: %w", err)
 	}
 	return n, nil
+}
+
+// ForPatient returns the newest bills of a patient with their lines and payments, in three queries however many bills.
+func (s *Postgres) ForPatient(ctx context.Context, facilityID, patientID string, limit int) ([]domain.Bill, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+billCols+` FROM bills b WHERE b.facility_id = $1::uuid AND b.patient_id = $2::uuid
+		ORDER BY b.bill_date DESC, b.number DESC LIMIT $3`, facilityID, patientID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("patient bills: %w", err)
+	}
+	var out []domain.Bill
+	index := map[string]int{}
+	var ids []string
+	for rows.Next() {
+		b, err := scanBill(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan patient bill: %w", err)
+		}
+		b.Lines = []domain.Line{}
+		index[b.ID] = len(out)
+		ids = append(ids, b.ID)
+		out = append(out, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(out) == 0 {
+		return out, err
+	}
+	lr, err := s.pool.Query(ctx, `SELECT bill_id::text, `+lineCols+` FROM bill_lines WHERE facility_id = $1::uuid AND bill_id::text = ANY($2) ORDER BY created_at, id`, facilityID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("patient bill lines: %w", err)
+	}
+	for lr.Next() {
+		var billID string
+		var l domain.Line
+		if err := lr.Scan(&billID, &l.ID, &l.Kind, &l.Label, &l.Amount, &l.Covered, &l.Ref, &l.Note, &l.Date, &l.SourceModule, &l.SourceID, &l.CreatedAt); err != nil {
+			lr.Close()
+			return nil, fmt.Errorf("scan patient bill line: %w", err)
+		}
+		b := &out[index[billID]]
+		b.Lines = append(b.Lines, l)
+	}
+	lr.Close()
+	if err := lr.Err(); err != nil {
+		return nil, err
+	}
+	pr, err := s.pool.Query(ctx, `SELECT p.bill_id::text, p.id::text, p.method, p.due, p.received, p.change_amount, p.paid_at FROM bill_payments p
+		WHERE p.facility_id = $1::uuid AND p.bill_id::text = ANY($2)`, facilityID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("patient bill payments: %w", err)
+	}
+	defer pr.Close()
+	for pr.Next() {
+		var billID string
+		var p domain.Payment
+		if err := pr.Scan(&billID, &p.ID, &p.Method, &p.Due, &p.Received, &p.Change, &p.PaidAt); err != nil {
+			return nil, fmt.Errorf("scan patient bill payment: %w", err)
+		}
+		out[index[billID]].Payment = &p
+	}
+	for i := range out {
+		out[i].LineCount = len(out[i].Lines)
+	}
+	return out, pr.Err()
 }
