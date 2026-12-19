@@ -50,6 +50,9 @@ import (
 	documentshttp "github.com/sangmul/medikmu-backend/internal/documents/http"
 	documentsservice "github.com/sangmul/medikmu-backend/internal/documents/service"
 	documentsstore "github.com/sangmul/medikmu-backend/internal/documents/store"
+	emergencyhttp "github.com/sangmul/medikmu-backend/internal/emergency/http"
+	emergencyservice "github.com/sangmul/medikmu-backend/internal/emergency/service"
+	emergencystore "github.com/sangmul/medikmu-backend/internal/emergency/store"
 	facilitiesdomain "github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	facilitieshttp "github.com/sangmul/medikmu-backend/internal/facilities/http"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
@@ -279,6 +282,9 @@ func run() error {
 	// Inpatient (#64): wards, beds and the bed board.
 	rosterSvc := rosterservice.New(rosterstore.New(pool), rosterStaff{facilitiesSvc}, auditor)
 	mounts = append(mounts, rosterhttp.New(rosterSvc, authSvc.VerifyAccessToken).Mount)
+	// Emergency room (#70): arrivals, triage queue, readings, observation beds.
+	emergencySvc := emergencyservice.New(emergencystore.New(pool), emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor)
+	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	inpatientStore := inpatientstore.New(pool)
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
