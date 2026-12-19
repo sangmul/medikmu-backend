@@ -44,6 +44,11 @@ type Config struct {
 	FilesURLTTL    time.Duration // download URL lifetime
 	FilesUploadTTL time.Duration
 
+	// PaymentGateway names the gateway for licence invoices: empty (none: paying answers 502) or "fake" (development and tests).
+	// PaymentWebhookSecret signs and verifies its callbacks; empty means every callback is refused.
+	PaymentGateway       string
+	PaymentWebhookSecret string
+
 	// WebBaseURL is where invite links point ({WebBaseURL}/join?token=...).
 	WebBaseURL string
 	// Mail: MailDriver is "log" (default; development) or "smtp".
@@ -94,6 +99,13 @@ func Load() (Config, error) {
 		cfg.CORSAllowedOrigins = append(cfg.CORSAllowedOrigins, o)
 	}
 	cfg.TrustProxy = get("TRUST_PROXY", "false") == "true"
+	cfg.PaymentGateway, cfg.PaymentWebhookSecret = get("PAYMENT_GATEWAY", ""), get("PAYMENT_WEBHOOK_SECRET", "")
+	if cfg.PaymentGateway != "" && cfg.PaymentGateway != "fake" {
+		return Config{}, fmt.Errorf("invalid PAYMENT_GATEWAY %q: only \"fake\" exists so far", cfg.PaymentGateway)
+	}
+	if cfg.PaymentGateway == "fake" && cfg.Env == "production" {
+		return Config{}, fmt.Errorf("PAYMENT_GATEWAY=fake is not allowed in production")
+	}
 
 	cfg.StorageDriver = get("STORAGE_DRIVER", "local")
 	cfg.PublicBaseURL = strings.TrimRight(get("PUBLIC_BASE_URL", "http://localhost:8080"), "/")

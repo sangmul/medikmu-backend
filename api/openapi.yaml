@@ -28,6 +28,7 @@ tags:
   - name: chat
   - name: realtime
   - name: billing
+  - name: subscription
   - name: medicines
   - name: me
   - name: patients
@@ -8588,6 +8589,171 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /subscription:
+    get:
+      tags: [subscription]
+      operationId: getSubscription
+      summary: The facility's licence, trial, support and invoices
+      description: |
+        Medikmu's own licence billing, not the clinic's patient billing. Admin gets everything; any other member gets `{covered_by_facility: true, licence: {name}, trial}` and no prices or invoices. The licence kind comes from the facility kind and clinic class (solo doctor, practice together, Klinik Pratama or Utama, pharmacy, hospital) and the prices from a server catalogue (2,000,000 to 8,000,000 rupiah, one time). The trial is 30 days from the day the facility was created, counted in Asia/Jakarta days; `state` is `licensed`, `trial` or `ended` (a licensed facility returns only `state`). The subscription and its licence invoice (`MDK-0001`) are created on the first read, with the facility's creation day as start and issue date. `support.active` is false once `until` has passed. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Subscription" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /subscription/support-orders:
+    post:
+      tags: [subscription]
+      operationId: orderSupport
+      summary: Order a year of support
+      description: |
+        Admin. Issues an unpaid invoice for the plan's yearly price from the server catalogue (`priority` 1,500,000; `pro` 2,400,000). 409 `licence_unpaid` until the licence invoice is paid; 409 `support_invoice_open` while another support invoice is unpaid; 422 for an unknown plan. Audited as `subscription.support_order`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [support_id]
+              properties:
+                support_id: { type: string, enum: [priority, pro] }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/SubscriptionInvoice" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /subscription/invoices:
+    get:
+      tags: [subscription]
+      operationId: listSubscriptionInvoices
+      summary: The facility's invoices, newest first
+      description: Admin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [unpaid, paid] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/SubscriptionInvoice" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /subscription/invoices/{id}:
+    get:
+      tags: [subscription]
+      operationId: getSubscriptionInvoice
+      summary: One invoice with its latest payment
+      description: Admin. The payment shown is the paid one if there is one, else the newest. 404 `invoice_not_found` (also for another facility's invoice).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/SubscriptionInvoice" }
+                  - type: object
+                    properties:
+                      payment:
+                        type: object
+                        nullable: true
+                        allOf:
+                          - { $ref: "#/components/schemas/InvoicePayment" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /subscription/invoices/{id}/payments:
+    post:
+      tags: [subscription]
+      operationId: payInvoice
+      summary: Start paying an invoice by BCA virtual account or QRIS
+      description: |
+        Admin. `Idempotency-Key` is required. The amount is the invoice's; the client sends only the method. A virtual account lasts 24 hours, a QRIS code 30 minutes. A live pending payment of the same method is reused (200); starting another method expires the earlier pending payment so only one can settle. 409 `invoice_already_paid`; 502 `gateway_unavailable` when no gateway is configured or it fails. Only the VA number and the QR payload are kept, never card data. Audited as `subscription.payment.create`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                method: { type: string, enum: [bca_va, qris] }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/InvoicePayment" } } } }
+        "200": { description: A live pending payment of this method was reused, content: { application/json: { schema: { $ref: "#/components/schemas/InvoicePayment" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /subscription/payments/{id}:
+    get:
+      tags: [subscription]
+      operationId: getInvoicePayment
+      summary: The current status of a payment
+      description: Admin. The web polls this every 3-5 seconds while the payment dialog is open. A pending payment past its time reads `expired`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/InvoicePayment" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /webhooks/payments/{provider}:
+    post:
+      tags: [subscription]
+      operationId: paymentWebhook
+      summary: Payment gateway callback
+      description: |
+        Public: no bearer token; authenticated by the provider's signature, the hex HMAC-SHA256 of the raw body in `X-Signature` (401 `invalid_signature`; also for a provider that is not the configured one, and always when no webhook secret is set). Body: `order_id` (our payment id), `transaction_status` (`settlement` or `capture` settle; `expire`; `deny`, `cancel` or `failure` fail; anything else is ignored), `gross_amount`, `transaction_id`. Always 200 `{ok: true}` once the signature is valid, even for an unknown payment (the provider must not retry; only the id is logged). Replays change nothing. The amount must equal the payment's: otherwise the payment is flagged `amount_mismatch`, the invoice stays unpaid and the callback is logged and audited as `subscription.payment.flagged`. An expired payment still settles when the provider confirms the money arrived. Settling the licence invoice sets `licence.paid_on` and ends the trial; settling a support invoice sets `support.until` to one year after the later of today and the current end date. The stored callback has its signature removed. Audited as `subscription.invoice.paid`.
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, example: fake } }
+        - { name: X-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                order_id: { type: string, format: uuid }
+                transaction_status: { type: string, example: settlement }
+                gross_amount: { type: string, example: "2400000" }
+                transaction_id: { type: string }
+      responses:
+        "200": { description: Handled, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /ws/tickets:
     post:
       tags: [realtime]
@@ -8920,6 +9086,69 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    SubscriptionInvoice:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: MDK-0001 }
+        item: { type: string }
+        amount: { type: integer, format: int64 }
+        status: { type: string, enum: [unpaid, paid] }
+        issued_on: { type: string, format: date }
+        paid_on: { type: string, format: date, nullable: true }
+    InvoicePayment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        invoice_id: { type: string, format: uuid }
+        method: { type: string, enum: [bca_va, qris] }
+        amount: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, paid, expired, failed] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        va_number: { type: string, nullable: true }
+        qr_string: { type: string, nullable: true, description: EMV payload the web renders as a QR }
+    Subscription:
+      type: object
+      properties:
+        facility_id: { type: string, format: uuid }
+        covered_by_facility: { type: boolean }
+        licence:
+          type: object
+          properties:
+            kind: { type: string, enum: [doctor, bersama, pratama, utama, pharmacy, hospital] }
+            name: { type: string }
+            price: { type: integer, format: int64 }
+            paid_on: { type: string, format: date, nullable: true }
+        trial:
+          type: object
+          properties:
+            state: { type: string, enum: [licensed, trial, ended] }
+            days_left: { type: integer }
+            ends_on: { type: string, format: date }
+            started_on: { type: string, format: date }
+        support:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, enum: [priority, pro] }
+            name: { type: string }
+            until: { type: string, format: date }
+            active: { type: boolean }
+        plans:
+          type: object
+          properties:
+            support:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  yearly: { type: integer, format: int64 }
+        invoices:
+          type: array
+          items: { $ref: "#/components/schemas/SubscriptionInvoice" }
     DoctorFee:
       type: object
       properties:
