@@ -324,7 +324,7 @@ func TestLimits(t *testing.T) {
 	// Frame rate: more than 3 a second is 4429.
 	fast := r.dial(t, "stranger")
 	expect(t, fast, "hello")
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 4; i++ { // exactly one over the limit, so no unread data is left to turn the close into a reset
 		_ = fast.Write(wctx, websocket.MessageText, []byte(`{"v":1,"type":"ping"}`))
 	}
 	if got := closeCode(t, fast); got != 4429 {
