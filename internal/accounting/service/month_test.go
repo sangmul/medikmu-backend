@@ -194,7 +194,7 @@ func ptr[T any](v T) *T { return &v }
 func TestStockPostingAndValue(t *testing.T) {
 	inv := fakeInv{
 		value: domain.StockValue{Total: 48250000, Products: 142, Batches: 231, WithoutCost: 3,
-			ByGroup:        []domain.GroupValue{{"Controlled drugs", 6800000}, {"Antibiotics", 14200000}},
+			ByGroup:        []domain.GroupValue{{Group: "Controlled drugs", Amount: 6800000}, {Group: "Antibiotics", Amount: 14200000}},
 			ExpiringAmount: 2100000, ExpiringProducts: 7, Within30: 3},
 		moves: []domain.Movement{
 			{ID: "mv-1", Date: "2026-11-20", Product: "Amoxicillin 500 mg", Batch: "B2210", Qty: -4, UnitCost: cost(1200)},
