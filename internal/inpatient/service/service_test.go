@@ -41,6 +41,9 @@ func (f *fakeStore) SetOutOfService(_ context.Context, _, _ string, out bool, _ 
 type fakeFacilities struct{ kind string }
 
 func (f fakeFacilities) Kind(context.Context, string) (string, error) { return f.kind, nil }
+func (f fakeFacilities) Profile(context.Context, string) (domain.Profile, error) {
+	return domain.Profile{Name: "Klinik Utama Sehat"}, nil
+}
 
 type fakeAudit struct {
 	actions []string

@@ -62,6 +62,7 @@ func (h *Handler) mountAdmissions(mux *http.ServeMux, auth func(http.Handler) ht
 	mux.Handle("POST /api/v1/inpatient/admissions/{id}/rounds/today/sign", f(h.signRound))
 	mux.Handle("POST /api/v1/inpatient/admissions/{id}/rounds/{round_id}/addenda", f(h.addAddendum))
 	mux.Handle("PUT /api/v1/inpatient/admissions/{id}/eating-walking", f(h.eatingWalking))
+	h.mountDischarge(mux, auth, idem)
 }
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
