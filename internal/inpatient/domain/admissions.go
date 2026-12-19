@@ -396,11 +396,12 @@ type AdmitRecord struct {
 
 // Patch is PATCH /inpatient/admissions/{id}; nil fields are left alone.
 type Patch struct {
-	DoctorID    *string
-	DoctorName  string
-	Diagnosis   *string
-	SEP         *string
-	BPJSPackage *int64
+	DoctorID           *string
+	DoctorName         string
+	Diagnosis          *string
+	SEP                *string // set when SEPSet; empty clears it
+	BPJSPackage        *int64  // set when PackageSet; nil clears it
+	SEPSet, PackageSet bool
 }
 
 // ListFilter narrows the admissions list.
