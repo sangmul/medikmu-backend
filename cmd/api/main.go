@@ -35,6 +35,9 @@ import (
 	compliancehttp "github.com/sangmul/medikmu-backend/internal/compliance/http"
 	complianceservice "github.com/sangmul/medikmu-backend/internal/compliance/service"
 	compliancestore "github.com/sangmul/medikmu-backend/internal/compliance/store"
+	consenthttp "github.com/sangmul/medikmu-backend/internal/consent/http"
+	consentservice "github.com/sangmul/medikmu-backend/internal/consent/service"
+	consentstore "github.com/sangmul/medikmu-backend/internal/consent/store"
 	dashboardhttp "github.com/sangmul/medikmu-backend/internal/dashboard/http"
 	dashboardservice "github.com/sangmul/medikmu-backend/internal/dashboard/service"
 	dashboardstore "github.com/sangmul/medikmu-backend/internal/dashboard/store"
@@ -61,6 +64,9 @@ import (
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
 	growthhttp "github.com/sangmul/medikmu-backend/internal/growth/http"
 	immunizationhttp "github.com/sangmul/medikmu-backend/internal/immunization/http"
+	inpatienthttp "github.com/sangmul/medikmu-backend/internal/inpatient/http"
+	inpatientservice "github.com/sangmul/medikmu-backend/internal/inpatient/service"
+	inpatientstore "github.com/sangmul/medikmu-backend/internal/inpatient/store"
 	kiabookhttp "github.com/sangmul/medikmu-backend/internal/kiabook/http"
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
@@ -74,6 +80,9 @@ import (
 	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
 	patientviewhttp "github.com/sangmul/medikmu-backend/internal/patientview/http"
+	pharmacyhttp "github.com/sangmul/medikmu-backend/internal/pharmacy/http"
+	pharmacyservice "github.com/sangmul/medikmu-backend/internal/pharmacy/service"
+	pharmacystore "github.com/sangmul/medikmu-backend/internal/pharmacy/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/bpjs"
@@ -261,6 +270,11 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Inpatient (#64): wards, beds and the bed board.
+	inpatientSvc := inpatientservice.New(inpatientstore.New(pool), inpatientFacilities{facilitiesSvc}, auditor)
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken).Mount)
+	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
+	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
@@ -268,6 +282,9 @@ func run() error {
 	complianceSvc := complianceservice.New(compliancestore.New(pool), complianceFacilities{facilitiesSvc}, complianceTeam{facilitiesSvc}, complianceCredentials{settingsSvc}, auditor,
 		complianceservice.WithFiles(complianceFiles{filesSvc}))
 	mounts = append(mounts, compliancehttp.New(complianceSvc, authSvc.VerifyAccessToken).Mount)
+	// Consent (#51): immutable patient consents; other modules ask consentSvc.HasActive.
+	consentSvc := consentservice.New(consentstore.New(pool), consentPatients{patientsSvc}, auditor)
+	mounts = append(mounts, consenthttp.New(consentSvc, authSvc.VerifyAccessToken).Mount)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
