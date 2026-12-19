@@ -30,6 +30,7 @@ tags:
   - name: realtime
   - name: billing
   - name: documents
+  - name: compliance
   - name: dashboard
   - name: subscription
   - name: medicines
@@ -9446,6 +9447,170 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /compliance/profile:
+    get:
+      tags: [compliance]
+      operationId: getComplianceProfile
+      summary: The clinic's standards profile
+      description: |
+        Admin, doctor and finance. The inputs of the Klinik Pratama/Utama requirement check (Permenkes 11/2025). The evaluation itself stays in the web app. A clinic that never saved gets the defaults. Only clinics (`kind=clinic`) use it; any other facility kind is 404 `not_applicable`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ComplianceProfile" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [compliance]
+      operationId: saveComplianceProfile
+      summary: Save the clinic's standards profile
+      description: |
+        Admin only. Full replace. `beds` must be above 0 when `inpatient` is true; counts 0..999; `beds` 0..2000; dates `YYYY-MM-DD` or null; `confirmed` holds at most 100 requirement ids with boolean values. 422 `validation_failed` lists the fields in `details`. Audited as `compliance.profile.update`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ComplianceProfile" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ComplianceProfile" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/docs:
+    get:
+      tags: [compliance]
+      operationId: listComplianceDocs
+      summary: The clinic's papers and expiry alerts
+      description: |
+        Admin, doctor and finance. All five kinds are always listed (`state: none` for a missing paper). `state` is computed on the Asia/Jakarta day: `none`, `valid`, `expiring` (60 days or fewer left, the end day counts), `expired` (the end day has passed) or `no_end` (kinds without an end date). `alerts` holds the expiring and expired ones. Clinics only (404 `not_applicable` otherwise).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ComplianceDoc" } }
+                  alerts: { type: array, items: { $ref: "#/components/schemas/ComplianceAlert" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /compliance/docs/{kind}:
+    put:
+      tags: [compliance]
+      operationId: saveComplianceDoc
+      summary: Save or remove one of the clinic's papers
+      description: |
+        Admin only. An empty `reference` removes the paper (200 with `state: none`). `date` must be a real date that is not in the future; `until` is accepted only for kinds with an end date, must not be before `date` and at most 15 years ahead; `note` at most 300 characters; `file_id` must be a ready `permit_document` upload. 404 `unknown_kind`. Audited as `compliance.doc.save`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [sop, environment, appointment, puskesmas, accreditation] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reference: { type: string, maxLength: 120 }
+                date: { type: string, format: date, nullable: true }
+                until: { type: string, format: date, nullable: true }
+                note: { type: string, maxLength: 300, nullable: true }
+                file_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ComplianceDoc" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/permits:
+    get:
+      tags: [compliance]
+      operationId: listCompliancePermits
+      summary: Practice permits of the team
+      description: |
+        Admin and finance. Doctors and nurses hold STR and SIP, pharmacists STRA and SIPA; other roles are not listed. The numbers are the practitioner's own credentials (the same record as `GET /me/practitioner`). `status`: `valid`, `expiring` (60 days or fewer left), `expired`, `no_date` (a number without an end date) or `missing`. `issues` counts permits that are not valid; `alert_count` is expired plus expiring (the sidebar badge).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CompliancePermitPerson" } }
+                  issues: { type: integer }
+                  alert_count: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /compliance/permits/{userId}:
+    put:
+      tags: [compliance]
+      operationId: saveCompliancePermits
+      summary: Set a team member's permit numbers and end dates
+      description: |
+        Admin only. Send only the kinds the person's role holds (`str`, `str_end`, `sip`, `sip_end` for doctors and nurses; `stra`, `stra_end`, `sipa`, `sipa_end` for pharmacists); other keys are 422. An end date needs a number and is at most 15 years ahead. A changed number clears the person's licence verification. 404 `user_not_found` for anyone who is not a member of this facility. Audited as `compliance.permit.save` (ids only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                str: { type: string }
+                str_end: { type: string, format: date, nullable: true }
+                sip: { type: string }
+                sip_end: { type: string, format: date, nullable: true }
+                stra: { type: string }
+                stra_end: { type: string, format: date, nullable: true }
+                sipa: { type: string }
+                sipa_end: { type: string, format: date, nullable: true }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/CompliancePermitPerson" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/summary:
+    get:
+      tags: [compliance]
+      operationId: getComplianceSummary
+      summary: Counts for the sidebar badge
+      description: Admin only. Permit and paper alerts plus the incident and waste counters (zero until the incident register exists).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  permit_alerts: { type: integer }
+                  doc_alerts: { type: integer }
+                  open_incidents: { type: integer }
+                  overdue_incidents: { type: integer }
+                  waste_overdue: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /inpatient/settings:
     get:
       tags: [inpatient]
@@ -10599,6 +10764,61 @@ components:
         over_stay: { type: integer }
         due_today: { type: integer }
         admitted_today: { type: integer }
+    ComplianceProfile:
+      type: object
+      properties:
+        dental: { type: boolean }
+        inpatient: { type: boolean }
+        beds: { type: integer, minimum: 0, maximum: 2000 }
+        delivery: { type: boolean }
+        lab: { type: boolean }
+        surgery: { type: string, enum: [none, minor, major] }
+        hours_24: { type: boolean }
+        on_duty_doctor: { type: boolean }
+        ops_lead: { type: string, maxLength: 120 }
+        waste_mou_until: { type: string, format: date, nullable: true }
+        permit_date: { type: string, format: date, nullable: true }
+        nutritionists: { type: integer, minimum: 0, maximum: 999 }
+        lab_techs: { type: integer, minimum: 0, maximum: 999 }
+        midwives: { type: integer, minimum: 0, maximum: 999 }
+        confirmed: { type: object, additionalProperties: { type: boolean }, description: Requirement ids ticked by the manager (at most 100) }
+    ComplianceDoc:
+      type: object
+      properties:
+        kind: { type: string, enum: [sop, environment, appointment, puskesmas, accreditation] }
+        label: { type: string }
+        has_end: { type: boolean }
+        reference: { type: string, nullable: true }
+        date: { type: string, format: date, nullable: true }
+        until: { type: string, format: date, nullable: true }
+        note: { type: string, nullable: true }
+        file_id: { type: string, format: uuid, nullable: true }
+        state: { type: string, enum: [none, valid, expiring, expired, no_end] }
+        days_left: { type: integer, nullable: true }
+    ComplianceAlert:
+      type: object
+      properties:
+        kind: { type: string }
+        label: { type: string }
+        state: { type: string, enum: [expiring, expired] }
+        until: { type: string, format: date }
+        days_left: { type: integer }
+    CompliancePermitPerson:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        name: { type: string }
+        role: { type: string, enum: [doctor, nurse, pharmacist] }
+        permits:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [str, sip, stra, sipa] }
+              number: { type: string }
+              end: { type: string, format: date, nullable: true }
+              status: { type: string, enum: [valid, expiring, expired, no_date, missing] }
+              days_left: { type: integer, nullable: true }
     MyInvoice:
       type: object
       properties:
