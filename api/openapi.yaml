@@ -9754,6 +9754,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  # pharmacy-paths-end (add new pharmacy paths above this line)
 components:
   securitySchemes:
     bearerAuth:
@@ -13903,3 +13904,4 @@ components:
             above: { type: integer, format: int64 }
         outstanding: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
+    # pharmacy-schemas-end (add new pharmacy schemas above this line)
