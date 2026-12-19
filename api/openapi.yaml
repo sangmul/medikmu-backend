@@ -5416,7 +5416,6 @@ paths:
               properties:
                 note: { type: string, maxLength: 500, description: "Shown to the doctor, e.g. a substitute brand" }
                 force_reason: { type: string, maxLength: 300, description: "Why to go on past a stop-level check" }
-                force_reason: { type: string, maxLength: 300, description: "Why to go on past a stop-level check" }
       responses:
         "200":
           description: Now preparing
