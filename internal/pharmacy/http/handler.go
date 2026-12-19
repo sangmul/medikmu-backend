@@ -13,6 +13,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
+	"github.com/sangmul/medikmu-backend/internal/platform/idempotency"
 )
 
 // Pharmacy is the subset of the service the HTTP layer needs.
@@ -23,16 +24,49 @@ type Pharmacy interface {
 	CreateSupplier(ctx context.Context, who authctx.Principal, in service.SupplierInput) (domain.Supplier, error)
 	UpdateSupplier(ctx context.Context, who authctx.Principal, id string, in service.SupplierInput) (domain.Supplier, error)
 	DeleteSupplier(ctx context.Context, who authctx.Principal, id string) error
+	ListProducts(ctx context.Context, who authctx.Principal, in service.ProductList) (service.ProductPage, error)
+	GetProduct(ctx context.Context, who authctx.Principal, id string) (service.ProductDetail, error)
+	CreateProduct(ctx context.Context, who authctx.Principal, in service.ProductInput) (domain.Product, error)
+	UpdateProduct(ctx context.Context, who authctx.Principal, id string, in service.ProductInput) (domain.Product, error)
+	DeleteProduct(ctx context.Context, who authctx.Principal, id string) error
+	ListBatches(ctx context.Context, who authctx.Principal, in service.BatchList) (service.BatchPage, error)
+	ListQuarantine(ctx context.Context, who authctx.Principal) (service.BatchPage, error)
+	ReceiveStock(ctx context.Context, who authctx.Principal, in service.ReceiveInput) (service.StockChange, error)
+	AdjustBatch(ctx context.Context, who authctx.Principal, id string, counted int, reason, witnessID string) (service.StockChange, error)
+	WriteOffBatch(ctx context.Context, who authctx.Principal, id, reason, witnessID string) (service.StockChange, error)
+	HoldBatch(ctx context.Context, who authctx.Principal, id, reason string) (domain.Batch, error)
+	ReleaseBatch(ctx context.Context, who authctx.Principal, id string) (domain.Batch, error)
+	ListMovements(ctx context.Context, who authctx.Principal, in service.MovementList) (service.MovementPage, error)
+	StockSummary(ctx context.Context, who authctx.Principal) (domain.StockSummary, error)
+	Reorder(ctx context.Context, who authctx.Principal) (domain.Reorder, error)
+	ListOrders(ctx context.Context, who authctx.Principal, in service.POList) (service.POPage, error)
+	GetOrder(ctx context.Context, who authctx.Principal, id string) (domain.PurchaseOrder, error)
+	CreateOrder(ctx context.Context, who authctx.Principal, supplierID string, lines []service.LineIn) (domain.PurchaseOrder, error)
+	UpdateOrderLines(ctx context.Context, who authctx.Principal, id string, lines []service.LineIn) (domain.PurchaseOrder, error)
+	DeleteOrder(ctx context.Context, who authctx.Principal, id string) error
+	SendOrder(ctx context.Context, who authctx.Principal, id string) (service.SentOrder, error)
+	CloseOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.PurchaseOrder, error)
+	DeclineOrder(ctx context.Context, who authctx.Principal, id, text string) (domain.PurchaseOrder, error)
+	RecordReply(ctx context.Context, who authctx.Principal, id string, in service.ReplyIn) (domain.PurchaseOrder, error)
+	CreateRepOrder(ctx context.Context, who authctx.Principal, in service.RepIn) (domain.PurchaseOrder, error)
+	ReviewRepOrder(ctx context.Context, who authctx.Principal, id string) (service.Review, error)
+	ConfirmRepOrder(ctx context.Context, who authctx.Principal, id, pin string) (domain.PurchaseOrder, error)
+	RejectRepOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.PurchaseOrder, error)
+	SetPin(ctx context.Context, who authctx.Principal, pin, current string) error
 }
 
 // Handler serves the endpoints.
 type Handler struct {
 	svc    Pharmacy
 	verify httpx.TokenVerifier
+	idem   idempotency.Store
 }
 
 // Option customises a Handler.
 type Option func(*Handler)
+
+// WithIdempotency stores the Idempotency-Key of the create endpoints (a replay returns the first answer for 24 hours).
+func WithIdempotency(s idempotency.Store) Option { return func(h *Handler) { h.idem = s } }
 
 // New returns a Handler.
 func New(svc Pharmacy, verify httpx.TokenVerifier, opts ...Option) *Handler {
@@ -47,12 +81,46 @@ func New(svc Pharmacy, verify httpx.TokenVerifier, opts ...Option) *Handler {
 func (h *Handler) Mount(mux *http.ServeMux) {
 	auth := httpx.RequireAuth(h.verify)
 	route := func(pattern string, fn http.HandlerFunc) { mux.Handle(pattern, auth(fn)) }
+	idem := func(fn http.HandlerFunc) http.HandlerFunc { return fn }
+	if h.idem != nil {
+		mw := idempotency.Middleware(h.idem)
+		idem = func(fn http.HandlerFunc) http.HandlerFunc { return mw(fn).ServeHTTP }
+	}
 	route("GET /api/v1/pharmacy/settings", h.getSettings)
 	route("PUT /api/v1/pharmacy/settings", h.putSettings)
 	route("GET /api/v1/pharmacy/suppliers", h.listSuppliers)
 	route("POST /api/v1/pharmacy/suppliers", h.createSupplier)
 	route("PUT /api/v1/pharmacy/suppliers/{id}", h.updateSupplier)
 	route("DELETE /api/v1/pharmacy/suppliers/{id}", h.deleteSupplier)
+	route("GET /api/v1/pharmacy/products", h.listProducts)
+	route("POST /api/v1/pharmacy/products", h.createProduct)
+	route("GET /api/v1/pharmacy/products/{id}", h.getProduct)
+	route("PUT /api/v1/pharmacy/products/{id}", h.updateProduct)
+	route("DELETE /api/v1/pharmacy/products/{id}", h.deleteProduct)
+	route("GET /api/v1/pharmacy/batches", h.listBatches)
+	route("GET /api/v1/pharmacy/quarantine", h.listQuarantine)
+	route("POST /api/v1/pharmacy/stock-receipts", idem(h.receiveStock))
+	route("POST /api/v1/pharmacy/batches/{id}/adjust", h.adjustBatch)
+	route("POST /api/v1/pharmacy/batches/{id}/write-off", h.writeOffBatch)
+	route("POST /api/v1/pharmacy/batches/{id}/hold", h.holdBatch)
+	route("POST /api/v1/pharmacy/batches/{id}/release", h.releaseBatch)
+	route("GET /api/v1/pharmacy/movements", h.listMovements)
+	route("GET /api/v1/pharmacy/stock/summary", h.stockSummary)
+	route("GET /api/v1/pharmacy/reorder-suggestions", h.reorderSuggestions)
+	route("GET /api/v1/pharmacy/purchase-orders", h.listOrders)
+	route("POST /api/v1/pharmacy/purchase-orders", idem(h.createOrder))
+	route("GET /api/v1/pharmacy/purchase-orders/{id}", h.getOrder)
+	route("PUT /api/v1/pharmacy/purchase-orders/{id}", h.updateOrder)
+	route("DELETE /api/v1/pharmacy/purchase-orders/{id}", h.deleteOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/send", h.sendOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/close", h.closeOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/reply", h.replyOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/decline", h.declineOrder)
+	route("POST /api/v1/pharmacy/rep-orders", idem(h.createRepOrder))
+	route("GET /api/v1/pharmacy/rep-orders/{id}/review", h.reviewRepOrder)
+	route("POST /api/v1/pharmacy/rep-orders/{id}/confirm", h.confirmRepOrder)
+	route("POST /api/v1/pharmacy/rep-orders/{id}/reject", h.rejectRepOrder)
+	route("PUT /api/v1/pharmacy/pin", h.setPin)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -100,6 +168,9 @@ func intParam(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
 // writeError maps the domain errors to the error envelope.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var ite *domain.InvalidTransitionError
+	var pin *domain.PinInvalidError
+	var locked *domain.PinLockedError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -113,6 +184,62 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusConflict, "supplier_exists", "Pemasok dengan nama itu sudah ada.")
 	case errors.Is(err, domain.ErrSupplierInUse):
 		httpx.Error(w, http.StatusConflict, "supplier_in_use", "Pemasok masih dipakai oleh pesanan, faktur, atau produk.")
+	case errors.Is(err, domain.ErrProductNotFound):
+		httpx.Error(w, http.StatusNotFound, "product_not_found", "Produk tidak ditemukan.")
+	case errors.Is(err, domain.ErrProductExists):
+		httpx.Error(w, http.StatusConflict, "product_exists", "Produk dengan nama dan kekuatan itu sudah ada.")
+	case errors.Is(err, domain.ErrProductInUse):
+		httpx.Error(w, http.StatusConflict, "product_in_use", "Produk sudah dipakai; nonaktifkan saja.")
+	case errors.Is(err, domain.ErrControlledHasStock):
+		httpx.Error(w, http.StatusConflict, "controlled_has_stock", "Status obat terkontrol tidak dapat diubah selama masih ada stok.")
+	case errors.Is(err, domain.ErrBatchNotFound):
+		httpx.Error(w, http.StatusNotFound, "batch_not_found", "Batch tidak ditemukan.")
+	case errors.Is(err, domain.ErrBatchEmpty):
+		httpx.Error(w, http.StatusConflict, "batch_empty", "Batch sudah kosong.")
+	case errors.Is(err, domain.ErrBatchAlreadyHeld):
+		httpx.Error(w, http.StatusConflict, "batch_already_held", "Batch sudah ditahan.")
+	case errors.Is(err, domain.ErrBatchNotHeld):
+		httpx.Error(w, http.StatusConflict, "batch_not_held", "Batch tidak sedang ditahan.")
+	case errors.Is(err, domain.ErrBatchOnHold):
+		httpx.Error(w, http.StatusConflict, "batch_on_hold", "Batch dengan nomor itu sedang ditahan.")
+	case errors.Is(err, domain.ErrBatchExpired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "batch_expired", "Batch sudah kedaluwarsa.")
+	case errors.Is(err, domain.ErrBatchExpiryMismatch):
+		httpx.Error(w, http.StatusConflict, "batch_expiry_mismatch", "Nomor batch sudah ada dengan tanggal kedaluwarsa berbeda.")
+	case errors.Is(err, domain.ErrNoChange):
+		httpx.Error(w, http.StatusConflict, "no_change", "Jumlah hitungan sama dengan stok saat ini.")
+	case errors.Is(err, domain.ErrWitnessRequired):
+		httpx.Error(w, http.StatusConflict, "controlled_witness_required", "Obat terkontrol memerlukan saksi.")
+	case errors.Is(err, domain.ErrInsufficientStock):
+		var se *domain.ShortageError
+		items := []map[string]any{}
+		if errors.As(err, &se) {
+			for _, it := range se.Items {
+				items = append(items, map[string]any{"product_id": it.ProductID, "name": it.Name, "need": it.Need, "have": it.Have})
+			}
+		}
+		httpx.ErrorDetails(w, http.StatusConflict, "insufficient_stock", "Stok tidak cukup.", map[string]any{"shortages": items})
+	case errors.Is(err, domain.ErrPONotFound):
+		httpx.Error(w, http.StatusNotFound, "purchase_order_not_found", "Pesanan tidak ditemukan.")
+	case errors.As(err, &ite):
+		httpx.ErrorDetails(w, http.StatusConflict, "invalid_status_transition", "Status pesanan tidak memungkinkan tindakan ini.", map[string]any{"from": ite.From, "to": ite.To})
+	case errors.Is(err, domain.ErrControlledNotAllowed):
+		httpx.Error(w, http.StatusUnprocessableEntity, "controlled_product_not_allowed", "Obat terkontrol harus dipesan lewat alur pesanan obat terkontrol.")
+	case errors.Is(err, domain.ErrLineProductUnknown):
+		httpx.Error(w, http.StatusUnprocessableEntity, "product_not_found", "Ada baris yang tidak ada di katalog.")
+	case errors.Is(err, domain.ErrWhatsAppMissing):
+		httpx.Error(w, http.StatusUnprocessableEntity, "supplier_whatsapp_missing", "Pemasok belum memiliki nomor WhatsApp.")
+	case errors.Is(err, domain.ErrReplyLineNotOnOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "reply_line_not_on_order", "Ada baris balasan yang tidak ada di pesanan.")
+	case errors.Is(err, domain.ErrReplyExceedsOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "reply_exceeds_order", "Jumlah yang bisa dipenuhi melebihi jumlah pesanan.")
+	case errors.Is(err, domain.ErrPinNotSet):
+		httpx.Error(w, http.StatusForbidden, "pin_not_set", "PIN apoteker belum dibuat.")
+	case errors.As(err, &pin):
+		httpx.ErrorDetails(w, http.StatusForbidden, "pin_invalid", "PIN salah.", map[string]any{"tries_left": pin.TriesLeft})
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", retryAfter(locked.RetryAfter))
+		httpx.Error(w, http.StatusTooManyRequests, "pin_locked", "PIN terkunci karena terlalu banyak percobaan. Coba lagi nanti.")
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):
