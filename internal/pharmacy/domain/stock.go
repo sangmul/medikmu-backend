@@ -17,6 +17,7 @@ var (
 	ErrBatchOnHold         = errors.New("batch on hold")
 	ErrBatchExpired        = errors.New("batch expired")
 	ErrBatchExpiryMismatch = errors.New("batch expiry mismatch")
+	ErrBatchStateMismatch  = errors.New("batch quarantine state mismatch")
 	ErrNoChange            = errors.New("no change")
 	ErrWitnessRequired     = errors.New("controlled witness required")
 )

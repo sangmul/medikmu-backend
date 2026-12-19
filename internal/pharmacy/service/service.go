@@ -33,6 +33,8 @@ type Service struct {
 	audit audit.Recorder
 	now   func() time.Time
 	zone  *time.Location
+	// onInvoicePaid is the hook accounting uses to post a supplier payment.
+	onInvoicePaid func(ctx context.Context, who authctx.Principal, inv domain.Invoice, method, reference string)
 }
 
 // Option customises a Service.
@@ -40,6 +42,11 @@ type Option func(*Service)
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithInvoicePaid sets the hook called after a supplier invoice is paid (accounting posts the payment there).
+func WithInvoicePaid(fn func(ctx context.Context, who authctx.Principal, inv domain.Invoice, method, reference string)) Option {
+	return func(s *Service) { s.onInvoicePaid = fn }
+}
 
 // New builds a Service.
 func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {

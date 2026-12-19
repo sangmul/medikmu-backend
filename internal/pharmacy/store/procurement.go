@@ -475,8 +475,15 @@ func (s *Postgres) ProductGroups(ctx context.Context, facilityID string, product
 	return out, rows.Err()
 }
 
-// SupplierOwed is what the facility owes the supplier on unpaid invoices (the invoices arrive with the goods-receipt issue; 0 until then).
-func (s *Postgres) SupplierOwed(context.Context, string, string) (int64, error) { return 0, nil }
+// SupplierOwed is what the facility owes the supplier on unpaid invoices .
+func (s *Postgres) SupplierOwed(ctx context.Context, facilityID, supplierID string) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(amount), 0)::bigint FROM supplier_invoices WHERE facility_id = $1::uuid AND supplier_id = $2::uuid AND status = 'unpaid'`, facilityID, supplierID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("supplier owed: %w", err)
+	}
+	return n, nil
+}
 
 // OpenOrdersTotal is the total of the supplier's sent and partly received orders.
 func (s *Postgres) OpenOrdersTotal(ctx context.Context, facilityID, supplierID, excludeOrderID string) (int64, error) {

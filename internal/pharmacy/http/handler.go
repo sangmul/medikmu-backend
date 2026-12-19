@@ -53,6 +53,13 @@ type Pharmacy interface {
 	ConfirmRepOrder(ctx context.Context, who authctx.Principal, id, pin string) (domain.PurchaseOrder, error)
 	RejectRepOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.PurchaseOrder, error)
 	SetPin(ctx context.Context, who authctx.Principal, pin, current string) error
+	ReceiveOrder(ctx context.Context, who authctx.Principal, poID string, in domain.ReceiptInput) (service.ReceiptResult, error)
+	ReportProblem(ctx context.Context, who authctx.Principal, poID string, in domain.ProblemInput) (service.ProblemResult, error)
+	ListCredits(ctx context.Context, who authctx.Principal, status, supplierID string, limit int, cursor string) (service.CreditPage, error)
+	ReceiveCredit(ctx context.Context, who authctx.Principal, id string) (domain.Credit, error)
+	ListInvoices(ctx context.Context, who authctx.Principal, status, supplierID, dueBefore string, limit int, cursor string) (service.InvoicePage, error)
+	CreateInvoice(ctx context.Context, who authctx.Principal, in domain.InvoiceInput) (domain.Invoice, error)
+	PayInvoice(ctx context.Context, who authctx.Principal, id, paidOn, method, reference string) (domain.Invoice, error)
 }
 
 // Handler serves the endpoints.
@@ -121,6 +128,13 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/pharmacy/rep-orders/{id}/confirm", h.confirmRepOrder)
 	route("POST /api/v1/pharmacy/rep-orders/{id}/reject", h.rejectRepOrder)
 	route("PUT /api/v1/pharmacy/pin", h.setPin)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/receipts", idem(h.receiveOrder))
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/problems", h.reportProblem)
+	route("GET /api/v1/pharmacy/credit-notes", h.listCredits)
+	route("POST /api/v1/pharmacy/credit-notes/{id}/receive", h.receiveCredit)
+	route("GET /api/v1/pharmacy/supplier-invoices", h.listInvoices)
+	route("POST /api/v1/pharmacy/supplier-invoices", h.createInvoice)
+	route("POST /api/v1/pharmacy/supplier-invoices/{id}/pay", h.payInvoice)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -240,6 +254,36 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &locked):
 		w.Header().Set("Retry-After", retryAfter(locked.RetryAfter))
 		httpx.Error(w, http.StatusTooManyRequests, "pin_locked", "PIN terkunci karena terlalu banyak percobaan. Coba lagi nanti.")
+	case errors.Is(err, domain.ErrReceiptLineNotOnOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "receipt_line_not_on_order", "Ada baris penerimaan yang tidak ada di pesanan.")
+	case errors.Is(err, domain.ErrNothingReceived):
+		httpx.Error(w, http.StatusUnprocessableEntity, "nothing_received", "Belum ada barang yang diterima.")
+	case errors.Is(err, domain.ErrOverReceipt):
+		httpx.Error(w, http.StatusUnprocessableEntity, "over_receipt", "Jumlah diterima melebihi sisa pesanan.")
+	case errors.Is(err, domain.ErrBatchStateMismatch):
+		httpx.Error(w, http.StatusConflict, "batch_state_mismatch", "Batch dengan nomor itu sudah ada dengan status karantina berbeda.")
+	case errors.Is(err, domain.ErrDeliveryNotBooked):
+		httpx.Error(w, http.StatusConflict, "delivery_not_booked", "Catat dulu penerimaan barang sebelum melaporkan masalah.")
+	case errors.Is(err, domain.ErrLineNotOnOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "line_not_on_order", "Produk tidak ada di pesanan.")
+	case errors.Is(err, domain.ErrNothingMissing):
+		httpx.Error(w, http.StatusUnprocessableEntity, "nothing_missing", "Tidak ada jumlah yang kurang.")
+	case errors.Is(err, domain.ErrChoiceRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "choice_required", "Pilih tindakan untuk jumlah yang kurang.")
+	case errors.Is(err, domain.ErrPriceNotHigher):
+		httpx.Error(w, http.StatusUnprocessableEntity, "price_not_higher", "Harga tagihan harus lebih tinggi dari harga pesanan.")
+	case errors.Is(err, domain.ErrBatchRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "batch_required", "Pilih batch dari pesanan ini.")
+	case errors.Is(err, domain.ErrCreditNotFound):
+		httpx.Error(w, http.StatusNotFound, "credit_note_not_found", "Nota kredit tidak ditemukan.")
+	case errors.Is(err, domain.ErrCreditReceived):
+		httpx.Error(w, http.StatusConflict, "credit_already_received", "Nota kredit sudah diterima.")
+	case errors.Is(err, domain.ErrInvoiceNotFound):
+		httpx.Error(w, http.StatusNotFound, "invoice_not_found", "Faktur tidak ditemukan.")
+	case errors.Is(err, domain.ErrInvoiceExists):
+		httpx.Error(w, http.StatusConflict, "invoice_exists", "Nomor faktur itu sudah tercatat untuk pemasok ini.")
+	case errors.Is(err, domain.ErrInvoicePaid):
+		httpx.Error(w, http.StatusConflict, "invoice_already_paid", "Faktur sudah dibayar.")
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):

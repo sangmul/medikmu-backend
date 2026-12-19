@@ -185,53 +185,72 @@ func (s *Postgres) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return nil
 }
 
+// rxOpts is what a delivery against an order adds to a plain receipt.
+type rxOpts struct {
+	poID      string // the order the batch came from
+	hold      string // a delivery problem: the batch is (or must already be) in quarantine
+	fromOrder bool   // quarantine state must match instead of refusing a held batch
+	ref       string // the delivery note
+}
+
+// receiveTx adds stock to a batch (creating it when new) and writes the `receive` movement, inside a transaction.
+func receiveTx(ctx context.Context, tx pgx.Tx, facilityID, userID, today string, in domain.ReceiveInput, o rxOpts) (string, domain.Movement, error) {
+	var one int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM products WHERE facility_id = $1::uuid AND id = $2::uuid`, facilityID, in.ProductID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.Movement{}, domain.ErrProductNotFound
+	} else if err != nil {
+		return "", domain.Movement{}, fmt.Errorf("check product: %w", err)
+	}
+	var id, expiry string
+	var qty int
+	var cost *int64
+	var held bool
+	err := tx.QueryRow(ctx, `SELECT id::text, qty, unit_cost, expiry::text, quarantined_at IS NOT NULL FROM batches
+		WHERE facility_id = $1::uuid AND product_id = $2::uuid AND lower(batch_no) = lower($3) FOR UPDATE`, facilityID, in.ProductID, in.BatchNo).Scan(&id, &qty, &cost, &expiry, &held)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		err = tx.QueryRow(ctx, `INSERT INTO batches (facility_id, product_id, batch_no, expiry, qty, unit_cost, shelf, received_at, po_id, quarantine_reason, quarantined_at, quarantined_by)
+			VALUES ($1::uuid, $2::uuid, $3, $4::date, $5, $6, $7, $8::date, $9::uuid, $10, CASE WHEN $10::text IS NULL THEN NULL ELSE now() END, CASE WHEN $10::text IS NULL THEN NULL ELSE $11::uuid END)
+			RETURNING id::text`,
+			facilityID, in.ProductID, in.BatchNo, in.Expiry, in.Qty, in.UnitCost, nullIfEmpty(in.Shelf), today, nullUUID(o.poID), nullIfEmpty(o.hold), userID).Scan(&id)
+		if err != nil {
+			return "", domain.Movement{}, fmt.Errorf("insert batch: %w", err)
+		}
+	case err != nil:
+		return "", domain.Movement{}, fmt.Errorf("find batch: %w", err)
+	default:
+		if expiry != in.Expiry {
+			return "", domain.Movement{}, domain.ErrBatchExpiryMismatch
+		}
+		if o.fromOrder && held != (o.hold != "") {
+			return "", domain.Movement{}, domain.ErrBatchStateMismatch
+		}
+		if held && !o.fromOrder {
+			return "", domain.Movement{}, domain.ErrBatchOnHold
+		}
+		if _, err := tx.Exec(ctx, `UPDATE batches SET qty = $3, unit_cost = $4, shelf = COALESCE($5, shelf), po_id = COALESCE(po_id, $6::uuid), updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid`,
+			facilityID, id, qty+in.Qty, domain.BlendCost(qty, cost, in.Qty, in.UnitCost), nullIfEmpty(in.Shelf), nullUUID(o.poID)); err != nil {
+			return "", domain.Movement{}, fmt.Errorf("update batch: %w", err)
+		}
+	}
+	mv, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: in.ProductID, batchID: id, batchNo: in.BatchNo, typ: domain.MoveReceive, qty: in.Qty,
+		reason: in.Reason, ref: o.ref, cost: in.UnitCost, witnessID: in.WitnessID})
+	return id, mv, err
+}
+
 // Receive adds stock to a batch (creating it when new) and writes the `receive` movement.
 func (s *Postgres) Receive(ctx context.Context, facilityID, userID, today string, in domain.ReceiveInput) (domain.Batch, domain.Movement, error) {
 	var batch domain.Batch
 	var mv domain.Movement
 	for attempt := 0; ; attempt++ {
 		err := s.inTx(ctx, func(tx pgx.Tx) error {
-			var one int
-			if err := tx.QueryRow(ctx, `SELECT 1 FROM products WHERE facility_id = $1::uuid AND id = $2::uuid`, facilityID, in.ProductID).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrProductNotFound
-			} else if err != nil {
-				return fmt.Errorf("check product: %w", err)
+			id, m, err := receiveTx(ctx, tx, facilityID, userID, today, in, rxOpts{})
+			if err != nil {
+				return err
 			}
-			var id, expiry string
-			var qty int
-			var cost *int64
-			var held bool
-			err := tx.QueryRow(ctx, `SELECT id::text, qty, unit_cost, expiry::text, quarantined_at IS NOT NULL FROM batches
-				WHERE facility_id = $1::uuid AND product_id = $2::uuid AND lower(batch_no) = lower($3) FOR UPDATE`, facilityID, in.ProductID, in.BatchNo).Scan(&id, &qty, &cost, &expiry, &held)
-			switch {
-			case errors.Is(err, pgx.ErrNoRows):
-				err = tx.QueryRow(ctx, `INSERT INTO batches (facility_id, product_id, batch_no, expiry, qty, unit_cost, shelf, received_at)
-					VALUES ($1::uuid, $2::uuid, $3, $4::date, $5, $6, $7, $8::date) RETURNING id::text`,
-					facilityID, in.ProductID, in.BatchNo, in.Expiry, in.Qty, in.UnitCost, nullIfEmpty(in.Shelf), today).Scan(&id)
-				if err != nil {
-					return fmt.Errorf("insert batch: %w", err)
-				}
-			case err != nil:
-				return fmt.Errorf("find batch: %w", err)
-			default:
-				if expiry != in.Expiry {
-					return domain.ErrBatchExpiryMismatch
-				}
-				if held {
-					return domain.ErrBatchOnHold
-				}
-				if _, err := tx.Exec(ctx, `UPDATE batches SET qty = $3, unit_cost = $4, shelf = COALESCE($5, shelf), updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid`,
-					facilityID, id, qty+in.Qty, domain.BlendCost(qty, cost, in.Qty, in.UnitCost), nullIfEmpty(in.Shelf)); err != nil {
-					return fmt.Errorf("update batch: %w", err)
-				}
-			}
-			var err2 error
-			if mv, err2 = insertMovement(ctx, tx, facilityID, userID, newMovement{productID: in.ProductID, batchID: id, batchNo: in.BatchNo, typ: domain.MoveReceive, qty: in.Qty,
-				reason: in.Reason, cost: in.UnitCost, witnessID: in.WitnessID}); err2 != nil {
-				return err2
-			}
-			batch, err2 = getBatch(ctx, tx, facilityID, id, today)
-			return err2
+			mv = m
+			batch, err = getBatch(ctx, tx, facilityID, id, today)
+			return err
 		})
 		if code, _ := pgCode(err); code == "23505" && attempt == 0 { // two receipts of a new batch number raced: the second now finds the row
 			continue
@@ -290,25 +309,32 @@ func (s *Postgres) WriteOff(ctx context.Context, facilityID, userID, batchID, to
 	return batch, mv, err
 }
 
+// holdTx puts a batch in quarantine inside a transaction.
+func holdTx(ctx context.Context, tx pgx.Tx, facilityID, userID, batchID, reason string) error {
+	b, err := lockBatch(ctx, tx, facilityID, batchID)
+	if err != nil {
+		return err
+	}
+	if b.held {
+		return domain.ErrBatchAlreadyHeld
+	}
+	if _, err := tx.Exec(ctx, `UPDATE batches SET quarantine_reason = $3, quarantined_at = now(), quarantined_by = $4::uuid, updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid`,
+		facilityID, batchID, reason, userID); err != nil {
+		return fmt.Errorf("hold batch: %w", err)
+	}
+	_, err = insertMovement(ctx, tx, facilityID, userID, newMovement{productID: b.productID, batchID: b.id, batchNo: b.batchNo, typ: domain.MoveAdjust, qty: 0,
+		reason: "Put on hold: " + reason, cost: b.cost})
+	return err
+}
+
 // Hold puts a batch in quarantine.
 func (s *Postgres) Hold(ctx context.Context, facilityID, userID, batchID, today, reason string) (domain.Batch, error) {
 	var batch domain.Batch
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		b, err := lockBatch(ctx, tx, facilityID, batchID)
-		if err != nil {
+		if err := holdTx(ctx, tx, facilityID, userID, batchID, reason); err != nil {
 			return err
 		}
-		if b.held {
-			return domain.ErrBatchAlreadyHeld
-		}
-		if _, err := tx.Exec(ctx, `UPDATE batches SET quarantine_reason = $3, quarantined_at = now(), quarantined_by = $4::uuid, updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid`,
-			facilityID, batchID, reason, userID); err != nil {
-			return fmt.Errorf("hold batch: %w", err)
-		}
-		if _, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: b.productID, batchID: b.id, batchNo: b.batchNo, typ: domain.MoveAdjust, qty: 0,
-			reason: "Put on hold: " + reason, cost: b.cost}); err != nil {
-			return err
-		}
+		var err error
 		batch, err = getBatch(ctx, tx, facilityID, batchID, today)
 		return err
 	})
