@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
+
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
 )
 
@@ -28,9 +30,20 @@ func (s *Postgres) MatchProducts(ctx context.Context, facilityID, today string, 
 
 // SaveRxChecks stores the snapshot of the checks shown to the pharmacist when verifying.
 func (s *Postgres) SaveRxChecks(ctx context.Context, facilityID, prescriptionID, userID string, snapshot []byte, forced string) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO rx_verification_checks (facility_id, prescription_id, checks, forced_reason, by_user_id) VALUES ($1::uuid, $2::uuid, $3::jsonb, $4, $5::uuid)`,
+	// Under the prescription's row lock the insert must join that transaction: its foreign key would wait for the lock otherwise.
+	if _, err := s.exec(ctx, `INSERT INTO rx_verification_checks (facility_id, prescription_id, checks, forced_reason, by_user_id) VALUES ($1::uuid, $2::uuid, $3::jsonb, $4, $5::uuid)`,
 		facilityID, prescriptionID, snapshot, nullIfEmpty(forced), nullUUID(userID)); err != nil {
 		return fmt.Errorf("save rx checks: %w", err)
 	}
 	return nil
+}
+
+// exec runs a statement on the transaction the context carries, else on the pool.
+func (s *Postgres) exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	if tx, ok := db.TxFrom(ctx); ok {
+		tag, err := tx.Exec(ctx, sql, args...)
+		return tag.RowsAffected(), err
+	}
+	tag, err := s.pool.Exec(ctx, sql, args...)
+	return tag.RowsAffected(), err
 }

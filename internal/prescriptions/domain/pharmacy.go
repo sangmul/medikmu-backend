@@ -147,6 +147,7 @@ type PharmacyRx struct {
 	PatientID            string
 	PrescriberFacilityID string
 	PrescriberID         string
+	VisitID              string // the visit it was written at, when it has one
 }
 
 // PharmacyCounts are the queue tallies.

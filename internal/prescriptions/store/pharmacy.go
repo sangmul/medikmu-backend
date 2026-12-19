@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
 	"github.com/sangmul/medikmu-backend/internal/prescriptions/domain"
 )
 
@@ -98,7 +99,7 @@ const pharmacyCols = `p.id::text, COALESCE(p.number, ''), p.status, pt.full_name
 	p.weight_kg::float8, COALESCE(du.full_name, ''), rf.name, p.sent_at, COALESCE(vu.full_name, ''), p.verified_at, p.ready_at,
 	COALESCE(p.pharmacy_note, ''), COALESCE(p.return_reason, ''), p.collected_at,
 	CASE p.collected_by_kind WHEN 'other' THEN COALESCE(p.collector_name, '') WHEN 'patient_or_guardian' THEN pt.full_name ELSE '' END,
-	p.patient_id::text, p.facility_id::text, p.doctor_user_id::text`
+	p.patient_id::text, p.facility_id::text, p.doctor_user_id::text, COALESCE(p.appointment_id::text, '')`
 
 const pharmacyFrom = `
 	FROM prescriptions p
@@ -112,7 +113,7 @@ func scanPharmacyRx(row pgx.Row) (domain.PharmacyRx, error) {
 	var sent *time.Time
 	err := row.Scan(&r.ID, &r.Number, &r.Status, &r.Patient.FullName, &r.Patient.BirthDate, &r.Patient.Sex, &r.Patient.Allergies, &r.Patient.PaymentType,
 		&r.WeightKg, &r.PrescriberName, &r.PrescriberFacility, &sent, &r.VerifiedByName, &r.VerifiedAt, &r.ReadyAt,
-		&r.PharmacyNote, &r.ReturnReason, &r.CollectedAt, &r.CollectedByName, &r.PatientID, &r.PrescriberFacilityID, &r.PrescriberID)
+		&r.PharmacyNote, &r.ReturnReason, &r.CollectedAt, &r.CollectedByName, &r.PatientID, &r.PrescriberFacilityID, &r.PrescriberID, &r.VisitID)
 	if err != nil {
 		return r, err
 	}
@@ -301,6 +302,7 @@ func (s *Postgres) transitionTx(ctx context.Context, pharmacyID, id string, in d
 		if err != nil {
 			return err
 		}
+		ctx = db.WithTx(ctx, tx)
 		if in.Guard != nil {
 			if err := in.Guard(ctx, view); err != nil {
 				return err
