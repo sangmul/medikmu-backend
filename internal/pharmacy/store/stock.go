@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
 )
 
 // querier is what pgxpool.Pool and pgx.Tx share.
@@ -171,6 +172,9 @@ func lockBatch(ctx context.Context, tx pgx.Tx, facilityID, id string) (lockedBat
 }
 
 func (s *Postgres) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if outer, ok := db.TxFrom(ctx); ok {
+		return fn(outer) // called from inside another module's transaction (a hand-over): its owner commits
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)

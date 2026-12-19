@@ -72,6 +72,8 @@ type clinicalStack struct {
 	// kia is the digital Buku KIA the mother fills in (#35).
 	kia      *kiaservice.Service
 	rxSigner *rxSigner
+	// rxPlanner connects the prescriptions module to the pharmacy's stock (#60): main sets its svc field.
+	rxPlanner *rxPlanner
 	// rxSettings and rxNotices connect the pharmacy hand-off (#24) to the facilities and notifications modules; main sets
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
 	rxSettings *rxSettings
@@ -126,7 +128,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 			return records.CanReadEcgFile(ctx, who, f.AttachedToID)
 		})
 	}
-	signer := &rxSigner{}
+	signer, planner := &rxSigner{}, &rxPlanner{}
 	rxStore := rxstore.New(pool)
 	// The safety engine (#23) reads the same reference data as the formulary endpoints; signing and POST /prescriptions/check
 	// run the same function.
@@ -135,7 +137,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 		rxservice.WithSigner(signer), rxservice.WithWeights(rxWeights{records}),
 		rxservice.WithReference(rxStore), rxservice.WithPatientReader(rxStore), rxservice.WithSafety(rxservice.NewSafety(rxStore, nil)),
 		// The pharmacy hand-off (#24): the directory and the cross-facility queue are the prescriptions store's own queries.
-		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices))
+		rxservice.WithPharmacies(rxStore), rxservice.WithPharmacyStore(rxStore), rxservice.WithSettings(settings), rxservice.WithNotifier(notices), rxservice.WithStockPlanner(planner))
 	rx.svc = prescriptions
 	extras.records, extras.labs = records, labs
 	familySvc := familyservice.New(familystore.New(pool))
@@ -150,7 +152,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	immunization := immservice.New(immstore.New(pool), immunizationPatients{patients}, rec, immservice.WithMembers(immunizationMembers{links, familySvc}))
 	maternal := matservice.New(matstore.New(pool), maternalPatients{patients}, rec, matservice.WithMembers(maternalMembers{links, familySvc}))
 	kia := kiaservice.New(kiastore.New(pool), kiaMembers{links, familySvc}, kiaPregnancies{maternal}, kiaGrants{privacy}, kiaBook{maternal, immunization, growth}, rec)
-	return clinicalStack{kia: kia, maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices, bookingEvents: events}
+	return clinicalStack{kia: kia, maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxPlanner: planner, rxSettings: settings, rxNotices: notices, bookingEvents: events}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.

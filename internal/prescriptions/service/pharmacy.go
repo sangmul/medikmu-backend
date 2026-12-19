@@ -191,6 +191,7 @@ type ActionRequest struct {
 	CollectedBy   string // collect
 	CollectorName string // collect
 	IDChecked     bool   // collect
+	ForceReason   string // verify: the reason to go on past a stop-level check
 }
 
 // pharmacyActor checks the role and the pharmacist_required switch of the caller's pharmacy.
@@ -281,6 +282,18 @@ func (s *Service) act(ctx context.Context, who authctx.Principal, id, to string,
 	}
 	if !uuidRe.MatchString(id) {
 		return domain.PharmacyRx{}, domain.ErrNotFound
+	}
+	switch to {
+	case domain.StatusPreparing:
+		req.ForceReason = strings.TrimSpace(req.ForceReason)
+		if runes(req.ForceReason) > domain.MaxReturnReasonRunes {
+			return domain.PharmacyRx{}, invalid(map[string]string{"force_reason": fmt.Sprintf("must be at most %d characters", domain.MaxReturnReasonRunes)})
+		}
+		if s.safety != nil || s.planner != nil {
+			in.Guard = s.verifyGuard(who, req.ForceReason)
+		}
+	case domain.StatusReadyForPickup:
+		in.Guard = s.readyGuard(who)
 	}
 	if to == domain.StatusCollected && s.dispenser != nil {
 		in.Dispense = func(ctx context.Context, p domain.PharmacyRx) error {
