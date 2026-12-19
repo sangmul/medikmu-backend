@@ -71,6 +71,7 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - **Licence numbers and integrations** (settings module). Licence numbers (STR, SIP, STRA, SIPA) are identifiers, not secrets, but audit rows and
   logs carry ids only, never the numbers. Connecting an app only flips a flag and is audited; storing real SATUSEHAT or BPJS P-Care credentials needs
   a security review first (encrypted at rest, like the two-step secrets). Nothing verifies a licence yet, so `licence_verified` is always `false`.
+- **Compliance permits** (#50) are the same licence numbers as above: `PUT /compliance/permits/{userId}` is admin-only, limited to members of the caller's facility, audited with ids only (`compliance.permit.save`), and clears that person's licence verification when a number changes. The clinic's papers may carry a scanned `permit_document` (facility-owned file, not medical).
 - **Rate limiting is in-memory and per process** (`httpx.Limiter`). Fine for one instance; use Redis before running several.
 - **Audit log is append-only in the database** (trigger rejects UPDATE and DELETE; migration 000009). A superuser or a schema migration can still bypass it, and there is no purge, so retention is unbounded until a policy is set. Streaming the log to write-once storage is still open.
 - **Development runs through a public ngrok URL** ([ADR 0004](adr/0004-dev-via-ngrok.md)): fake data only.
