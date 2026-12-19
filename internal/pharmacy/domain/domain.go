@@ -88,4 +88,5 @@ type Store interface {
 	SupplierStore
 	ProductStore
 	StockStore
+	ProcurementStore
 }

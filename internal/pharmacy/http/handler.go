@@ -38,6 +38,21 @@ type Pharmacy interface {
 	ReleaseBatch(ctx context.Context, who authctx.Principal, id string) (domain.Batch, error)
 	ListMovements(ctx context.Context, who authctx.Principal, in service.MovementList) (service.MovementPage, error)
 	StockSummary(ctx context.Context, who authctx.Principal) (domain.StockSummary, error)
+	Reorder(ctx context.Context, who authctx.Principal) (domain.Reorder, error)
+	ListOrders(ctx context.Context, who authctx.Principal, in service.POList) (service.POPage, error)
+	GetOrder(ctx context.Context, who authctx.Principal, id string) (domain.PurchaseOrder, error)
+	CreateOrder(ctx context.Context, who authctx.Principal, supplierID string, lines []service.LineIn) (domain.PurchaseOrder, error)
+	UpdateOrderLines(ctx context.Context, who authctx.Principal, id string, lines []service.LineIn) (domain.PurchaseOrder, error)
+	DeleteOrder(ctx context.Context, who authctx.Principal, id string) error
+	SendOrder(ctx context.Context, who authctx.Principal, id string) (service.SentOrder, error)
+	CloseOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.PurchaseOrder, error)
+	DeclineOrder(ctx context.Context, who authctx.Principal, id, text string) (domain.PurchaseOrder, error)
+	RecordReply(ctx context.Context, who authctx.Principal, id string, in service.ReplyIn) (domain.PurchaseOrder, error)
+	CreateRepOrder(ctx context.Context, who authctx.Principal, in service.RepIn) (domain.PurchaseOrder, error)
+	ReviewRepOrder(ctx context.Context, who authctx.Principal, id string) (service.Review, error)
+	ConfirmRepOrder(ctx context.Context, who authctx.Principal, id, pin string) (domain.PurchaseOrder, error)
+	RejectRepOrder(ctx context.Context, who authctx.Principal, id, reason string) (domain.PurchaseOrder, error)
+	SetPin(ctx context.Context, who authctx.Principal, pin, current string) error
 }
 
 // Handler serves the endpoints.
@@ -91,6 +106,21 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/pharmacy/batches/{id}/release", h.releaseBatch)
 	route("GET /api/v1/pharmacy/movements", h.listMovements)
 	route("GET /api/v1/pharmacy/stock/summary", h.stockSummary)
+	route("GET /api/v1/pharmacy/reorder-suggestions", h.reorderSuggestions)
+	route("GET /api/v1/pharmacy/purchase-orders", h.listOrders)
+	route("POST /api/v1/pharmacy/purchase-orders", idem(h.createOrder))
+	route("GET /api/v1/pharmacy/purchase-orders/{id}", h.getOrder)
+	route("PUT /api/v1/pharmacy/purchase-orders/{id}", h.updateOrder)
+	route("DELETE /api/v1/pharmacy/purchase-orders/{id}", h.deleteOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/send", h.sendOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/close", h.closeOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/reply", h.replyOrder)
+	route("POST /api/v1/pharmacy/purchase-orders/{id}/decline", h.declineOrder)
+	route("POST /api/v1/pharmacy/rep-orders", idem(h.createRepOrder))
+	route("GET /api/v1/pharmacy/rep-orders/{id}/review", h.reviewRepOrder)
+	route("POST /api/v1/pharmacy/rep-orders/{id}/confirm", h.confirmRepOrder)
+	route("POST /api/v1/pharmacy/rep-orders/{id}/reject", h.rejectRepOrder)
+	route("PUT /api/v1/pharmacy/pin", h.setPin)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -138,6 +168,9 @@ func intParam(w http.ResponseWriter, r *http.Request, name string) (int, bool) {
 // writeError maps the domain errors to the error envelope.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var ite *domain.InvalidTransitionError
+	var pin *domain.PinInvalidError
+	var locked *domain.PinLockedError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -186,6 +219,27 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			}
 		}
 		httpx.ErrorDetails(w, http.StatusConflict, "insufficient_stock", "Stok tidak cukup.", map[string]any{"shortages": items})
+	case errors.Is(err, domain.ErrPONotFound):
+		httpx.Error(w, http.StatusNotFound, "purchase_order_not_found", "Pesanan tidak ditemukan.")
+	case errors.As(err, &ite):
+		httpx.ErrorDetails(w, http.StatusConflict, "invalid_status_transition", "Status pesanan tidak memungkinkan tindakan ini.", map[string]any{"from": ite.From, "to": ite.To})
+	case errors.Is(err, domain.ErrControlledNotAllowed):
+		httpx.Error(w, http.StatusUnprocessableEntity, "controlled_product_not_allowed", "Obat terkontrol harus dipesan lewat alur pesanan obat terkontrol.")
+	case errors.Is(err, domain.ErrLineProductUnknown):
+		httpx.Error(w, http.StatusUnprocessableEntity, "product_not_found", "Ada baris yang tidak ada di katalog.")
+	case errors.Is(err, domain.ErrWhatsAppMissing):
+		httpx.Error(w, http.StatusUnprocessableEntity, "supplier_whatsapp_missing", "Pemasok belum memiliki nomor WhatsApp.")
+	case errors.Is(err, domain.ErrReplyLineNotOnOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "reply_line_not_on_order", "Ada baris balasan yang tidak ada di pesanan.")
+	case errors.Is(err, domain.ErrReplyExceedsOrder):
+		httpx.Error(w, http.StatusUnprocessableEntity, "reply_exceeds_order", "Jumlah yang bisa dipenuhi melebihi jumlah pesanan.")
+	case errors.Is(err, domain.ErrPinNotSet):
+		httpx.Error(w, http.StatusForbidden, "pin_not_set", "PIN apoteker belum dibuat.")
+	case errors.As(err, &pin):
+		httpx.ErrorDetails(w, http.StatusForbidden, "pin_invalid", "PIN salah.", map[string]any{"tries_left": pin.TriesLeft})
+	case errors.As(err, &locked):
+		w.Header().Set("Retry-After", retryAfter(locked.RetryAfter))
+		httpx.Error(w, http.StatusTooManyRequests, "pin_locked", "PIN terkunci karena terlalu banyak percobaan. Coba lagi nanti.")
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):
