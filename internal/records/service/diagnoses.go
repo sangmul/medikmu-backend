@@ -296,3 +296,9 @@ func (s *Service) RemoveDiagnosis(ctx context.Context, who authctx.Principal, id
 	}
 	return s.diagnosisAudit(ctx, who, "diagnosis.remove", d)
 }
+
+// VisitDiagnoses lists the diagnoses of one visit for another module (billing's claim check). It neither authorizes nor audits:
+// the calling module has authorized the caller and audits its own read.
+func (s *Service) VisitDiagnoses(ctx context.Context, facilityID, patientID, visitID string) ([]domain.Diagnosis, error) {
+	return s.store.ListDiagnoses(ctx, facilityID, patientID, domain.DiagnosisFilter{VisitID: visitID, Limit: domain.MaxDiagnosesLimit})
+}

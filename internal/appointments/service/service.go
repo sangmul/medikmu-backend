@@ -841,3 +841,34 @@ func (s *Service) changed(a domain.Appointment) {
 		s.events.BookingUpdated(a.BookedByUserID, a.ID, domain.BookingStatus(a.Status))
 	}
 }
+
+// VisitIDsOn lists the ids of the facility's visits of a local day that are past booked: the ones that should have a bill (billing's
+// "visits without a bill"). Open blocks, cancelled and no-show visits are not included. It neither authorizes nor audits.
+func (s *Service) VisitIDsOn(ctx context.Context, facilityID, date string) ([]string, error) {
+	loc, err := s.location(ctx, facilityID)
+	if err != nil {
+		return nil, err
+	}
+	from, to, fields := parseRange(date, date, domain.MaxRangeDays, loc)
+	if len(fields) > 0 {
+		return nil, &domain.ValidationError{Fields: fields}
+	}
+	var ids []string
+	var cur *domain.Cursor
+	for {
+		rows, err := s.store.List(ctx, facilityID, domain.ListFilter{From: from, To: to,
+			Statuses: []string{domain.StatusWaiting, domain.StatusInRoom, domain.StatusAtLab, domain.StatusBackFromLab, domain.StatusDone},
+			Kinds:    []string{domain.KindInPerson, domain.KindNew}, Cursor: cur, Limit: domain.MaxListLimit})
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range rows {
+			ids = append(ids, a.ID)
+		}
+		if len(rows) < domain.MaxListLimit {
+			return ids, nil
+		}
+		last := rows[len(rows)-1]
+		cur = &domain.Cursor{StartsAt: last.StartsAt, ID: last.ID}
+	}
+}
