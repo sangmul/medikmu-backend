@@ -36,6 +36,9 @@ import (
 	doctorshttp "github.com/sangmul/medikmu-backend/internal/doctors/http"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	doctorsstore "github.com/sangmul/medikmu-backend/internal/doctors/store"
+	documentshttp "github.com/sangmul/medikmu-backend/internal/documents/http"
+	documentsservice "github.com/sangmul/medikmu-backend/internal/documents/service"
+	documentsstore "github.com/sangmul/medikmu-backend/internal/documents/store"
 	facilitiesdomain "github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	facilitieshttp "github.com/sangmul/medikmu-backend/internal/facilities/http"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
@@ -233,6 +236,11 @@ func run() error {
 	}
 	subscriptionSvc := subscriptionservice.New(subscriptionstore.New(pool), subscriptionFacilities{facilitiesSvc}, payGateway, auditor)
 	mounts = append(mounts, subscriptionhttp.New(subscriptionSvc, authSvc.VerifyAccessToken, subscriptionhttp.WithIdempotency(idemStore)).Mount)
+	// Documents (#42): drafts by the team, issued by a doctor with the signing PIN.
+	documentsSvc := documentsservice.New(documentsstore.New(pool), docPatients{patientsSvc}, &docSigner{auth: authSvc, settings: settingsSvc}, auditor,
+		documentsservice.WithVisits(docVisits{appointmentsSvc}), documentsservice.WithFees(docFees{tariffs: tariffSvc, billing: billingSvc}),
+		documentsservice.WithAppointments(docAppointments{appointmentsSvc}))
+	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
 		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))
