@@ -35,14 +35,15 @@ var ErrFileRejected = errors.New("file rejected")
 
 // Service holds the use cases.
 type Service struct {
-	store domain.Store
-	facs  domain.Facilities
-	team  domain.Team
-	creds domain.Credentials
-	files domain.Files
-	audit audit.Recorder
-	now   func() time.Time
-	zone  *time.Location
+	store   domain.Store
+	facs    domain.Facilities
+	team    domain.Team
+	creds   domain.Credentials
+	files   domain.Files
+	quality domain.Incidents
+	audit   audit.Recorder
+	now     func() time.Time
+	zone    *time.Location
 }
 
 // Option customises a Service.
@@ -50,6 +51,9 @@ type Option func(*Service)
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithIncidents adds the incident and waste counters to the summary.
+func WithIncidents(q domain.Incidents) Option { return func(s *Service) { s.quality = q } }
 
 // WithFiles lets a paper carry a scanned document.
 func WithFiles(f domain.Files) Option { return func(s *Service) { s.files = f } }
@@ -561,6 +565,15 @@ func (s *Service) Summary(ctx context.Context, who authctx.Principal) (Summary, 
 		views = append(views, s.personView(m, stored[m.UserID]))
 	}
 	_, out.PermitAlerts = tally(views)
+	if s.quality != nil {
+		var err error
+		if out.OpenIncidents, out.OverdueIncidents, err = s.quality.OpenIncidents(ctx, who.FacilityID); err != nil {
+			return Summary{}, fmt.Errorf("incident counts: %w", err)
+		}
+		if out.WasteOverdue, err = s.quality.OverdueWaste(ctx, who.FacilityID); err != nil {
+			return Summary{}, fmt.Errorf("waste counts: %w", err)
+		}
+	}
 	if kind, err := s.facs.Kind(ctx, who.FacilityID); err != nil {
 		return Summary{}, fmt.Errorf("facility kind: %w", err)
 	} else if kind == kindClinic {

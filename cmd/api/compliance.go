@@ -13,6 +13,7 @@ import (
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	qualitydomain "github.com/sangmul/medikmu-backend/internal/quality/domain"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
 )
@@ -121,4 +122,13 @@ func (p consentPatients) Name(ctx context.Context, facilityID, role, userID, pat
 		return "", err
 	}
 	return pt.FullName, nil
+}
+
+// qualityPatients checks that a patient named in an incident belongs to the facility.
+type qualityPatients struct{ svc *patientsservice.Service }
+
+var _ qualitydomain.Patients = qualityPatients{}
+
+func (p qualityPatients) Exists(ctx context.Context, facilityID, patientID string) (bool, error) {
+	return p.svc.Exists(ctx, facilityID, patientID)
 }
