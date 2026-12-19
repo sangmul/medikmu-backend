@@ -104,6 +104,9 @@ import (
 	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
 	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
+	reportinghttp "github.com/sangmul/medikmu-backend/internal/reporting/http"
+	reportingservice "github.com/sangmul/medikmu-backend/internal/reporting/service"
+	reportingstore "github.com/sangmul/medikmu-backend/internal/reporting/store"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
@@ -293,6 +296,9 @@ func run() error {
 	// Consent (#51): immutable patient consents; other modules ask consentSvc.HasActive.
 	consentSvc := consentservice.New(consentstore.New(pool), consentPatients{patientsSvc}, auditor)
 	mounts = append(mounts, consenthttp.New(consentSvc, authSvc.VerifyAccessToken).Mount)
+	// Compliance reports (#53): NIK readiness, the SATUSEHAT FHIR bundle, the monthly visit report and the standards evidence. Read-only.
+	reportingSvc := reportingservice.New(reportingstore.New(pool), auditor)
+	mounts = append(mounts, reportinghttp.New(reportingSvc, authSvc.VerifyAccessToken).Mount)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
