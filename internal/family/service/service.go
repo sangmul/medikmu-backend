@@ -36,10 +36,30 @@ type Input struct {
 type Service struct {
 	store domain.Store
 	now   func() time.Time
+	// bpjs and bpjsStore are optional: without them a card's status is unknown (null), never an error.
+	bpjs      domain.BPJSClient
+	bpjsStore domain.BPJSStore
 }
 
+// Option customises a Service.
+type Option func(*Service)
+
+// WithBPJS enables the BPJS status cache; client may be nil (no integration configured).
+func WithBPJS(client domain.BPJSClient, store domain.BPJSStore) Option {
+	return func(s *Service) { s.bpjs, s.bpjsStore = client, store }
+}
+
+// WithClock replaces time.Now (tests).
+func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
 // New builds a Service.
-func New(store domain.Store) *Service { return &Service{store: store, now: time.Now} }
+func New(store domain.Store, opts ...Option) *Service {
+	s := &Service{store: store, now: time.Now}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
 
 func (s *Service) List(ctx context.Context, who authctx.Principal) ([]domain.Member, error) {
 	if who.UserID == "" {

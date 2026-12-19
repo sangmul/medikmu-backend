@@ -51,6 +51,9 @@ import (
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
 	maternalhttp "github.com/sangmul/medikmu-backend/internal/maternal/http"
+	medicineshttp "github.com/sangmul/medikmu-backend/internal/medicines/http"
+	medicinesservice "github.com/sangmul/medikmu-backend/internal/medicines/service"
+	medicinesstore "github.com/sangmul/medikmu-backend/internal/medicines/store"
 	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
 	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
@@ -125,7 +128,9 @@ func run() error {
 
 	filesSvc := filesservice.New(filesstore.New(pool), objects, auditor, filesservice.WithTTLs(cfg.FilesUploadTTL, cfg.FilesURLTTL))
 	go sweepFiles(ctx, filesSvc)
-	familySvc := familyservice.New(familystore.New(pool))
+	// BPJS status cache (#38). There is no BPJS client yet (credentials are a partnership with BPJS), so the status stays unknown.
+	familyStore := familystore.New(pool)
+	familySvc := familyservice.New(familyStore, familyservice.WithBPJS(nil, familyStore))
 	pusher, err := newPushSender(cfg)
 	if err != nil {
 		return err
@@ -177,7 +182,9 @@ func run() error {
 	go expireAppointmentRequests(ctx, appointmentsSvc)
 	mounts := []httpx.Mount{
 		httpx.Readyz(pool.Ping),
-		familyhttp.New(familySvc, authSvc.VerifyAccessToken).Mount,
+		familyhttp.New(familySvc, authSvc.VerifyAccessToken, familyhttp.WithBPJSLimiter(httpx.NewHourlyLimiter(3))).Mount,
+		// Patient-facing medicine catalog (#38): reference data, 60 reads a minute per user.
+		medicineshttp.New(medicinesservice.New(medicinesstore.New(pool)), authSvc.VerifyAccessToken, medicineshttp.WithLimiter(httpx.NewLimiter(60, 30))).Mount,
 		facilitieshttp.New(facilitiesSvc, authSvc.VerifyAccessToken).Mount,
 		authhttp.New(authSvc,
 			authhttp.WithRateLimit(authLimiter.Middleware(cfg.TrustProxy)),

@@ -27,6 +27,7 @@ tags:
   - name: kia-book
   - name: chat
   - name: realtime
+  - name: medicines
   - name: me
   - name: patients
   - name: facilities
@@ -894,6 +895,93 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /family-members/{id}/bpjs:
+    get:
+      tags: [family]
+      operationId: getFamilyMemberBpjs
+      summary: The BPJS card and its status
+      description: |
+        Owner only (another account's member: 404 `not_found`). 404 `bpjs_not_set` when the member has no card. The status is the integration's answer, reused for 24 hours; an older one is refreshed when an integration is configured, and if that fails the stale answer (or nothing) is shown. Without an integration, or before the first answer, `active`, `status_text` and `checked_at` are null: this never fails the screen. The card number is never logged. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BpjsCardStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /family-members/{id}/bpjs/check:
+    post:
+      tags: [family]
+      operationId: checkFamilyMemberBpjs
+      summary: Refresh the BPJS status now
+      description: Owner only. Forces a refresh, at most 3 an hour per member (429 `rate_limited`). 404 `bpjs_not_set`. 502 `bpjs_unavailable` when no BPJS integration is configured or it fails.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BpjsCardStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /medicines:
+    get:
+      tags: [medicines]
+      operationId: listMedicines
+      summary: Medicine catalog (patient app)
+      description: |
+        Any signed-in user. Reference data with no personal data, from the same table as `GET /formulary` but only its patient-safe columns: name, form, strength, class and active ingredient. Fields that need a licensed or clinically reviewed source (`brand_examples`, `indications`, `how_to_take`, `warnings`, `pregnancy_category`, `prescription_only`) are empty (`[]` or null) until one is chosen, so the app never shows unreviewed clinical text. `id` is the formulary code. Ordered by name; `q` (2 to 80 characters) matches the name and the active ingredient. 60 reads a minute per user. `Cache-Control: private, max-age=3600`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, schema: { type: string, minLength: 2, maxLength: 80 } }
+        - { name: form, in: query, schema: { type: string, enum: [syrup, tablet, capsule, drops, cream, injection] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/PatientMedicine" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /medicines/{id}:
+    get:
+      tags: [medicines]
+      operationId: getMedicine
+      summary: One medicine (patient app)
+      description: Any signed-in user. The item of the list plus `side_effects`, `interactions` and `storage`, which are empty until a reviewed source exists. 404 `medicine_not_found`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, example: PARACETAMOL_SYR_120 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientMedicine" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /family-members/{id}/nik:
     put:
       tags: [family]
@@ -8440,6 +8528,35 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    BpjsCardStatus:
+      type: object
+      properties:
+        number: { type: string }
+        holder_name: { type: string }
+        service_class: { type: integer, nullable: true, minimum: 1, maximum: 3 }
+        active: { type: boolean, nullable: true }
+        status_text: { type: string, nullable: true, example: Aktif }
+        checked_at: { type: string, format: date-time, nullable: true }
+        source: { type: string, example: bpjs_vclaim }
+    PatientMedicine:
+      type: object
+      properties:
+        id: { type: string, example: PARACETAMOL_SYR_120 }
+        name: { type: string }
+        brand_examples: { type: array, items: { type: string } }
+        form: { type: string }
+        strength: { type: string, nullable: true }
+        class: { type: string }
+        active_ingredient: { type: string }
+        indications: { type: string, nullable: true }
+        how_to_take: { type: string, nullable: true }
+        warnings: { type: array, items: { type: string } }
+        pregnancy_category: { type: string, nullable: true }
+        prescription_only: { type: boolean, nullable: true }
+        source: { type: string, example: Formularium Medikmu }
+        side_effects: { type: array, items: { type: string }, description: Detail only }
+        interactions: { type: array, items: { type: object }, description: Detail only }
+        storage: { type: string, nullable: true, description: Detail only }
     Conversation:
       type: object
       properties:
@@ -9705,7 +9822,7 @@ components:
         number: { type: string, description: 13 digits }
         holder_name: { type: string, maxLength: 120 }
         service_class: { type: integer, minimum: 1, maximum: 3 }
-        active: { type: boolean, nullable: true, readOnly: true, description: Null = not checked (no BPJS integration yet) }
+        active: { type: boolean, nullable: true, readOnly: true, description: "The cached BPJS status (see GET /family-members/{id}/bpjs). Null = not checked, which is always the case until a BPJS integration is configured" }
         checked_at: { type: string, format: date-time, nullable: true, readOnly: true }
     FamilyMemberInput:
       type: object
@@ -9739,7 +9856,7 @@ components:
           nullable: true
           allOf:
             - $ref: "#/components/schemas/FamilyBpjs"
-          description: "`active` and `checked_at` are always null until the BPJS integration exists"
+          description: "`active` and `checked_at` come from the cached BPJS check (at most 24 hours old, never refreshed by this call) and are null when there is none, which is always so until a BPJS integration is configured"
         avatar_file_id: { type: string, format: uuid, nullable: true, description: Always null until member avatars ship; `avatar_tone` is the fallback }
         avatar_url: { type: string, nullable: true }
         patient_links_count: { type: integer, description: Facility patient records linked to this member; 0 until linking exists }
