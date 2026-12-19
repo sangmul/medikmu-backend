@@ -257,7 +257,7 @@ func (s *Service) honor(ctx context.Context, a authctx.Principal, year int) (Hon
 	var haveRate bool
 	var fee, held int64
 	for _, m := range ms {
-		if seen[m.FacilityID] || !(m.Role == domain.RoleDoctor || (m.Role == domain.RoleAdmin && m.Kind == domain.KindSoloDoctor)) {
+		if seen[m.FacilityID] || (m.Role != domain.RoleDoctor && (m.Role != domain.RoleAdmin || m.Kind != domain.KindSoloDoctor)) {
 			continue
 		}
 		seen[m.FacilityID] = true

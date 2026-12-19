@@ -317,7 +317,7 @@ func TestAccessAndIsolation(t *testing.T) {
 	if _, err := s.Get(ctx, doc2, 0); err == nil {
 		t.Error("a worksheet copied to another user must not open")
 	}
-	st.rows[key("u2", 26)], st.rows[key("u1", 25)] = st.rows[key("u2", 26)], st.rows[key("u1", 26)]
+	st.rows[key("u1", 25)] = st.rows[key("u1", 26)]
 	if _, err := s.Get(ctx, doc1, 2025); err == nil {
 		t.Error("a worksheet copied to another year must not open")
 	}

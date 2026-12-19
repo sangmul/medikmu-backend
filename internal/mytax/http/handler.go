@@ -257,7 +257,7 @@ func (h *Handler) worksheet(w http.ResponseWriter, r *http.Request) {
 	private(w)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body) //nolint:gosec // the page is built by the service with every user text HTML-escaped; CSV cells are formula-safe
 }
 
 func (h *Handler) handover(w http.ResponseWriter, r *http.Request) {
