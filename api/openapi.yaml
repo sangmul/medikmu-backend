@@ -30,6 +30,7 @@ tags:
   - name: billing
   - name: documents
   - name: compliance
+  - name: consent
   - name: dashboard
   - name: subscription
   - name: medicines
@@ -9610,6 +9611,188 @@ paths:
                   waste_overdue: { type: integer }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /consent-templates:
+    get:
+      tags: [consent]
+      operationId: listConsentTemplates
+      summary: The wording read out for each consent type
+      description: Any staff role. Server-owned, so the wording can change without a client release. A consent copies the wording at the moment it is given.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type: { $ref: "#/components/schemas/ConsentType" }
+                        label: { type: string }
+                        text: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/consents:
+    post:
+      tags: [consent]
+      operationId: giveConsent
+      summary: Record a consent
+      description: |
+        Admin, doctor, nurse and staff. Rules: `given_by` required; `signature` (the typed full name) at least 3 characters; `witness` required; `procedure` needs `scope`; when `relation` is not `Patient`, `given_by` must differ from the patient's name; `until` (optional) is not before today (Asia/Jakarta). `statement` is copied from the template; a custom `statement` is accepted for `procedure` only. A consent is never edited or deleted. 404 `patient_not_found` (also another facility's patient). Audited as `consent.create` (ids and type only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, given_by, relation, signature, witness]
+              properties:
+                type: { $ref: "#/components/schemas/ConsentType" }
+                scope: { type: string, maxLength: 300 }
+                statement: { type: string, maxLength: 2000 }
+                given_by: { type: string, maxLength: 120 }
+                relation: { type: string, enum: [Patient, Parent, Guardian, Spouse, Other] }
+                signature: { type: string, maxLength: 120 }
+                witness: { type: string, maxLength: 120 }
+                until: { type: string, format: date, nullable: true }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Consent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [consent]
+      operationId: listPatientConsents
+      summary: A patient's consents
+      description: |
+        Admin, doctor, nurse and staff. Newest first. `active_by_type` is the latest active consent id per type (active means not withdrawn and `until` not passed), `null` when there is none. Audited as `consent.read` (patient id and filter).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/ConsentType" } }
+        - { name: active, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Consent" } }
+                  next_cursor: { type: string, nullable: true }
+                  active_by_type: { type: object, additionalProperties: { type: string, format: uuid, nullable: true } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /patients/{patientId}/consents/check:
+    get:
+      tags: [consent]
+      operationId: checkPatientConsent
+      summary: Is there an active consent of a type?
+      description: Any staff role. The consent strip on the patient and record screens. 404 `patient_not_found`. Audited as `consent.check` (patient id, type and the answer).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: patientId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: type, in: query, required: true, schema: { $ref: "#/components/schemas/ConsentType" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type: { $ref: "#/components/schemas/ConsentType" }
+                  active: { type: boolean }
+                  consent_id: { type: string, format: uuid, nullable: true }
+                  until: { type: string, format: date, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /consents:
+    get:
+      tags: [consent]
+      operationId: listConsents
+      summary: The clinic's consent register
+      description: |
+        Admin, doctor, nurse and staff. Newest first. `status`: `active`, `withdrawn` or `expired`. `from` and `to` are Asia/Jakarta dates on the consent date. `q` matches the patient's name. Audited once per call as `consent.read` with the filter (no patient names).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/ConsentType" } }
+        - { name: status, in: query, schema: { type: string, enum: [active, withdrawn, expired] } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/Consent" }
+                        - type: object
+                          properties:
+                            patient_name: { type: string }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /consents/{id}/withdraw:
+    post:
+      tags: [consent]
+      operationId: withdrawConsent
+      summary: Withdraw a consent
+      description: |
+        Admin, doctor, nurse and staff. Adds the withdrawal to the consent; the consent itself stays. `reason` 3 to 300 characters. 404 `consent_not_found` (also another facility's), 409 `already_withdrawn`. Audited as `consent.withdraw`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Consent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -9654,6 +9837,37 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    ConsentType:
+      type: string
+      enum: [treatment, data_sharing, immunization, procedure, telemedicine]
+    Consent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        type: { $ref: "#/components/schemas/ConsentType" }
+        scope: { type: string, nullable: true }
+        given_by: { type: string }
+        relation: { type: string, enum: [Patient, Parent, Guardian, Spouse, Other] }
+        statement: { type: string, description: The wording as it was read out, copied when the consent was given }
+        signature: { type: string }
+        witness: { type: string }
+        date: { type: string, format: date }
+        at: { type: string, format: date-time }
+        until: { type: string, format: date, nullable: true }
+        recorded_by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid }
+            name: { type: string }
+        withdrawn:
+          type: object
+          nullable: true
+          properties:
+            at: { type: string, format: date-time }
+            by: { type: string }
+            reason: { type: string }
+        active: { type: boolean }
     ComplianceProfile:
       type: object
       properties:
