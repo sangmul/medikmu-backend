@@ -50,7 +50,7 @@ func verifyPinHash(encoded, pin string) bool {
 	if err1 != nil || err2 != nil || len(want) == 0 {
 		return false
 	}
-	got := argon2.IDKey([]byte(pin), salt, t, m, p, uint32(len(want)))
+	got := argon2.IDKey([]byte(pin), salt, t, m, p, uint32(min(len(want), 1<<16)) // #nosec G115 -- bounded above)
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 

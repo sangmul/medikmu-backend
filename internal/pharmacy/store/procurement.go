@@ -314,7 +314,7 @@ func (s *Postgres) ReplaceLines(ctx context.Context, facilityID, id string, line
 		if err != nil {
 			return err
 		}
-		if !((kind != domain.KindRep && status == domain.PODraft) || (kind == domain.KindRep && status == domain.POAwaiting)) {
+		if (kind == domain.KindRep || status != domain.PODraft) && (kind != domain.KindRep || status != domain.POAwaiting) {
 			return &domain.InvalidTransitionError{From: status, To: domain.ActEdit}
 		}
 		if err := checkProducts(ctx, tx, facilityID, kind, lines); err != nil {
