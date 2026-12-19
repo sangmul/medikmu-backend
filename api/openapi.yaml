@@ -11067,6 +11067,137 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /pharmacy/products:
+    get:
+      tags: [pharmacy]
+      operationId: listProducts
+      summary: The pharmacy catalogue with live stock figures
+      description: >
+        Admin, pharmacist, staff, finance, doctor, nurse. `sellable_qty` excludes expired and quarantined batches; `total_qty` counts everything on the shelf.
+        `stock_status` is `out` when sellable is 0 or less, `low` when sellable is below `min_stock`, else `ok`. `margin_pct` is null without a cost.
+        Inactive products are hidden unless `active=false`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: group, in: query, schema: { type: string } }
+        - { name: active, in: query, schema: { type: boolean, default: true } }
+        - { name: controlled, in: query, schema: { type: boolean } }
+        - { name: emergency, in: query, schema: { type: boolean } }
+        - { name: rx_only, in: query, schema: { type: boolean } }
+        - { name: stock_status, in: query, schema: { type: string, enum: [out, low, ok] } }
+        - { name: supplier_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Product" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [pharmacy]
+      operationId: createProduct
+      summary: Add a product to the catalogue
+      description: >
+        Admin, pharmacist. `controlled` forces `rx_only` and needs `controlled_kind`. 409 `product_exists` for the same name and strength (case-insensitive);
+        404 `supplier_not_found`. Audited. `medicine_id` is the formulary code of `GET /medicines`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/products/{id}:
+    get:
+      tags: [pharmacy]
+      operationId: getProduct
+      summary: One product with its batches
+      description: Same roles as the list. 404 `product_not_found`. `batches` are the batches with stock on hand, earliest expiry first.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Product" }
+                  - type: object
+                    properties:
+                      batches:
+                        type: array
+                        items: { $ref: "#/components/schemas/Batch" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [pharmacy]
+      operationId: updateProduct
+      summary: Replace a product
+      description: >
+        Admin, pharmacist. Same body as the create plus `active`. 409 `controlled_has_stock` when `controlled` changes while batches are on hand.
+        A price change never touches old sales. Changing `controlled` or `active` is audited with the old and new value.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [pharmacy]
+      operationId: deleteProduct
+      summary: Delete a product
+      description: Admin. 409 `product_in_use` when a batch, movement, sale, order line or medication order refers to it (deactivate instead). Audited.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /pharmacy/batches:
     get:
       tags: [pharmacy]
@@ -15886,6 +16017,76 @@ components:
             above: { type: integer, format: int64 }
         outstanding: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
+    ProductInput:
+      type: object
+      required: [name, group, unit, price]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        strength: { type: string, nullable: true, maxLength: 80 }
+        group: { type: string, maxLength: 60 }
+        unit: { type: string, enum: [bottle, tablet, capsule, strip, sachet, tube, inhaler, vial, box, unit] }
+        price: { type: integer, format: int64, minimum: 0 }
+        min_stock: { type: integer, minimum: 0, default: 0 }
+        rx_only: { type: boolean, default: false }
+        controlled: { type: boolean, default: false }
+        controlled_kind: { type: string, enum: [narcotic, psychotropic], nullable: true }
+        emergency: { type: boolean, default: false }
+        supplier_id: { type: string, format: uuid, nullable: true }
+        medicine_id: { type: string, nullable: true, description: Formulary code of GET /medicines. }
+        active: { type: boolean, default: true, description: Only read on update. }
+    Product:
+      type: object
+      required: [id, name, group, unit, price, active, sellable_qty, total_qty, stock_status]
+      properties:
+        id: { type: string, format: uuid }
+        medicine_id: { type: string, nullable: true }
+        name: { type: string }
+        strength: { type: string, nullable: true }
+        group: { type: string }
+        unit: { type: string }
+        price: { type: integer, format: int64 }
+        min_stock: { type: integer }
+        rx_only: { type: boolean }
+        active: { type: boolean }
+        controlled: { type: boolean }
+        controlled_kind: { type: string, nullable: true }
+        emergency: { type: boolean }
+        supplier_id: { type: string, format: uuid, nullable: true }
+        sellable_qty: { type: integer }
+        total_qty: { type: integer }
+        stock_status: { type: string, enum: [out, low, ok] }
+        nearest_expiry: { type: string, format: date, nullable: true }
+        latest_cost: { type: integer, format: int64, nullable: true }
+        margin_pct: { type: number, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PharmacyPerson:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+    Batch:
+      type: object
+      required: [id, product_id, batch_no, expiry, qty]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        strength: { type: string, nullable: true }
+        batch_no: { type: string }
+        expiry: { type: string, format: date }
+        days_to_expiry: { type: integer }
+        qty: { type: integer }
+        received_at: { type: string, format: date }
+        unit_cost: { type: integer, format: int64, nullable: true }
+        shelf: { type: string, nullable: true }
+        quarantine:
+          type: object
+          nullable: true
+          properties:
+            reason: { type: string }
+            since: { type: string, format: date-time }
+            by: { $ref: "#/components/schemas/PharmacyPerson" }
     ProductInput:
       type: object
       required: [name, group, unit, price]
