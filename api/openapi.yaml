@@ -9711,6 +9711,269 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/rules:
+    get:
+      tags: [accounting]
+      operationId: getTaxRules
+      summary: The tax due-date rules
+      description: |
+        Roles `admin`, `finance`. Always the merged rules, in a fixed order (`pph21_pay`, `pph21_return`, `slips`, `annual`, `ppn`). The server holds no tax knowledge: the due days shown before anyone edits them are placeholders and every rule is `verified: false` until an accountant records its `source`. Monthly rules fall due on `due_day` of the month after the period, yearly rules on `due_day` of `month` of the year after the period (the day is clamped to the month length).
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: The rules, content: { application/json: { schema: { $ref: "#/components/schemas/TaxRules" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [accounting]
+      operationId: updateTaxRules
+      summary: Change tax rules
+      description: |
+        Role `admin`. Sends only what changed, per rule: `due_day` 1..31, `month` 1..12 (only `slips` and `annual`), `source` (at most 200 characters, empty clears it), `registered` (only `ppn`). `verified` is true when `source` is not empty. 422 `unknown_rule`, 422 `invalid_request`. Audited as `accounting.tax.rules.update` (the rule ids only).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              properties:
+                rules:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    properties:
+                      due_day: { type: integer, minimum: 1, maximum: 31 }
+                      month: { type: integer, minimum: 1, maximum: 12 }
+                      source: { type: string, maxLength: 200 }
+                      registered: { type: boolean }
+      responses:
+        "200": { description: The merged rules, content: { application/json: { schema: { $ref: "#/components/schemas/TaxRules" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/withholding:
+    get:
+      tags: [accounting]
+      operationId: getTaxWithholding
+      summary: PPh 21 held back from doctors' fees
+      description: |
+        Roles `admin`, `finance`. `fee` is the doctor's earnings (as in the doctor statement; a month already set aside uses the frozen payout), `held` the tax from the pay rules; `year_*` accumulate from January to the month. Doctors with no fee in the year so far are omitted. `slip` is `sent`, `ready` or `no_tax_id`. Tax IDs come in full only for the `admin` (each such read is audited as `accounting.tax.taxid.read`, with a count and no values); other roles get the last four digits. `missing_tax_id` names the doctors paid this month who have none. With `format=csv` the columns are `Doctor,Tax ID,Fee,Held back,Slip` plus a `Total` row. Never cached.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        "200":
+          description: The withholding
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/TaxWithholding" } }
+            text/csv: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /accounting/tax/doctors/{userId}/tax-id:
+    put:
+      tags: [accounting]
+      operationId: setDoctorTaxId
+      summary: Set a doctor's tax ID
+      description: |
+        Role `admin`; the doctor must belong to the facility (404 `user_not_found`). Dots, dashes and spaces are stripped; 15 or 16 digits (422 `invalid_tax_id`); an empty string removes it. The value is stored encrypted and belongs to the person (MyTax uses the same one); the answer is the only place it is echoed, and it is never cached. 503 `encryption_not_configured` when the server has no `TAX_ENC_KEY`. Audited as `accounting.tax.taxid.update` (no value).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TaxIdInput" } } } }
+      responses:
+        "200": { description: Stored, content: { application/json: { schema: { $ref: "#/components/schemas/TaxId" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /me/tax-id:
+    put:
+      tags: [accounting]
+      operationId: setOwnTaxId
+      summary: Set my own tax ID
+      description: Roles `doctor` and `admin`. Same body, rules and storage as the admin's endpoint for a doctor, for the caller themself.
+      security: [{ bearerAuth: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/TaxIdInput" } } } }
+      responses:
+        "200": { description: Stored, content: { application/json: { schema: { $ref: "#/components/schemas/TaxId" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /accounting/tax/slips:
+    post:
+      tags: [accounting]
+      operationId: sendTaxSlip
+      summary: Mark a doctor's withholding slip as sent
+      description: |
+        Role `admin`. Marks the slip as sent only: the clinic sends the file itself. 422 `no_tax_id` (the doctor has none on file; a different withholding rule may apply, set by the clinic's accountant), 409 `slip_already_sent`, 404 `user_not_found`. Audited as `accounting.tax.slip`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [doctor_id, year]
+              properties:
+                doctor_id: { type: string, format: uuid }
+                year: { type: integer }
+      responses:
+        "201":
+          description: Marked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [doctor_id, year, sent_at, sent_by]
+                properties:
+                  doctor_id: { type: string, format: uuid }
+                  year: { type: integer }
+                  sent_at: { type: string, format: date-time }
+                  sent_by: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/payments:
+    post:
+      tags: [accounting]
+      operationId: payTax
+      summary: Mark the PPh 21 of a month as paid to the tax office
+      description: |
+        Role `admin`. `amount` is computed on the server: the tax held from the doctors already paid for the month (never taken from the client). Once per month (409 `already_paid`), refused in a locked month (409 `month_locked`, by the payment date), 422 `nothing_owed` until a doctor is paid. Posts Dr 2300 Tax payable, Cr 1120 Bank at the payment time (derived into the journal as source `tax`). Doctors paid after the payment are not covered by it: the amount is settled once, as in the issue. Audited as `accounting.tax.payment`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [month]
+              properties:
+                month: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' }
+                reference: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: Paid
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, month, amount, paid_at, paid_by, reference]
+                properties:
+                  id: { type: string, format: uuid }
+                  month: { type: string }
+                  amount: { type: integer, format: int64 }
+                  paid_at: { type: string, format: date-time }
+                  paid_by: { type: string }
+                  reference: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/obligations:
+    get:
+      tags: [accounting]
+      operationId: getTaxObligations
+      summary: The tax center of a month
+      description: |
+        Roles `admin`, `finance`. One row per rule, computed from the rules, withholding, payouts, payments and filings. `status` is `building`, `ready`, `not_started`, `filed`, `paid`, `draft` or `not_registered`. The annual `amount` is the profit so far this year from the journal. `file_checks` are the checks before a return is final: the bank tick of the month-end close, doctors with no tax ID, cost vouchers (ticked with `PUT /accounting/tax/ticks/{key}`; the count is the manual cost entries of the month) and whether every doctor paid this month is set aside.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$' } }
+      responses:
+        "200": { description: The tax center, content: { application/json: { schema: { $ref: "#/components/schemas/TaxObligations" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/filings:
+    post:
+      tags: [accounting]
+      operationId: markTaxFiled
+      summary: Mark a return as filed
+      description: |
+        Role `admin`. Valid keys are `pph21-return:YYYY-MM`, `annual:YYYY`, `ppn:YYYY-MM` and `ppn:YYYY` (422 `invalid_key`). 409 `already_filed`. The server files nothing. Audited as `accounting.tax.filing`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key: { type: string }
+                reference: { type: string, maxLength: 100 }
+      responses:
+        "201":
+          description: Marked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, filed_at, filed_by, reference]
+                properties:
+                  key: { type: string }
+                  filed_at: { type: string, format: date-time }
+                  filed_by: { type: string }
+                  reference: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/filings/{key}:
+    delete:
+      tags: [accounting]
+      operationId: unmarkTaxFiled
+      summary: Unmark a filed return
+      description: Role `admin`. The key is URL-encoded. Unmarking one that is not marked is also 204. 422 `invalid_key`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Unmarked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/tax/ticks/{key}:
+    put:
+      tags: [accounting]
+      operationId: tickTaxCheck
+      summary: Tick a check the books cannot see
+      description: Role `admin`. The only key is `vouchers:YYYY-MM` (422 `invalid_key`).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticked]
+              properties:
+                ticked: { type: boolean }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, ticked]
+                properties:
+                  key: { type: string }
+                  ticked: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /dashboard/stats:
     get:
       tags: [dashboard]
@@ -13330,6 +13593,88 @@ components:
         accrued_by: { type: string }
         paid_at: { type: string, format: date-time, nullable: true }
         paid_by: { type: string, nullable: true }
+    TaxRules:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            type: object
+            required: [id, label, due_day, month, source, registered, verified]
+            properties:
+              id: { type: string, enum: [pph21_pay, pph21_return, slips, annual, ppn] }
+              label: { type: string }
+              due_day: { type: integer }
+              month: { type: integer, nullable: true }
+              source: { type: string, nullable: true }
+              registered: { type: boolean, nullable: true }
+              verified: { type: boolean }
+    TaxWithholding:
+      type: object
+      required: [month, rows, fee, held, slips_sent, missing_tax_id]
+      properties:
+        month: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            required: [doctor_id, name, tax_id, fee, held, year_fee, year_held, slip]
+            properties:
+              doctor_id: { type: string, format: uuid }
+              name: { type: string }
+              tax_id: { type: string, nullable: true, description: "Full for the admin, last four digits otherwise." }
+              fee: { type: integer, format: int64 }
+              held: { type: integer, format: int64 }
+              year_fee: { type: integer, format: int64 }
+              year_held: { type: integer, format: int64 }
+              slip: { type: string, enum: [sent, ready, no_tax_id] }
+        fee: { type: integer, format: int64 }
+        held: { type: integer, format: int64 }
+        slips_sent: { type: integer }
+        missing_tax_id: { type: array, items: { type: string } }
+    TaxIdInput:
+      type: object
+      required: [tax_id]
+      properties:
+        tax_id: { type: string, description: "15 or 16 digits; separators are stripped; empty removes it." }
+    TaxId:
+      type: object
+      required: [user_id, tax_id]
+      properties:
+        user_id: { type: string, format: uuid }
+        tax_id: { type: string, nullable: true }
+    TaxObligations:
+      type: object
+      required: [month, obligations, file_checks]
+      properties:
+        month: { type: string }
+        obligations:
+          type: array
+          items:
+            type: object
+            required: [key, rule_id, title, period, amount, amount_note, due, status, done, verified]
+            properties:
+              key: { type: string }
+              rule_id: { type: string }
+              title: { type: string }
+              period: { type: string }
+              amount: { type: integer, format: int64, nullable: true }
+              amount_note: { type: string, nullable: true }
+              due: { type: string, format: date, nullable: true }
+              status: { type: string, enum: [building, ready, not_started, filed, paid, draft, not_registered] }
+              done: { type: boolean }
+              verified: { type: boolean }
+        file_checks:
+          type: array
+          items:
+            type: object
+            required: [id, title, detail, ok]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              detail: { type: string }
+              ok: { type: boolean }
     DoctorDashboard:
       allOf:
         - { $ref: "#/components/schemas/DashboardBase" }

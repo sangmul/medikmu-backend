@@ -37,6 +37,10 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - Files: signed URLs valid 5 minutes, no public bucket, random object keys, per-purpose type/size limits enforced on declare and re-checked
   (size, type, magic bytes) on complete, upload bound to a SHA-256 and content type, other users' files answer 404, medical downloads are
   audited (IDs only) and fail closed, file names and URLs are not logged, abandoned uploads are swept hourly. See ADR 0006.
+- Doctors' tax IDs (NPWP/NIK, accounting #48): stored per person in `user_tax_ids`, sealed with AES-256-GCM under `TAX_ENC_KEY` (the user
+  id is additional data, so a copied ciphertext opens for nobody else); never stored or logged in clear, never returned in full except to the
+  admin (audited, IDs and counts only), masked to the last four digits for finance. Without the key the endpoints answer 503. Losing the key
+  makes the stored values unreadable: back it up. Tested at service level (sealing, user binding, masking, audit) and against Postgres.
 
 ### Planned (not done yet; do not assume they exist)
 - **Malware scanning of uploads** (the `quarantined` status is only a hook) and image resizing/dimension checks.
