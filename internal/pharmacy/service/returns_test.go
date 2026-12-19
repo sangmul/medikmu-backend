@@ -32,9 +32,10 @@ func TestSaleReturns(t *testing.T) {
 			mut(&in)
 		}
 		p := f.ph
-		if who == "staff" {
+		switch who {
+		case "staff":
 			p = f.st
-		} else if who == "other" {
+		case "other":
 			p = f.other
 		}
 		return f.svc.CreateReturn(ctx, p, sale.ID, in)
