@@ -29,6 +29,7 @@ tags:
   - name: realtime
   - name: billing
   - name: documents
+  - name: dashboard
   - name: subscription
   - name: medicines
   - name: me
@@ -9016,6 +9017,46 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /dashboard/stats:
+    get:
+      tags: [dashboard]
+      operationId: getDashboardStats
+      summary: The numbers of the caller's home screen
+      description: |
+        One call per role; `view` in the answer says which. `doctor` gets `doctor`; `nurse` and `staff` get `queue`; `admin` gets `clinic` (`hospital` for a hospital, `pharmacy` for a pharmacy); `pharmacist` gets `pharmacy`; `finance` is 403 (its dashboard belongs to billing). An admin may pass `view=doctor` (with `doctor_id`, a doctor of the facility) or `view=queue`; any other override is 403 and an unknown view is 422 `invalid_request` with `details.view`. Only today in the facility's time zone is supported: `date` must be today or absent (422 otherwise). Every count is filtered by the caller's facility, and "today" starts at local midnight (WIB, WITA and WIT). Sections whose source does not exist (stock, pharmacy sales, wards, triage, emergency, alerts) are `null`, never an error. The answer is cached for 30 seconds per facility, user and view; it carries an `ETag` and honours `If-None-Match` with 304. Each call writes one `dashboard.read` audit row (the view only). Patient names appear only in the doctor view (`next_patient.patient_name`). Deviations from the first plan: the cache is in memory per instance, not Redis; `lab_results_to_review` counts resulted, not yet reviewed results of orders the doctor placed.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: view, in: query, schema: { type: string, enum: [doctor, queue] } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: One of the five views, by `view`
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/DoctorDashboard" }
+                  - { $ref: "#/components/schemas/QueueDashboard" }
+                  - { $ref: "#/components/schemas/ClinicDashboard" }
+                  - { $ref: "#/components/schemas/PharmacyDashboard" }
+                  - { $ref: "#/components/schemas/HospitalDashboard" }
+                discriminator:
+                  propertyName: view
+                  mapping:
+                    doctor: "#/components/schemas/DoctorDashboard"
+                    queue: "#/components/schemas/QueueDashboard"
+                    clinic: "#/components/schemas/ClinicDashboard"
+                    pharmacy: "#/components/schemas/PharmacyDashboard"
+                    hospital: "#/components/schemas/HospitalDashboard"
+        "304": { description: Not modified }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /ws/tickets:
     post:
       tags: [realtime]
@@ -9348,6 +9389,170 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    DashboardBase:
+      type: object
+      required: [view, date, timezone, generated_at]
+      properties:
+        view: { type: string, enum: [doctor, queue, clinic, pharmacy, hospital] }
+        date: { type: string, format: date }
+        timezone: { type: string, example: Asia/Jakarta }
+        generated_at: { type: string, format: date-time }
+    DoctorDashboard:
+      allOf:
+        - { $ref: "#/components/schemas/DashboardBase" }
+        - type: object
+          properties:
+            patients_today: { type: integer }
+            seen: { type: integer }
+            left: { type: integer }
+            next_patient:
+              type: object
+              nullable: true
+              description: The first visit back from the lab, else the first waiting or booked one by time.
+              properties:
+                visit_id: { type: string, format: uuid }
+                patient_name: { type: string }
+                time: { type: string, example: "10:30" }
+                status: { type: string }
+                minutes_until: { type: integer, minimum: 0 }
+            lab_results_to_review:
+              type: object
+              properties:
+                total: { type: integer }
+                abnormal: { type: integer }
+            notes_to_sign:
+              type: object
+              properties:
+                total: { type: integer }
+                older_than_today: { type: integer }
+            in_room_visit_id: { type: string, format: uuid, nullable: true }
+            week:
+              type: array
+              description: Monday to Saturday of the current week; cancelled, no-show and open blocks are not counted.
+              items:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  count: { type: integer }
+            top_diagnoses_month:
+              type: array
+              items:
+                type: object
+                properties:
+                  code: { type: string, nullable: true }
+                  title: { type: string }
+                  count: { type: integer }
+    QueueDashboard:
+      allOf:
+        - { $ref: "#/components/schemas/DashboardBase" }
+        - type: object
+          properties:
+            still_to_arrive: { type: integer }
+            waiting: { type: integer }
+            at_lab: { type: integer }
+            vitals_needed: { type: integer }
+            seen_today: { type: integer }
+            lab_worklist:
+              type: object
+              description: Zeros for the front desk (`staff`).
+              properties:
+                pending: { type: integer }
+                urgent: { type: integer }
+                patient_waiting: { type: integer }
+    ClinicDashboard:
+      allOf:
+        - { $ref: "#/components/schemas/DashboardBase" }
+        - type: object
+          properties:
+            facility_name: { type: string }
+            visits_today: { type: integer }
+            visits_vs_last_week_pct: { type: integer, nullable: true }
+            waiting_now: { type: integer }
+            avg_wait_minutes: { type: integer, nullable: true }
+            doctors_on_duty:
+              type: object
+              properties:
+                on_duty: { type: integer }
+                scheduled: { type: integer }
+            revenue_today_idr:
+              type: object
+              nullable: true
+              properties:
+                total: { type: integer, format: int64 }
+                cashier: { type: integer, format: int64 }
+                pharmacy: { type: integer, format: int64, nullable: true }
+                vs_last_week_pct: { type: integer, nullable: true }
+            visits_by_hour:
+              type: array
+              items:
+                type: object
+                properties:
+                  hour: { type: integer }
+                  count: { type: integer }
+            peak_hour: { type: integer, nullable: true }
+            waiting_by_service:
+              type: array
+              items:
+                type: object
+                properties:
+                  service: { type: string }
+                  waiting: { type: integer }
+                  load_pct: { type: integer, description: "min(100, round(100 * waiting / max(1, doctors on duty of the specialty * 5)))" }
+            doctors:
+              type: array
+              items:
+                type: object
+                properties:
+                  user_id: { type: string, format: uuid }
+                  full_name: { type: string }
+                  specialty: { type: string }
+                  state: { type: string, enum: [in_room, waiting, break, off_today] }
+                  booked_pct: { type: integer }
+            stock_attention:
+              type: array
+              nullable: true
+              items: { type: object }
+    PharmacyDashboard:
+      allOf:
+        - { $ref: "#/components/schemas/DashboardBase" }
+        - type: object
+          properties:
+            queue:
+              type: object
+              properties:
+                to_verify: { type: integer }
+                preparing: { type: integer }
+                ready_for_pickup: { type: integer }
+                collected_today: { type: integer }
+            sales_today_idr: { type: integer, format: int64, nullable: true }
+            stock_attention:
+              type: array
+              nullable: true
+              items: { type: object }
+    HospitalDashboard:
+      allOf:
+        - { $ref: "#/components/schemas/DashboardBase" }
+        - type: object
+          properties:
+            outpatient:
+              type: object
+              properties:
+                patients: { type: integer }
+                doctors_on_duty: { type: integer }
+                avg_wait_minutes: { type: integer, nullable: true }
+            departments:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  patients: { type: integer }
+                  on_duty: { type: string, nullable: true }
+                  avg_wait_minutes: { type: integer, nullable: true }
+            wards: { type: object, nullable: true }
+            triage: { type: object, nullable: true }
+            emergency: { type: object, nullable: true }
+            alerts: { type: array, nullable: true, items: { type: object } }
     DocumentContent:
       description: |
         The content of the letter, by type. Unknown fields are rejected. sick_leave: `diagnosis`, `show_diagnosis`, `start_date`, `days` (1-30 on issue), `note`. health_cert: `purpose`, `height_cm`, `weight_kg`, `bp` (free strings), `findings`, `conclusion` (healthy, healthy_with_notes, not_fit), `conclusion_note` (required unless healthy), `valid_days` (1-365). referral: `facility`, `unit`, `urgency` (Routine, Urgent, Emergency), `diagnosis`, `summary`, `therapy`, `reason`, `include_labs`. control: `date` (today or later), `time` (HH:MM), `unit`, `reason`, `instructions`, `create_appointment`.

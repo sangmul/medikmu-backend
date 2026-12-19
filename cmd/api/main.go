@@ -30,6 +30,9 @@ import (
 	chathttp "github.com/sangmul/medikmu-backend/internal/chat/http"
 	chatservice "github.com/sangmul/medikmu-backend/internal/chat/service"
 	chatstore "github.com/sangmul/medikmu-backend/internal/chat/store"
+	dashboardhttp "github.com/sangmul/medikmu-backend/internal/dashboard/http"
+	dashboardservice "github.com/sangmul/medikmu-backend/internal/dashboard/service"
+	dashboardstore "github.com/sangmul/medikmu-backend/internal/dashboard/store"
 	directoryhttp "github.com/sangmul/medikmu-backend/internal/directory/http"
 	directoryservice "github.com/sangmul/medikmu-backend/internal/directory/service"
 	directorystore "github.com/sangmul/medikmu-backend/internal/directory/store"
@@ -242,6 +245,9 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
+	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
+	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
 		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))
