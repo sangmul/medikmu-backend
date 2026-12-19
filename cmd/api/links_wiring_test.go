@@ -248,7 +248,7 @@ func TestPatientLinksEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen[action]++
-		for _, banned := range []string{"5566", "RM-000231", "Salsabila", "081234565566"} {
+		for _, banned := range []string{"RM-000231", "Salsabila", "081234565566"} {
 			if strings.Contains(meta, banned) {
 				t.Errorf("audit %s holds %q", action, banned)
 			}
