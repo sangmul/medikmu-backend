@@ -32,6 +32,10 @@ tags:
   - name: dashboard
   - name: subscription
   - name: medicines
+  - name: pharmacy
+    description: >
+      Pharmacy (Phase 5). Money is integer rupiah. Enums are snake_case. "Who did it" comes from the token. Human numbers come from per-facility,
+      per-year counters in the writing transaction. Stock never goes negative and every stock change writes an append-only movement. A foreign id is 404.
   - name: me
   - name: patients
   - name: facilities
@@ -9445,6 +9449,146 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /pharmacy/settings:
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacySettings
+      summary: Pharmacy settings of the facility
+      description: >
+        Admin, pharmacist, staff, finance, doctor, nurse. `pharmacy_mode` is derived: `standalone` for a pharmacy facility, `in_clinic` for a
+        clinic or hospital. A solo doctor has no pharmacy (404 `pharmacy_not_enabled`). Before the first save the defaults are returned and `updated_at` is null.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacySettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [pharmacy]
+      operationId: updatePharmacySettings
+      summary: Change the pharmacy settings
+      description: >
+        Admin. `separate` means the pharmacy takes payment itself; `combined` adds medicines to the visit bill. `pharmacist_required` makes dispensing
+        reject any caller who is not a pharmacist (`pharmacist_required`); it is stored false for a standalone pharmacy. Audited. Fields left out keep their value.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pharmacy_billing: { type: string, enum: [separate, combined] }
+                pharmacist_required: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacySettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/suppliers:
+    get:
+      tags: [pharmacy]
+      operationId: listSuppliers
+      summary: Suppliers (PBF) of the pharmacy
+      description: Admin, pharmacist, finance, staff. Archived suppliers are hidden. `outstanding` is the sum of unpaid supplier invoices.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: verified, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Supplier" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [pharmacy]
+      operationId: createSupplier
+      summary: Add a supplier
+      description: Admin, pharmacist. 409 `supplier_exists` for the same name (case-insensitive) in the facility. Audited.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupplierInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Supplier" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/suppliers/{id}:
+    put:
+      tags: [pharmacy]
+      operationId: updateSupplier
+      summary: Replace a supplier
+      description: Admin, pharmacist. Full replace. 404 `supplier_not_found` (also another facility's), 409 `supplier_exists`. Audited.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupplierInput" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Supplier" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [pharmacy]
+      operationId: deleteSupplier
+      summary: Delete a supplier
+      description: Admin. 409 `supplier_in_use` when purchase orders, invoices or products refer to it. Audited.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -13497,3 +13641,45 @@ components:
         ends_on: { type: string, format: date, nullable: true }
         badge: { type: string, enum: [new, active, as_needed] }
         prescription_id: { type: string, format: uuid }
+    PharmacySettings:
+      type: object
+      required: [facility_id, pharmacy_mode, pharmacy_billing, pharmacist_required, updated_at]
+      properties:
+        facility_id: { type: string, format: uuid }
+        pharmacy_mode: { type: string, enum: [standalone, in_clinic] }
+        pharmacy_billing: { type: string, enum: [separate, combined] }
+        pharmacist_required: { type: boolean }
+        default_markup_pct: { type: number, nullable: true, description: Reserved; always null. }
+        updated_at: { type: string, format: date-time, nullable: true }
+    SupplierInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 120 }
+        whatsapp: { type: string, nullable: true, example: "6281211110002", description: Digits only, international form without +. }
+        contact: { type: string, nullable: true, maxLength: 120 }
+        credit_limit: { type: integer, format: int64, minimum: 0, default: 0 }
+        verified: { type: boolean, default: false }
+        discount:
+          type: object
+          nullable: true
+          properties:
+            pct: { type: number, minimum: 0, maximum: 100 }
+            above: { type: integer, format: int64, minimum: 0, description: Rupiah; the discount applies to orders above it. }
+    Supplier:
+      type: object
+      required: [id, name, whatsapp, contact, credit_limit, verified, discount, outstanding, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        whatsapp: { type: string, nullable: true }
+        contact: { type: string, nullable: true }
+        credit_limit: { type: integer, format: int64 }
+        verified: { type: boolean }
+        discount:
+          type: object
+          properties:
+            pct: { type: number }
+            above: { type: integer, format: int64 }
+        outstanding: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }

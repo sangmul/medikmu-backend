@@ -75,6 +75,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 
 ## Phase 5 — Advanced (post-MVP)
 Pharmacy (inventory, procurement, controlled drugs), inpatient (ward, surgery, discharge), emergency, accounting/tax, compliance (incident, waste, infection, SatuSehat reporting).
+- ☑ Pharmacy foundations (implemented in `internal/pharmacy`, #54, migration 000050): `GET|PUT /pharmacy/settings` and `GET|POST /pharmacy/suppliers`, `PUT|DELETE /pharmacy/suppliers/{id}`. Pharmacy mode is derived from the facility kind (`pharmacy` is standalone, clinic and hospital are in-clinic, a solo doctor gets 404 `pharmacy_not_enabled`); `pharmacist_required` is stored false for a standalone pharmacy and `Service.RequirePharmacist` is the helper the dispensing issues call. Suppliers are unique per facility by lower(name); delete is a hard delete and a row that refers to the supplier (orders, invoices, products use `ON DELETE RESTRICT`) answers 409 `supplier_in_use`; `outstanding` is 0 until the supplier invoices exist (#58). **`GET /medicines`** was already shipped in Phase 3 (#38) over the prescribing formulary and keeps that shape; the pharmacy issue's richer fields (defaults, `controlled_class`) are not added until a reviewed source exists, and `default_markup_pct` is always null. The table is global reference data (no `facility_id`), the one exception to the tenant rule.
 
 ## MVP definition
 Phases 1–3 minus advanced records (ECG, odontogram, sketches). Ship that to the first clinics; add the rest from feedback.
