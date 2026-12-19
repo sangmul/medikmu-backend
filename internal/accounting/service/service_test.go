@@ -24,6 +24,9 @@ type fakeStore struct {
 	facility string
 	months   map[string]*domain.MonthClose
 	posted   map[string]bool
+	rules    *domain.PayRules
+	payouts  []domain.Payout
+	doctors  []domain.Doctor
 }
 
 func newFake(fac string) *fakeStore {

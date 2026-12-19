@@ -42,6 +42,13 @@ type Accounting interface {
 	InventoryValue(ctx context.Context, a authctx.Principal) (service.Value, error)
 	UnpostedStock(ctx context.Context, a authctx.Principal, from, to string) ([]domain.Movement, []domain.Movement, error)
 	PostStock(ctx context.Context, a authctx.Principal, ids []string) (domain.Entry, error)
+	PayRules(ctx context.Context, a authctx.Principal) (domain.PayRules, error)
+	UpdatePayRules(ctx context.Context, a authctx.Principal, in service.PayRulesInput) (domain.PayRules, error)
+	Earnings(ctx context.Context, a authctx.Principal, month, doctor string) (service.EarningsResult, error)
+	Statement(ctx context.Context, a authctx.Principal, month, doctor string) ([]byte, string, error)
+	Accrue(ctx context.Context, a authctx.Principal, doctorID, month string) (domain.Payout, error)
+	PayPayout(ctx context.Context, a authctx.Principal, id, paidOn string) (domain.Payout, error)
+	ListPayouts(ctx context.Context, a authctx.Principal, q service.PayoutsQuery) (service.PayoutsPage, error)
 }
 
 // Handler serves the endpoints.
@@ -82,6 +89,13 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/accounting/inventory-value", h.inventoryValue)
 	route("GET /api/v1/accounting/stock-adjustments/unposted", h.unposted)
 	route("POST /api/v1/accounting/stock-adjustments/post", h.postStock)
+	route("GET /api/v1/accounting/pay-rules", h.payRules)
+	route("PUT /api/v1/accounting/pay-rules", h.updatePayRules)
+	route("GET /api/v1/accounting/doctor-earnings", h.earnings)
+	route("GET /api/v1/accounting/doctor-earnings/statement", h.statement)
+	route("GET /api/v1/accounting/payouts", h.listPayouts)
+	route("POST /api/v1/accounting/payouts", h.createPayout)
+	route("POST /api/v1/accounting/payouts/{id}/pay", h.payPayout)
 }
 
 func principal(r *http.Request) authctx.Principal {
@@ -92,6 +106,7 @@ func principal(r *http.Request) authctx.Principal {
 // fail maps a service error to a response. It returns after writing.
 func fail(w http.ResponseWriter, err error) {
 	var ve *domain.ValidationError
+	var mne *domain.MonthNotEndedError
 	switch {
 	case errors.As(err, &ve):
 		code := "invalid_request"
@@ -132,6 +147,18 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusConflict, "item_already_claimed", "Ada item yang sudah masuk klaim lain.")
 	case errors.Is(err, domain.ErrInvalidTransition):
 		httpx.Error(w, http.StatusConflict, "invalid_transition", "Status klaim tidak dapat diubah ke tahap ini.")
+	case errors.Is(err, domain.ErrUserNotFound):
+		httpx.Error(w, http.StatusNotFound, "user_not_found", "Dokter tidak ditemukan.")
+	case errors.Is(err, domain.ErrPayoutNotFound):
+		httpx.Error(w, http.StatusNotFound, "payout_not_found", "Pembayaran tidak ditemukan.")
+	case errors.Is(err, domain.ErrAlreadyPaid):
+		httpx.Error(w, http.StatusConflict, "already_paid", "Honor ini sudah dibayar.")
+	case errors.Is(err, domain.ErrAlreadySetAside):
+		httpx.Error(w, http.StatusConflict, "already_set_aside", "Bulan ini sudah dicadangkan untuk dokter tersebut.")
+	case errors.Is(err, domain.ErrNothingEarned):
+		httpx.Error(w, http.StatusUnprocessableEntity, "nothing_earned", "Tidak ada honor yang diperoleh bulan ini.")
+	case errors.As(err, &mne):
+		httpx.Error(w, http.StatusConflict, "month_not_ended", "Bulan ini berakhir pada "+mne.Ends+". Cadangkan mulai "+mne.From+", setelah semua biaya masuk.")
 	case errors.Is(err, domain.ErrNotPrepared):
 		httpx.Error(w, http.StatusConflict, "not_prepared", "Seseorang harus menyiapkan penutupan terlebih dahulu.")
 	case errors.Is(err, domain.ErrSamePerson):
@@ -669,4 +696,176 @@ func (h *Handler) postStock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, map[string]any{"entry": toEntry(e), "posted": body.IDs})
+}
+
+func toRules(r domain.PayRules) map[string]any {
+	var at any
+	if r.UpdatedAt != nil {
+		at = r.UpdatedAt.UTC()
+	}
+	bank := r.Bank
+	if bank == nil {
+		bank = map[string]string{}
+	}
+	return map[string]any{"consult_share": float64(r.ConsultBP) / 100, "procedure_share": float64(r.ProcedureBP) / 100, "tax_rate": float64(r.TaxBP) / 100,
+		"payout_day": r.PayoutDay, "bank": bank, "updated_at": at}
+}
+
+func (h *Handler) payRules(w http.ResponseWriter, r *http.Request) {
+	rules, err := h.svc.PayRules(r.Context(), principal(r))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toRules(rules))
+}
+
+func (h *Handler) updatePayRules(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ConsultShare   *float64          `json:"consult_share"`
+		ProcedureShare *float64          `json:"procedure_share"`
+		TaxRate        *float64          `json:"tax_rate"`
+		PayoutDay      *int              `json:"payout_day"`
+		Bank           map[string]string `json:"bank"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	missing := map[string]string{}
+	for k, v := range map[string]bool{"consult_share": body.ConsultShare == nil, "procedure_share": body.ProcedureShare == nil, "tax_rate": body.TaxRate == nil, "payout_day": body.PayoutDay == nil} {
+		if v {
+			missing[k] = "required"
+		}
+	}
+	if len(missing) > 0 {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", missing)
+		return
+	}
+	rules, err := h.svc.UpdatePayRules(r.Context(), principal(r), service.PayRulesInput{ConsultShare: *body.ConsultShare, ProcedureShare: *body.ProcedureShare, TaxRate: *body.TaxRate, PayoutDay: *body.PayoutDay, Bank: body.Bank})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toRules(rules))
+}
+
+func (h *Handler) earnings(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	res, err := h.svc.Earnings(r.Context(), principal(r), q.Get("month"), q.Get("doctor_id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if res.One == nil {
+		rows := make([]map[string]any, len(res.Summary))
+		for i, s := range res.Summary {
+			rows[i] = map[string]any{"doctor_id": s.DoctorID, "doctor_name": s.DoctorName, "earned": s.Earned, "tax": s.Tax, "net": s.Net, "payout_status": s.Status}
+		}
+		httpx.JSON(w, http.StatusOK, map[string]any{"month": res.Month, "data": rows})
+		return
+	}
+	e := res.One
+	visits := make([]map[string]any, len(e.Visits))
+	for i, v := range e.Visits {
+		visits[i] = map[string]any{"bill_id": v.BillID, "number": v.Number, "patient": v.Patient, "date": v.Date, "what": v.What, "consult": v.Consult, "procedure": v.Procedure, "share": v.Share}
+	}
+	var payout any
+	if p := e.Payout; p != nil {
+		var paidAt, paidBy any
+		if p.PaidAt != nil {
+			paidAt, paidBy = p.PaidAt.UTC(), p.PaidBy
+		}
+		payout = map[string]any{"id": p.ID, "accrued_at": p.AccruedAt.UTC(), "accrued_by": p.AccruedBy, "paid_at": paidAt, "paid_by": paidBy}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"doctor_id": e.DoctorID, "doctor_name": e.DoctorName, "month": e.Month,
+		"rules":  map[string]any{"consult_share": float64(e.Rules.ConsultBP) / 100, "procedure_share": float64(e.Rules.ProcedureBP) / 100, "tax_rate": float64(e.Rules.TaxBP) / 100, "payout_day": e.Rules.PayoutDay},
+		"visits": visits, "consult_count": e.ConsultCount, "consult_paid": e.ConsultPaid, "consult_share": e.ConsultShare,
+		"procedure_count": e.ProcedureCount, "procedure_paid": e.ProcedurePaid, "procedure_share": e.ProcedureShare,
+		"earned": e.Earned.Earned, "tax": e.Tax, "net": e.Net, "payout": payout, "payout_date": e.PayoutDate,
+	})
+}
+
+func (h *Handler) statement(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if f := q.Get("format"); f != "" && f != "csv" {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"format": "must be csv"})
+		return
+	}
+	if q.Get("doctor_id") == "" {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"doctor_id": "required"})
+		return
+	}
+	body, name, err := h.svc.Statement(r.Context(), principal(r), q.Get("month"), q.Get("doctor_id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+func toPayout(p domain.Payout) map[string]any {
+	var paidAt, paidBy any
+	if p.PaidAt != nil {
+		paidAt, paidBy = p.PaidAt.UTC(), p.PaidBy
+	}
+	return map[string]any{"id": p.ID, "doctor_id": p.DoctorID, "doctor_name": p.DoctorName, "month": p.Month, "earned": p.Earned, "tax": p.Tax, "net": p.Net,
+		"accrued_at": p.AccruedAt.UTC(), "accrued_by": p.AccruedBy, "paid_at": paidAt, "paid_by": paidBy}
+}
+
+func (h *Handler) createPayout(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DoctorID string `json:"doctor_id"`
+		Month    string `json:"month"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	p, err := h.svc.Accrue(r.Context(), principal(r), body.DoctorID, body.Month)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, toPayout(p))
+}
+
+func (h *Handler) payPayout(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PaidOn string `json:"paid_on"`
+	}
+	if !decode(w, r, &body, false) {
+		return
+	}
+	p, err := h.svc.PayPayout(r.Context(), principal(r), r.PathValue("id"), body.PaidOn)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toPayout(p))
+}
+
+func (h *Handler) listPayouts(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, ok := intParam(w, q.Get("limit"), "limit")
+	if !ok {
+		return
+	}
+	page, err := h.svc.ListPayouts(r.Context(), principal(r), service.PayoutsQuery{Month: q.Get("month"), DoctorID: q.Get("doctor_id"), Status: q.Get("status"), Cursor: q.Get("cursor"), Limit: limit})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	data := make([]map[string]any, len(page.Data))
+	for i, p := range page.Data {
+		data[i] = toPayout(p)
+	}
+	var next *string
+	if page.NextCursor != "" {
+		next = &page.NextCursor
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"data": data, "next_cursor": next})
 }

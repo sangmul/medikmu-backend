@@ -473,3 +473,229 @@ func TestAccountingMonthLockEndToEnd(t *testing.T) {
 		t.Errorf("post without pharmacy: %d %v", code, m)
 	}
 }
+
+func TestDoctorPayEndToEnd(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	au := audit.NewPostgres(pool)
+	billSvc := billingservice.New(billingstore.New(pool), nil, nil, nil, au)
+	svc := accountingservice.New(accountingstore.New(pool), accountingBills{billSvc}, au)
+	principals := map[string]authctx.Principal{}
+	verify := func(token string) (authctx.Principal, error) {
+		if p, ok := principals[token]; ok {
+			return p, nil
+		}
+		return authctx.Principal{}, fmt.Errorf("unknown token")
+	}
+	srv := httpx.NewRouter(config.Config{}, accountingMount(svc, verify))
+	one := func(q string, args ...any) string {
+		var s string
+		if err := pool.QueryRow(ctx, q, args...).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return s
+	}
+	exec := func(q string, args ...any) {
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	mkFac := func(name string) string {
+		return one(`INSERT INTO facilities (name, kind, address, city, timezone, phone) VALUES ($1, 'clinic', 'Jl. A 1', 'Jakarta', 'Asia/Jakarta', '+62217000001') RETURNING id::text`, name)
+	}
+	fac, fac2 := mkFac("Klinik Sehat"), mkFac("Klinik Lain")
+	n := 0
+	person := func(token, f, role string) string {
+		n++
+		id := one(`INSERT INTO users (email, password_hash, full_name) VALUES ($1, 'x', $2) RETURNING id::text`, fmt.Sprintf("p%d@x.test", n), "dr. "+token)
+		exec(`INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, $3)`, id, f, role)
+		principals[token] = authctx.Principal{UserID: id, FacilityID: f, Role: role}
+		return id
+	}
+	person("admin", fac, "admin")
+	person("finance", fac, "finance")
+	person("staff", fac, "staff")
+	d1 := person("anindya", fac, "doctor")
+	d2 := person("budi", fac, "doctor")
+	person("other-admin", fac2, "admin")
+	person("other-doc", fac2, "doctor")
+
+	pat := one(`INSERT INTO patients (facility_id, mrn, full_name, sex, birth_date, phone, payment_type, consent_at)
+		VALUES ($1, 'RM-1', 'Dewi Anggraini', 'F', '1990-01-02', '081200000002', 'private', now()) RETURNING id::text`, fac)
+	slot := 0
+	// A bill paid ten days into the previous month (Asia/Jakarta).
+	const when = `((date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '1 month' + interval '10 days 10 hours') AT TIME ZONE 'Asia/Jakarta')`
+	bill := func(number, doctor string, lines ...[3]any) {
+		slot++
+		visit := one(`INSERT INTO appointments (facility_id, doctor_user_id, patient_id, starts_at, minutes, status, kind, source)
+			VALUES ($1, $2, $3, date_trunc('day', now()) + ($4 || ' minutes')::interval, 15, 'done', 'inperson', 'staff') RETURNING id::text`, fac, doctor, pat, fmt.Sprint(slot*20))
+		id := one(`INSERT INTO bills (facility_id, visit_id, number, patient_id, patient_name, patient_age_label, doctor_id, doctor_name, bill_date, status, paid_at)
+			VALUES ($1, $2, $3, $4, 'Dewi Anggraini', '36 th', $5, 'dr. X', ($6::timestamptz AT TIME ZONE 'Asia/Jakarta')::date, 'paid', $6) RETURNING id::text`, fac, visit, number, pat, doctor, one(`SELECT `+when+`::text`))
+		var due int64
+		for _, l := range lines {
+			exec(`INSERT INTO bill_lines (bill_id, facility_id, kind, label, amount, covered) VALUES ($1, $2, $3, $4, $5, $6)`, id, fac, l[0], l[1], l[2], false)
+			due += int64(l[2].(int))
+		}
+		exec(`INSERT INTO bill_payments (bill_id, facility_id, method, due, received, change_amount, paid_at) VALUES ($1, $2, 'cash', $3, $3, 0, $4::timestamptz)`, id, fac, due, one(`SELECT `+when+`::text`))
+	}
+	bill("BIL-D-1", d1, [3]any{"consultation", "Consultation", 150000}, [3]any{"other", "Injection", 45000})
+	bill("BIL-D-2", d1, [3]any{"consultation", "Consultation", 100000})
+	bill("BIL-D-3", d2, [3]any{"consultation", "Consultation", 200000})
+
+	do := func(method, path, token string, body any) (int, map[string]any, string) {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var m map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &m)
+		return rec.Code, m, rec.Body.String()
+	}
+	errCode := func(m map[string]any) string {
+		e, _ := m["error"].(map[string]any)
+		c, _ := e["code"].(string)
+		return c
+	}
+	prev := one(`SELECT to_char(date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '1 month', 'YYYY-MM')`)
+	cur := one(`SELECT to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM')`)
+
+	// Rules: defaults, then saved; an account number is refused; only the admin writes.
+	if code, m, _ := do("GET", "/api/v1/accounting/pay-rules", "finance", nil); code != 200 || m["consult_share"] != 70.0 || m["updated_at"] != nil {
+		t.Errorf("default rules: %d %v", code, m)
+	}
+	if code, _, _ := do("GET", "/api/v1/accounting/pay-rules", "staff", nil); code != 403 {
+		t.Errorf("staff reads rules: %d", code)
+	}
+	rules := map[string]any{"consult_share": 70, "procedure_share": 100, "tax_rate": 2.5, "payout_day": 5, "bank": map[string]string{d1: "BCA ending 4821"}}
+	if code, _, _ := do("PUT", "/api/v1/accounting/pay-rules", "finance", rules); code != 403 {
+		t.Errorf("finance saves rules: %d", code)
+	}
+	if code, m, _ := do("PUT", "/api/v1/accounting/pay-rules", "admin", map[string]any{"consult_share": 70, "procedure_share": 100, "tax_rate": 2.5, "payout_day": 5, "bank": map[string]string{d1: "BCA 1234567890"}}); code != 422 || errCode(m) != "invalid_request" {
+		t.Errorf("account number: %d %v", code, m)
+	}
+	if code, m, _ := do("PUT", "/api/v1/accounting/pay-rules", "admin", map[string]any{"consult_share": 70}); code != 422 {
+		t.Errorf("missing fields: %d %v", code, m)
+	}
+	if code, m, _ := do("PUT", "/api/v1/accounting/pay-rules", "admin", rules); code != 200 || m["updated_at"] == nil || m["tax_rate"] != 2.5 || m["bank"].(map[string]any)[d1] != "BCA ending 4821" {
+		t.Fatalf("save rules: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", "/api/v1/accounting/pay-rules", "finance", nil); code != 200 || m["payout_day"] != 5.0 {
+		t.Errorf("saved rules: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", "/api/v1/accounting/pay-rules", "other-admin", nil); code != 200 || m["updated_at"] != nil {
+		t.Errorf("another facility keeps its defaults: %d %v", code, m)
+	}
+
+	// Earnings.
+	q := "/api/v1/accounting/doctor-earnings?month=" + prev
+	code, e, _ := do("GET", q+"&doctor_id="+d1, "finance", nil)
+	if code != 200 || e["earned"] != 220000.0 || e["tax"] != 5500.0 || e["net"] != 214500.0 || e["consult_count"] != 2.0 || e["procedure_count"] != 1.0 || len(e["visits"].([]any)) != 2 {
+		t.Fatalf("earnings: %d %v", code, e)
+	}
+	if code, m, _ := do("GET", q, "admin", nil); code != 200 || len(m["data"].([]any)) != 2 {
+		t.Errorf("summary: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", q, "anindya", nil); code != 422 {
+		t.Errorf("a doctor needs doctor_id: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", q+"&doctor_id=me", "anindya", nil); code != 200 || m["earned"] != 220000.0 {
+		t.Errorf("own earnings: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", q+"&doctor_id="+d1, "budi", nil); code != 403 || errCode(m) != "forbidden" {
+		t.Errorf("a colleague's earnings: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", q+"&doctor_id="+d1, "other-admin", nil); code != 404 || errCode(m) != "user_not_found" {
+		t.Errorf("another facility's doctor: %d %v", code, m)
+	}
+	if code, _, _ := do("GET", q+"&doctor_id="+d1, "staff", nil); code != 403 {
+		t.Errorf("staff: %d", code)
+	}
+	code, _, csvBody := do("GET", "/api/v1/accounting/doctor-earnings/statement?month="+prev+"&doctor_id="+d1, "anindya", nil)
+	if code != 200 || !strings.HasPrefix(csvBody, "\ufeffDoctor,dr. anindya") || !strings.Contains(csvBody, "To be paid,,,,,,214500") || !strings.Contains(csvBody, "Dewi Anggraini") {
+		t.Errorf("statement: %d %q", code, csvBody)
+	}
+	if code, _, _ := do("GET", "/api/v1/accounting/doctor-earnings/statement?month="+prev+"&doctor_id="+d1, "budi", nil); code != 403 {
+		t.Errorf("a colleague's statement: %d", code)
+	}
+	var exports int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE facility_id = $1 AND action = 'accounting.statement.export'`, fac).Scan(&exports); err != nil || exports != 1 {
+		t.Errorf("export audit rows %d %v", exports, err)
+	}
+
+	// Set aside, once, only after the month ended; then pay.
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts", "admin", map[string]any{"doctor_id": d1, "month": cur}); code != 409 || errCode(m) != "month_not_ended" {
+		t.Errorf("running month: %d %v", code, m)
+	}
+	if code, _, _ := do("POST", "/api/v1/accounting/payouts", "finance", map[string]any{"doctor_id": d1, "month": prev}); code != 403 {
+		t.Errorf("finance accrues: %d", code)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts", "other-admin", map[string]any{"doctor_id": d1, "month": prev}); code != 404 {
+		t.Errorf("another facility accrues: %d %v", code, m)
+	}
+	code, p, _ := do("POST", "/api/v1/accounting/payouts", "admin", map[string]any{"doctor_id": d1, "month": prev})
+	if code != 201 || p["earned"] != 220000.0 || p["net"] != 214500.0 || p["paid_at"] != nil || p["accrued_by"] != "dr. admin" {
+		t.Fatalf("accrue: %d %v", code, p)
+	}
+	pid := p["id"].(string)
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts", "admin", map[string]any{"doctor_id": d1, "month": prev}); code != 409 || errCode(m) != "already_set_aside" {
+		t.Errorf("accrue twice: %d %v", code, m)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts", "admin", map[string]any{"doctor_id": d2, "month": "2020-01"}); code != 422 || errCode(m) != "nothing_earned" {
+		t.Errorf("nothing earned: %d %v", code, m)
+	}
+	if code, m, _ := do("GET", q+"&doctor_id="+d1, "anindya", nil); code != 200 || m["payout"] == nil {
+		t.Errorf("earnings after accrual: %d %v", code, m)
+	}
+	if code, l, _ := do("GET", "/api/v1/accounting/payouts?status=set_aside", "finance", nil); code != 200 || len(l["data"].([]any)) != 1 {
+		t.Errorf("list: %d %v", code, l)
+	}
+	if code, l, _ := do("GET", "/api/v1/accounting/payouts", "budi", nil); code != 200 || len(l["data"].([]any)) != 0 {
+		t.Errorf("a colleague's payouts stay private: %d %v", code, l)
+	}
+	if code, l, _ := do("GET", "/api/v1/accounting/payouts", "anindya", nil); code != 200 || len(l["data"].([]any)) != 1 {
+		t.Errorf("own payouts: %d %v", code, l)
+	}
+	if code, l, _ := do("GET", "/api/v1/accounting/payouts?doctor_id="+d1, "budi", nil); code != 403 {
+		t.Errorf("another doctor's payouts: %d %v", code, l)
+	}
+	if code, l, _ := do("GET", "/api/v1/accounting/payouts", "other-admin", nil); code != 200 || len(l["data"].([]any)) != 0 {
+		t.Errorf("payout isolation: %d %v", code, l)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts/"+pid+"/pay", "other-admin", nil); code != 404 || errCode(m) != "payout_not_found" {
+		t.Errorf("another facility pays: %d %v", code, m)
+	}
+	if code, _, _ := do("POST", "/api/v1/accounting/payouts/"+pid+"/pay", "finance", nil); code != 403 {
+		t.Errorf("finance pays: %d", code)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts/"+pid+"/pay", "admin", map[string]any{"paid_on": "2999-01-01"}); code != 422 {
+		t.Errorf("future payment: %d %v", code, m)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts/"+pid+"/pay", "admin", nil); code != 200 || m["paid_at"] == nil || m["paid_by"] != "dr. admin" {
+		t.Fatalf("pay: %d %v", code, m)
+	}
+	if code, m, _ := do("POST", "/api/v1/accounting/payouts/"+pid+"/pay", "admin", nil); code != 409 || errCode(m) != "already_paid" {
+		t.Errorf("pay twice: %d %v", code, m)
+	}
+	// The payroll is in the books, and the books still balance: 220000 earned, 5500 tax held, 214500 from the bank.
+	today := one(`SELECT to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')`)
+	from := one(`SELECT to_char(date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '1 month', 'YYYY-MM-DD')`)
+	code, j, _ := do("GET", "/api/v1/accounting/journal?from="+from+"&to="+today+"&source=doctor_pay", "finance", nil)
+	if code != 200 || len(j["data"].([]any)) != 2 || j["totals"].(map[string]any)["debit"] != 440000.0 {
+		t.Errorf("journal: %d %v", code, j)
+	}
+	if code, bs, _ := do("GET", "/api/v1/accounting/reports/balance-sheet", "finance", nil); code != 200 || bs["balanced"] != true {
+		t.Errorf("sheet: %d %v", code, bs)
+	}
+	// Payouts are frozen in the database.
+	if _, err := pool.Exec(ctx, `UPDATE doctor_payouts SET earned = 1, net = 1 - tax WHERE id = $1`, pid); err == nil {
+		t.Error("payout amounts must not change")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM doctor_payouts WHERE id = $1`, pid); err == nil {
+		t.Error("payouts must not be deleted")
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE facility_id = $1 AND action IN ('accounting.payout.accrue', 'accounting.payout.pay', 'accounting.payrules.update')`, fac).Scan(&rows); err != nil || rows != 3 {
+		t.Errorf("audit rows %d %v", rows, err)
+	}
+}
