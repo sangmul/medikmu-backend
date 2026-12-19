@@ -68,6 +68,9 @@ type Config struct {
 	// TOTPEncKey is the 64-hex-character (32 byte) key that encrypts authenticator secrets. Empty in development:
 	// derived from JWT_SECRET. Required in production.
 	TOTPEncKey string
+	// TaxEncKey is the 64-hex-character key that encrypts doctors' tax IDs (NPWP/NIK). Optional: without it tax IDs cannot be
+	// stored or read (the endpoints answer 503 encryption_not_configured).
+	TaxEncKey string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -148,6 +151,7 @@ func Load() (Config, error) {
 	cfg.SMTPUser, cfg.SMTPPass = get("SMTP_USER", ""), get("SMTP_PASS", "")
 	cfg.FCMCredentials = get("FCM_CREDENTIALS_JSON", "")
 	cfg.TOTPEncKey = get("TOTP_ENC_KEY", "")
+	cfg.TaxEncKey = get("TAX_ENC_KEY", "")
 	switch cfg.MailDriver {
 	case "log":
 	case "smtp":
@@ -172,6 +176,11 @@ func Load() (Config, error) {
 	if cfg.TOTPEncKey != "" {
 		if b, err := hex.DecodeString(cfg.TOTPEncKey); err != nil || len(b) != 32 {
 			return Config{}, fmt.Errorf("TOTP_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
+		}
+	}
+	if cfg.TaxEncKey != "" {
+		if b, err := hex.DecodeString(cfg.TaxEncKey); err != nil || len(b) != 32 {
+			return Config{}, fmt.Errorf("TAX_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
 		}
 	}
 	if cfg.Env == "production" && cfg.TOTPEncKey == "" {

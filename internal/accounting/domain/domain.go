@@ -30,6 +30,12 @@ var (
 	ErrAlreadySetAside    = errors.New("month already set aside")
 	ErrMonthNotEnded      = errors.New("month not ended")
 	ErrNothingEarned      = errors.New("nothing earned")
+	ErrSlipAlreadySent    = errors.New("slip already sent")
+	ErrNoTaxID            = errors.New("no tax id")
+	ErrNothingOwed        = errors.New("nothing owed")
+	ErrTaxPaid            = errors.New("tax already paid")
+	ErrAlreadyFiled       = errors.New("already filed")
+	ErrNoEncryptionKey    = errors.New("tax id encryption key not configured")
 )
 
 // ValidationError lists invalid fields. Code overrides the API code (default invalid_request); Status is 0 for 422.
@@ -296,6 +302,7 @@ type Store interface {
 	Pay(ctx context.Context, facilityID, id, by string, at time.Time, check func(Payout) error) (Payout, error)
 	// PayoutsTouching lists payouts accrued or paid in [from, to).
 	PayoutsTouching(ctx context.Context, facilityID string, from, to time.Time) ([]Payout, error)
+	TaxStore
 	// CreateEntry stores an entry (without id) and returns it with its id; ErrAlreadyReversed when e.Reverses is already reversed.
 	CreateEntry(ctx context.Context, facilityID, by string, e Entry) (Entry, error)
 	// ManualEntry returns one stored entry by its uuid part.
@@ -434,3 +441,69 @@ const RoleDoctor = "doctor"
 type MonthNotEndedError struct{ Ends, From string }
 
 func (e *MonthNotEndedError) Error() string { return "month not ended" }
+
+// Tax rule ids.
+const (
+	RulePPh21Pay    = "pph21_pay"
+	RulePPh21Return = "pph21_return"
+	RuleSlips       = "slips"
+	RuleAnnual      = "annual"
+	RulePPN         = "ppn"
+)
+
+// TaxRule is a due-date rule as stored: nil fields fall back to the placeholder defaults. It carries no tax knowledge.
+type TaxRule struct {
+	ID         string
+	DueDay     *int
+	Month      *int
+	Source     string
+	Registered *bool
+}
+
+// TaxPayment is the PPh 21 held back for a month, paid to the tax office.
+type TaxPayment struct {
+	ID, Month, Reference string
+	Amount               int64
+	PaidAt               time.Time
+	PaidByID, PaidBy     string
+}
+
+// TaxFiling marks a return as filed.
+type TaxFiling struct {
+	Key, Reference     string
+	FiledAt            time.Time
+	FiledByID, FiledBy string
+}
+
+// TaxSlip marks a doctor's yearly withholding slip as sent.
+type TaxSlip struct {
+	DoctorID string
+	Year     int
+	SentAt   time.Time
+	SentBy   string
+}
+
+// TaxStore persists the tax center. Doctor tax IDs are user-level (shared with MyTax) and arrive sealed.
+type TaxStore interface {
+	TaxRules(ctx context.Context, facilityID string) ([]TaxRule, error)
+	SaveTaxRule(ctx context.Context, facilityID, by string, r TaxRule) error
+	// TaxIDs returns the sealed tax IDs of the given users (those without one are absent).
+	TaxIDs(ctx context.Context, userIDs []string) (map[string][]byte, error)
+	SetTaxID(ctx context.Context, userID string, sealed []byte) error
+	DeleteTaxID(ctx context.Context, userID string) error
+	// PayoutsOfMonths lists payouts whose month label is in [fromMonth, toMonth].
+	PayoutsOfMonths(ctx context.Context, facilityID, fromMonth, toMonth string) ([]Payout, error)
+	// CreateSlip records the slip once; ErrSlipAlreadySent afterwards.
+	CreateSlip(ctx context.Context, facilityID, by, doctorID string, year int, at time.Time) (TaxSlip, error)
+	SlipsOfYear(ctx context.Context, facilityID string, year int) (map[string]TaxSlip, error)
+	// CreateTaxPayment records the month's payment once; ErrTaxPaid afterwards.
+	CreateTaxPayment(ctx context.Context, facilityID, by string, p TaxPayment) (TaxPayment, error)
+	TaxPaymentOf(ctx context.Context, facilityID, month string) (*TaxPayment, error)
+	TaxPaymentsBetween(ctx context.Context, facilityID string, from, to time.Time) ([]TaxPayment, error)
+	// Filings returns the filings whose key is in keys; ErrAlreadyFiled when CreateFiling meets one.
+	Filings(ctx context.Context, facilityID string, keys []string) (map[string]TaxFiling, error)
+	CreateFiling(ctx context.Context, facilityID, by string, f TaxFiling) (TaxFiling, error)
+	DeleteFiling(ctx context.Context, facilityID, key string) (bool, error)
+	Ticks(ctx context.Context, facilityID string, keys []string) (map[string]bool, error)
+	SetTick(ctx context.Context, facilityID, by, key string, on bool) error
+}

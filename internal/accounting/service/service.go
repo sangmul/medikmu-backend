@@ -17,13 +17,14 @@ import (
 
 // Service is the accounting service.
 type Service struct {
-	store domain.Store
-	bills domain.Bills
-	audit audit.Recorder
-	feeds []domain.Feed
-	locks domain.Locks
-	inv   domain.Inventory
-	now   func() time.Time
+	store  domain.Store
+	bills  domain.Bills
+	audit  audit.Recorder
+	feeds  []domain.Feed
+	locks  domain.Locks
+	inv    domain.Inventory
+	taxKey []byte
+	now    func() time.Time
 }
 
 // Option configures a Service.
@@ -34,6 +35,9 @@ func WithFeeds(f ...domain.Feed) Option { return func(s *Service) { s.feeds = ap
 
 // WithInventory plugs in the pharmacy inventory (stock value, count differences, controlled-drugs book). Without it the facility has none.
 func WithInventory(i domain.Inventory) Option { return func(s *Service) { s.inv = i } }
+
+// WithTaxIDKey sets the 32-byte key that seals doctors' tax IDs. Without it tax IDs cannot be stored or read.
+func WithTaxIDKey(key []byte) Option { return func(s *Service) { s.taxKey = key } }
 
 // WithLocks replaces the month lock (by default the stored month closes decide).
 func WithLocks(l domain.Locks) Option { return func(s *Service) { s.locks = l } }
@@ -165,6 +169,13 @@ func (s *Service) entries(ctx context.Context, facilityID string, from, to time.
 	}
 	for _, p := range payouts {
 		out = append(out, PayoutEntries(p)...)
+	}
+	taxPays, err := s.store.TaxPaymentsBetween(ctx, facilityID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("tax payments: %w", err)
+	}
+	for _, p := range taxPays {
+		out = append(out, TaxPaymentEntry(p))
 	}
 	manual, err := s.store.ManualBetween(ctx, facilityID, from, to)
 	if err != nil {

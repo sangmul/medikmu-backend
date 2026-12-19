@@ -49,6 +49,18 @@ type Accounting interface {
 	Accrue(ctx context.Context, a authctx.Principal, doctorID, month string) (domain.Payout, error)
 	PayPayout(ctx context.Context, a authctx.Principal, id, paidOn string) (domain.Payout, error)
 	ListPayouts(ctx context.Context, a authctx.Principal, q service.PayoutsQuery) (service.PayoutsPage, error)
+	TaxRules(ctx context.Context, a authctx.Principal) ([]service.TaxRuleView, error)
+	UpdateTaxRules(ctx context.Context, a authctx.Principal, changes map[string]service.TaxRuleChange) ([]service.TaxRuleView, error)
+	Withholding(ctx context.Context, a authctx.Principal, month string) (service.Withholding, error)
+	WithholdingCSV(ctx context.Context, a authctx.Principal, month string) ([]byte, string, error)
+	SetDoctorTaxID(ctx context.Context, a authctx.Principal, doctorID, taxID string) (string, error)
+	SetOwnTaxID(ctx context.Context, a authctx.Principal, taxID string) (string, error)
+	SendSlip(ctx context.Context, a authctx.Principal, doctorID string, year int) (domain.TaxSlip, error)
+	PayTax(ctx context.Context, a authctx.Principal, month, reference string) (domain.TaxPayment, error)
+	Obligations(ctx context.Context, a authctx.Principal, month string) (service.Obligations, error)
+	MarkFiled(ctx context.Context, a authctx.Principal, key, reference string) (domain.TaxFiling, error)
+	Unfile(ctx context.Context, a authctx.Principal, key string) error
+	Tick(ctx context.Context, a authctx.Principal, key string, on bool) error
 }
 
 // Handler serves the endpoints.
@@ -96,6 +108,17 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/accounting/payouts", h.listPayouts)
 	route("POST /api/v1/accounting/payouts", h.createPayout)
 	route("POST /api/v1/accounting/payouts/{id}/pay", h.payPayout)
+	route("GET /api/v1/accounting/tax/rules", h.taxRules)
+	route("PUT /api/v1/accounting/tax/rules", h.updateTaxRules)
+	route("GET /api/v1/accounting/tax/withholding", h.withholding)
+	route("PUT /api/v1/accounting/tax/doctors/{userId}/tax-id", h.doctorTaxID)
+	route("PUT /api/v1/me/tax-id", h.ownTaxID)
+	route("POST /api/v1/accounting/tax/slips", h.sendSlip)
+	route("POST /api/v1/accounting/tax/payments", h.payTax)
+	route("GET /api/v1/accounting/tax/obligations", h.obligations)
+	route("POST /api/v1/accounting/tax/filings", h.markFiled)
+	route("DELETE /api/v1/accounting/tax/filings/{key}", h.unfile)
+	route("PUT /api/v1/accounting/tax/ticks/{key}", h.tick)
 }
 
 func principal(r *http.Request) authctx.Principal {
@@ -127,6 +150,12 @@ func fail(w http.ResponseWriter, err error) {
 			msg = "Bulan ini berakhir pada " + ve.Fields["ends"] + ". Penutupan dapat disiapkan mulai " + ve.Fields["from"] + "."
 		case "not_manual_check":
 			msg = "Pemeriksaan ini dihitung otomatis dan tidak dapat dicentang."
+		case "invalid_tax_id":
+			msg = "NPWP/NIK harus terdiri dari 15 atau 16 digit."
+		case "invalid_key":
+			msg = "Kunci kewajiban pajak tidak valid."
+		case "unknown_rule":
+			msg = "Aturan pajak tidak dikenal."
 		case "unvalued_movement":
 			msg = "Ada mutasi stok yang belum punya harga pokok."
 		}
@@ -167,6 +196,18 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusConflict, "already_posted", "Mutasi stok ini sudah dibukukan.")
 	case errors.Is(err, domain.ErrNoPharmacy):
 		httpx.Error(w, http.StatusNotFound, "pharmacy_not_enabled", "Fasilitas ini tidak memiliki stok apotek.")
+	case errors.Is(err, domain.ErrSlipAlreadySent):
+		httpx.Error(w, http.StatusConflict, "slip_already_sent", "Bukti potong tahun ini sudah ditandai terkirim.")
+	case errors.Is(err, domain.ErrNoTaxID):
+		httpx.Error(w, http.StatusUnprocessableEntity, "no_tax_id", "Dokter ini belum memiliki NPWP/NIK. Aturan pemotongan lain bisa berlaku, sesuai penasihat pajak Anda. Bukti potong belum dikirim.")
+	case errors.Is(err, domain.ErrNothingOwed):
+		httpx.Error(w, http.StatusUnprocessableEntity, "nothing_owed", "Belum ada pajak yang harus dibayar. Pajak jatuh tempo setelah honor dokter dibayarkan untuk bulan tersebut.")
+	case errors.Is(err, domain.ErrTaxPaid):
+		httpx.Error(w, http.StatusConflict, "already_paid", "Pajak bulan ini sudah ditandai lunas.")
+	case errors.Is(err, domain.ErrAlreadyFiled):
+		httpx.Error(w, http.StatusConflict, "already_filed", "SPT ini sudah ditandai dilaporkan.")
+	case errors.Is(err, domain.ErrNoEncryptionKey):
+		httpx.Error(w, http.StatusServiceUnavailable, "encryption_not_configured", "Penyimpanan NPWP/NIK belum dikonfigurasi di server.")
 	case errors.Is(err, domain.ErrInvalidCursor):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"cursor": "invalid"})
 	default:
@@ -869,4 +910,236 @@ func (h *Handler) listPayouts(w http.ResponseWriter, r *http.Request) {
 		next = &page.NextCursor
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"data": data, "next_cursor": next})
+}
+
+func toRuleView(r service.TaxRuleView) map[string]any {
+	return map[string]any{"id": r.ID, "label": r.Label, "due_day": r.DueDay, "month": r.Month, "source": r.Source, "registered": r.Registered, "verified": r.Verified}
+}
+
+func rulesJSON(in []service.TaxRuleView) map[string]any {
+	out := make([]map[string]any, 0, len(in))
+	for _, r := range in {
+		out = append(out, toRuleView(r))
+	}
+	return map[string]any{"rules": out}
+}
+
+func (h *Handler) taxRules(w http.ResponseWriter, r *http.Request) {
+	rules, err := h.svc.TaxRules(r.Context(), principal(r))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, rulesJSON(rules))
+}
+
+func (h *Handler) updateTaxRules(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Rules map[string]struct {
+			DueDay     *int    `json:"due_day"`
+			Month      *int    `json:"month"`
+			Source     *string `json:"source"`
+			Registered *bool   `json:"registered"`
+		} `json:"rules"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	changes := map[string]service.TaxRuleChange{}
+	for id, c := range body.Rules {
+		changes[id] = service.TaxRuleChange{DueDay: c.DueDay, Month: c.Month, Source: c.Source, Registered: c.Registered}
+	}
+	rules, err := h.svc.UpdateTaxRules(r.Context(), principal(r), changes)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, rulesJSON(rules))
+}
+
+func (h *Handler) withholding(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	switch q.Get("format") {
+	case "", "json":
+	case "csv":
+		body, name, err := h.svc.WithholdingCSV(r.Context(), principal(r), q.Get("month"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
+		return
+	default:
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"format": "must be json or csv"})
+		return
+	}
+	v, err := h.svc.Withholding(r.Context(), principal(r), q.Get("month"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rows := make([]map[string]any, 0, len(v.Rows))
+	for _, x := range v.Rows {
+		var id *string
+		if x.TaxID != "" {
+			t := x.TaxID
+			id = &t
+		}
+		rows = append(rows, map[string]any{"doctor_id": x.DoctorID, "name": x.Name, "tax_id": id, "fee": x.Fee, "held": x.Held, "year_fee": x.YearFee, "year_held": x.YearHeld, "slip": x.Slip})
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	httpx.JSON(w, http.StatusOK, map[string]any{"month": v.Month, "rows": rows, "fee": v.Fee, "held": v.Held, "slips_sent": v.SlipsSent, "missing_tax_id": v.MissingTaxID})
+}
+
+func taxIDBody(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		TaxID *string `json:"tax_id"`
+	}
+	if !decode(w, r, &body, true) {
+		return "", false
+	}
+	if body.TaxID == nil {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"tax_id": "required"})
+		return "", false
+	}
+	return *body.TaxID, true
+}
+
+func taxIDJSON(userID, v string) map[string]any {
+	var t *string
+	if v != "" {
+		t = &v
+	}
+	return map[string]any{"user_id": userID, "tax_id": t}
+}
+
+func (h *Handler) doctorTaxID(w http.ResponseWriter, r *http.Request) {
+	raw, ok := taxIDBody(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("userId")
+	v, err := h.svc.SetDoctorTaxID(r.Context(), principal(r), id, raw)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, taxIDJSON(id, v))
+}
+
+func (h *Handler) ownTaxID(w http.ResponseWriter, r *http.Request) {
+	raw, ok := taxIDBody(w, r)
+	if !ok {
+		return
+	}
+	a := principal(r)
+	v, err := h.svc.SetOwnTaxID(r.Context(), a, raw)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, taxIDJSON(a.UserID, v))
+}
+
+func (h *Handler) sendSlip(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DoctorID string `json:"doctor_id"`
+		Year     int    `json:"year"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	sl, err := h.svc.SendSlip(r.Context(), principal(r), body.DoctorID, body.Year)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"doctor_id": sl.DoctorID, "year": sl.Year, "sent_at": sl.SentAt.UTC().Format(time.RFC3339), "sent_by": sl.SentBy})
+}
+
+func (h *Handler) payTax(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Month     string `json:"month"`
+		Reference string `json:"reference"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	p, err := h.svc.PayTax(r.Context(), principal(r), body.Month, body.Reference)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"id": p.ID, "month": p.Month, "amount": p.Amount, "paid_at": p.PaidAt.UTC().Format(time.RFC3339), "paid_by": p.PaidBy, "reference": p.Reference})
+}
+
+func (h *Handler) obligations(w http.ResponseWriter, r *http.Request) {
+	v, err := h.svc.Obligations(r.Context(), principal(r), r.URL.Query().Get("month"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	obs := make([]map[string]any, 0, len(v.Obligations))
+	for _, o := range v.Obligations {
+		var note *string
+		if o.AmountNote != "" {
+			n := o.AmountNote
+			note = &n
+		}
+		obs = append(obs, map[string]any{"key": o.Key, "rule_id": o.RuleID, "title": o.Title, "period": o.Period, "amount": o.Amount, "amount_note": note, "due": o.Due, "status": o.Status, "done": o.Done, "verified": o.Verified})
+	}
+	checks := make([]map[string]any, 0, len(v.FileChecks))
+	for _, c := range v.FileChecks {
+		checks = append(checks, map[string]any{"id": c.ID, "title": c.Title, "detail": c.Detail, "ok": c.OK})
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"month": v.Month, "obligations": obs, "file_checks": checks})
+}
+
+func (h *Handler) markFiled(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Key       string `json:"key"`
+		Reference string `json:"reference"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	f, err := h.svc.MarkFiled(r.Context(), principal(r), body.Key, body.Reference)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"key": f.Key, "filed_at": f.FiledAt.UTC().Format(time.RFC3339), "filed_by": f.FiledBy, "reference": f.Reference})
+}
+
+func (h *Handler) unfile(w http.ResponseWriter, r *http.Request) {
+	if err := h.svc.Unfile(r.Context(), principal(r), r.PathValue("key")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) tick(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Ticked *bool `json:"ticked"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	if body.Ticked == nil {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"ticked": "required"})
+		return
+	}
+	key := r.PathValue("key")
+	if err := h.svc.Tick(r.Context(), principal(r), key, *body.Ticked); err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"key": key, "ticked": *body.Ticked})
 }

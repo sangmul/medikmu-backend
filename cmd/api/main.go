@@ -287,7 +287,11 @@ func run() error {
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken, pharmacyhttp.WithIdempotency(idemStore)).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
-	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
+	taxKey, err := taxEncKey(cfg)
+	if err != nil {
+		return err
+	}
+	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor, accountingservice.WithTaxIDKey(taxKey))
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
 	// Quality (#52): incident reports, hand hygiene rounds and the medical waste log. The compliance summary counts from it.
 	qualitySvc := qualityservice.New(qualitystore.New(pool), qualityPatients{patientsSvc}, auditor)
@@ -580,6 +584,18 @@ func totpEncKey(cfg config.Config) ([]byte, error) {
 	k, err := hex.DecodeString(cfg.TOTPEncKey)
 	if err != nil {
 		return nil, fmt.Errorf("TOTP_ENC_KEY: %w", err)
+	}
+	return k, nil
+}
+
+// taxEncKey returns the key that encrypts doctors' tax IDs, nil when TAX_ENC_KEY is not set.
+func taxEncKey(cfg config.Config) ([]byte, error) {
+	if cfg.TaxEncKey == "" {
+		return nil, nil
+	}
+	k, err := hex.DecodeString(cfg.TaxEncKey)
+	if err != nil {
+		return nil, fmt.Errorf("TAX_ENC_KEY: %w", err)
 	}
 	return k, nil
 }

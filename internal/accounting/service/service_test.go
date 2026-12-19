@@ -27,6 +27,7 @@ type fakeStore struct {
 	rules    *domain.PayRules
 	payouts  []domain.Payout
 	doctors  []domain.Doctor
+	fakeTax
 }
 
 func newFake(fac string) *fakeStore {
