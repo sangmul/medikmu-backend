@@ -273,8 +273,9 @@ func run() error {
 	// Inpatient (#64): wards, beds and the bed board.
 	inpatientStore := inpatientstore.New(pool)
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
-		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore)).Mount)
+		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
+		inpatientservice.WithBilling(inpatientBilling{billingSvc}))
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc)).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.

@@ -24,12 +24,12 @@ var _ domain.Store = (*Postgres)(nil)
 // New returns a store on pool.
 func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 
-const billCols = `b.id::text, b.facility_id::text, b.number, b.visit_id::text, b.patient_id::text, b.patient_name, b.patient_age_label,
+const billCols = `b.id::text, b.facility_id::text, b.number, b.visit_id::text, b.visit_ref_type, COALESCE(b.patient_id::text, ''), b.patient_name, b.patient_age_label,
 	b.doctor_id::text, b.doctor_name, to_char(b.bill_date, 'YYYY-MM-DD'), b.status, (b.payer = 'bpjs'), b.created_at, b.paid_at`
 
 func scanBill(r pgx.Row) (domain.Bill, error) {
 	var b domain.Bill
-	err := r.Scan(&b.ID, &b.FacilityID, &b.Number, &b.VisitID, &b.PatientID, &b.PatientName, &b.AgeLabel, &b.DoctorID, &b.DoctorName, &b.Date, &b.Status, &b.BPJS, &b.CreatedAt, &b.PaidAt)
+	err := r.Scan(&b.ID, &b.FacilityID, &b.Number, &b.VisitID, &b.RefType, &b.PatientID, &b.PatientName, &b.AgeLabel, &b.DoctorID, &b.DoctorName, &b.Date, &b.Status, &b.BPJS, &b.CreatedAt, &b.PaidAt)
 	return b, err
 }
 
@@ -144,9 +144,9 @@ func (s *Postgres) Open(ctx context.Context, facilityID string, n domain.NewBill
 	}
 	number := fmt.Sprintf("BIL-%02d-%05d", year%100, seq)
 	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO bills (facility_id, visit_id, number, patient_id, patient_name, patient_age_label, doctor_id, doctor_name, bill_date, created_by, payer)
-		VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid, $8, $9::date, NULLIF($10, '')::uuid, $11) RETURNING id::text`,
-		facilityID, n.VisitID, number, n.PatientID, n.PatientName, n.AgeLabel, n.DoctorID, n.DoctorName, n.Date, n.CreatedBy, payerOf(n.BPJS)).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO bills (facility_id, visit_id, number, patient_id, patient_name, patient_age_label, doctor_id, doctor_name, bill_date, created_by, payer, visit_ref_type)
+		VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, '')::uuid, $5, $6, $7::uuid, $8, $9::date, NULLIF($10, '')::uuid, $11, $12) RETURNING id::text`,
+		facilityID, n.VisitID, number, n.PatientID, n.PatientName, n.AgeLabel, n.DoctorID, n.DoctorName, n.Date, n.CreatedBy, payerOf(n.BPJS), refType(n.RefType)).Scan(&id); err != nil {
 		return domain.Bill{}, false, fmt.Errorf("insert bill: %w", err)
 	}
 	if l := n.Consultation; l != nil {
@@ -159,6 +159,13 @@ func (s *Postgres) Open(ctx context.Context, facilityID string, n domain.NewBill
 	}
 	b, err := s.Get(ctx, facilityID, id)
 	return b, true, err
+}
+
+func refType(t string) string {
+	if t == "" {
+		return "visit"
+	}
+	return t
 }
 
 func nullStr(v string) *string {

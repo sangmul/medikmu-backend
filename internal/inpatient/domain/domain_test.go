@@ -204,3 +204,76 @@ func TestRoundInput(t *testing.T) {
 		}
 	}
 }
+
+func TestChecklistAndBlockers(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	at := time.Date(2026, 10, 25, 3, 0, 0, 0, time.UTC) // 10:00 WIB
+	stamp := &domain.Stamp{At: at, By: "dr. Rina"}
+	tests := []struct {
+		name     string
+		file     domain.DischargeFile
+		settled  bool
+		blockers []string
+	}{
+		{"empty file lists every required item in order", domain.DischargeFile{}, false, []string{
+			"Doctor signed the discharge", "Medicines for home prepared", "Nurse explained the medicines", "Bill settled", "Belongings and wristband returned"}},
+		{"signed only", domain.DischargeFile{Signed: stamp}, true, []string{"Medicines for home prepared", "Nurse explained the medicines", "Belongings and wristband returned"}},
+		{"bill open blocks even when everything else is done", domain.DischargeFile{Signed: stamp, MedsPrepared: stamp, Explained: stamp, Belongings: stamp}, false, []string{"Bill settled"}},
+		{"the control visit is optional", domain.DischargeFile{Signed: stamp, MedsPrepared: stamp, Explained: stamp, Belongings: stamp}, true, []string{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			items := domain.Checklist(tc.file, tc.settled, loc)
+			if len(items) != 6 {
+				t.Fatalf("items = %d", len(items))
+			}
+			got := domain.Blockers(items)
+			if len(got) != len(tc.blockers) {
+				t.Fatalf("blockers = %v, want %v", got, tc.blockers)
+			}
+			for i := range got {
+				if got[i] != tc.blockers[i] {
+					t.Fatalf("blockers = %v, want %v", got, tc.blockers)
+				}
+			}
+		})
+	}
+	items := domain.Checklist(domain.DischargeFile{Signed: stamp, FollowUp: &domain.FollowUp{At: time.Date(2026, 10, 28, 2, 0, 0, 0, time.UTC)}}, false, loc)
+	if items[0].Note != "10:00 · dr. Rina." || !items[3].Done || items[3].Note != "2026-10-28 09:00" || items[3].Required {
+		t.Fatalf("notes = %+v", items)
+	}
+}
+
+func TestLeaveNote(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	f := domain.DischargeFile{Condition: "Afebrile, eating well, platelets 140,000"}
+	if got := domain.LeaveNote(f, loc); got != "Afebrile, eating well, platelets 140,000." {
+		t.Fatalf("note = %q", got)
+	}
+	f.Condition += "."
+	f.FollowUp = &domain.FollowUp{At: time.Date(2026, 10, 28, 2, 0, 0, 0, time.UTC)}
+	if got := domain.LeaveNote(f, loc); got != "Afebrile, eating well, platelets 140,000. Control visit 2026-10-28 09:00." {
+		t.Fatalf("note = %q", got)
+	}
+}
+
+func TestSummaryField(t *testing.T) {
+	f := domain.DischargeFile{Diagnosis: "Dengue", Condition: "Well", Done: "IV fluids", Advice: "Rest"}
+	if f.SummaryField() != "" {
+		t.Fatal("complete")
+	}
+	f.Done = "ok"
+	if f.SummaryField() != "done" {
+		t.Fatalf("field = %q", f.SummaryField())
+	}
+	f.Diagnosis = "  "
+	if f.SummaryField() != "diagnosis" {
+		t.Fatal("diagnosis comes first")
+	}
+}
+
+func TestBillSettled(t *testing.T) {
+	if !(domain.BillInfo{Status: "paid", Payable: 5}).Settled() || !(domain.BillInfo{Status: "open", Payable: 0}).Settled() || (domain.BillInfo{Status: "open", Payable: 1}).Settled() {
+		t.Fatal("settled rules")
+	}
+}

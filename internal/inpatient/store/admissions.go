@@ -22,12 +22,12 @@ var (
 
 const admCols = `id::text, number, COALESCE(patient_id::text, ''), name, age_label, sex, admitted_at, source, COALESCE(source_ref::text, ''), diagnosis,
 	COALESCE(doctor_user_id::text, ''), doctor_name, COALESCE(bed_id::text, ''), bed_name, bed_ward, status, discharged_at, COALESCE(discharge_note, ''),
-	discharge_today, eating_walking, COALESCE(sep, ''), bpjs_package, COALESCE(admitted_by::text, ''), admitted_by_name`
+	discharge_today, eating_walking, COALESCE(sep, ''), bpjs_package, COALESCE(admitted_by::text, ''), admitted_by_name, charged_days, bpjs`
 
 func scanAdm(r pgx.Row) (domain.Admission, error) {
 	var a domain.Admission
 	err := r.Scan(&a.ID, &a.Number, &a.PatientID, &a.Name, &a.Age, &a.Sex, &a.AdmittedAt, &a.Source, &a.SourceRef, &a.Diagnosis, &a.DoctorID, &a.DoctorName,
-		&a.BedID, &a.BedName, &a.BedWard, &a.Status, &a.DischargedAt, &a.DischargeNote, &a.DischargeToday, &a.EatingWalking, &a.SEP, &a.BPJSPackage, &a.AdmittedByID, &a.AdmittedBy)
+		&a.BedID, &a.BedName, &a.BedWard, &a.Status, &a.DischargedAt, &a.DischargeNote, &a.DischargeToday, &a.EatingWalking, &a.SEP, &a.BPJSPackage, &a.AdmittedByID, &a.AdmittedBy, &a.ChargedDays, &a.BPJS)
 	a.Moves = []domain.Move{}
 	return a, err
 }
@@ -177,10 +177,10 @@ func (s *Postgres) Admit(ctx context.Context, facilityID string, r domain.AdmitR
 	}
 	number := fmt.Sprintf("RI-%02d-%03d", r.Year%100, seq)
 	a, err := scanAdm(tx.QueryRow(ctx, `INSERT INTO admissions (facility_id, number, patient_id, name, age_label, sex, admitted_at, source, source_ref, diagnosis,
-			doctor_user_id, doctor_name, bed_id, bed_name, bed_ward, admitted_by, admitted_by_name)
-		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11::uuid, $12, $13::uuid, $14, $15, NULLIF($16, '')::uuid, $17)
+			doctor_user_id, doctor_name, bed_id, bed_name, bed_ward, admitted_by, admitted_by_name, bpjs)
+		VALUES ($1::uuid, $2, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11::uuid, $12, $13::uuid, $14, $15, NULLIF($16, '')::uuid, $17, $18)
 		RETURNING `+admCols, facilityID, number, r.PatientID, r.Name, r.Age, r.Sex, r.Now, r.Source, r.SourceRef, r.Diagnosis,
-		r.DoctorID, r.DoctorName, r.BedID, bedName, ward, r.ByID, r.ByName))
+		r.DoctorID, r.DoctorName, r.BedID, bedName, ward, r.ByID, r.ByName, r.BPJS))
 	if err != nil {
 		switch c := uniqueViolation(err); {
 		case strings.Contains(c, "active_patient"):

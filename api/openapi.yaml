@@ -10936,6 +10936,293 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/discharge:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [inpatient]
+      operationId: getDischarge
+      summary: The discharge file, checklist and blockers
+      description: >-
+        Doctor, nurse, admin, pharmacist (home medicines). When no file exists the server returns a draft pre-filled from the chart: `diagnosis` from the admission and `done` from the assessment of the last signed round (`home_meds` stay empty until the medication orders exist). The checklist is `signed`, `meds`, `explained`, `followup` (optional), `bill` (settled when nothing is left to pay) and `belongings`; `blockers` lists the labels of the required items not done, in checklist order. Audited as `inpatient.discharge_read`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeView" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [inpatient]
+      operationId: saveDischarge
+      summary: Save the discharge summary
+      description: >-
+        Doctor edits `diagnosis`, `condition`, `done`, `advice` and `home_meds`. Nurse and pharmacist may only set `home_meds[].qty` (the list and the names must be the doctor's: 403 otherwise). 409 `not_admitted`; 409 `summary_signed` when a text field changes after signing. Audited as `inpatient.discharge_save`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                diagnosis: { type: string }
+                condition: { type: string }
+                done: { type: string }
+                advice: { type: string }
+                home_meds:
+                  type: array
+                  items: { $ref: "#/components/schemas/HomeMed" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeView" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/discharge/sign:
+    post:
+      tags: [inpatient]
+      operationId: signDischarge
+      summary: The doctor signs the discharge summary
+      description: Doctor only. 422 `discharge_incomplete` (`details.field` is `diagnosis`, `condition`, `done` or `advice` when shorter than 3 characters); 409 `already_signed`; 409 `not_admitted`. Adds the event `Discharge summary signed.` Audited as `inpatient.discharge_sign`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeView" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/discharge/steps/{step}:
+    put:
+      tags: [inpatient]
+      operationId: tickDischargeStep
+      summary: Tick or untick a checklist step
+      description: >-
+        `step` is `meds_prepared` (pharmacist or nurse), `explained` or `belongings` (nurse). `meds_prepared` and `explained` need the signed summary (409 `summary_not_signed`); `explained` needs `meds_prepared` (409 `meds_not_prepared`). Unticking `meds_prepared` also clears `explained`. Unticking writes an `Undone: ...` event. 409 `not_admitted`; 422 for an unknown step. Audited as `inpatient.discharge_step`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: step, in: path, required: true, schema: { type: string, enum: [meds_prepared, explained, belongings] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeView" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/discharge/follow-up:
+    put:
+      tags: [inpatient]
+      operationId: setDischargeFollowUp
+      summary: Book the control visit
+      description: Doctor, nurse. `at` must be after today in the facility time zone (422 `follow_up_not_future`); `doctor_user_id` must be a doctor of the facility (422 `validation_failed`). The date is stored on the discharge file; no appointment is created yet. 409 `not_admitted`. Audited as `inpatient.discharge_followup`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [at, doctor_user_id]
+              properties:
+                at: { type: string, format: date-time }
+                doctor_user_id: { type: string, format: uuid }
+                note: { type: string, nullable: true }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeView" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/leave:
+    post:
+      tags: [inpatient]
+      operationId: leaveAdmission
+      summary: The patient leaves
+      description: >-
+        Nurse, doctor, admin. Needs the signed summary, medicines prepared, medicines explained, belongings returned and nothing left to pay (409 `discharge_blocked`, `details.blockers` are the labels still open, in checklist order). In one transaction: the admission becomes `discharged` with `discharged_at` and `discharge_note` (`<condition>. Control visit <date time>.`), `discharge_today` is cleared, the bed goes to `cleaning` and the timeline gets an event. 409 `not_admitted`. Audited as `inpatient.discharge`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admission:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      status: { type: string, enum: [discharged] }
+                      discharged_at: { type: string, format: date-time }
+                      discharge_note: { type: string }
+                      bed: { type: object, properties: { name: { type: string }, status: { type: string, enum: [cleaning] } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/discharge-letter:
+    get:
+      tags: [inpatient]
+      operationId: getDischargeLetter
+      summary: The data of the printable discharge letter
+      description: Doctor, nurse, admin. 409 `discharge_not_signed`. `stay_days` counts the admission day as day 1. Audited as `inpatient.discharge_letter`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DischargeLetter" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/service-prices:
+    get:
+      tags: [inpatient]
+      operationId: listInpatientServicePrices
+      summary: Sample prices of the ward services
+      description: >-
+        Doctor, nurse, admin, finance. A server catalogue of sample amounts (room and nursing per day, doctor round, oxygen, IV line, nebulizer, chest X-ray, complete blood count, wound care); the cashier can change a line when charging. It is not yet read from the facility tariff list.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        label: { type: string }
+                        amount: { type: integer }
+                        kind: { type: string, enum: [consultation, medicine, lab, other] }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/charges:
+    post:
+      tags: [inpatient]
+      operationId: chargeAdmission
+      summary: Add a charge to the stay's bill
+      description: >-
+        Nurse, doctor, finance, admin. `Idempotency-Key` is honoured. The bill is opened by the first charge (one per admission, `BIL-yy-nnnnn`, visible to the cashier like any bill). The line amount is `amount * qty` (at most 100,000,000) and the label gets ` × qty` when `qty` is above 1. `covered` is true for a BPJS patient. Charges after discharge are allowed while the bill is open; 409 `bill_closed` once it is paid. 404 `admission_not_found`; 422 `validation_failed` (`label` 2-120 characters, `amount` a whole number above 0, `qty` 1-99, `kind`, `date`). Audited by billing as `bill.line.add`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: Idempotency-Key, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, amount]
+              properties:
+                label: { type: string }
+                amount: { type: integer, minimum: 1 }
+                qty: { type: integer, minimum: 1, maximum: 99, default: 1 }
+                kind: { type: string, enum: [consultation, medicine, lab, other], default: other }
+                date: { type: string, format: date }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bill: { $ref: "#/components/schemas/AdmissionBillRef" }
+                  line: { $ref: "#/components/schemas/AdmissionBillLine" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/charges/room-days:
+    post:
+      tags: [inpatient]
+      operationId: chargeRoomDays
+      summary: Catch up the room-and-nursing charge for every stay day
+      description: >-
+        Nurse, finance, admin. Adds `Room and nursing care, day N` (the `room_day` price, dated to that stay day) for each day from `charged_days + 1` up to the current stay day (or the discharge day), plus `Doctor round (visite), <date>` for each signed round not yet charged. Safe to repeat: a line is added once per source. 409 `bill_closed`; 404 `admission_not_found`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  added: { type: integer }
+                  charged_days: { type: integer }
+                  bill: { $ref: "#/components/schemas/AdmissionBillRef" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/bill:
+    get:
+      tags: [inpatient]
+      operationId: getAdmissionBill
+      summary: The stay's bill, day by day
+      description: >-
+        Doctor, nurse, finance, admin. `bill` is null until the first charge. `by_day` groups the lines by their date (a line without a date counts on the admission date): labels starting with `Room` are `room_and_care`, kind `consultation` is `doctor`, `medicine` is `medicines`, `lab` is `tests`, the rest `other`. For a BPJS patient `bpjs.package` is the amount entered with `PATCH /inpatient/admissions/{id}`, `left_in_package` is `package - cost`, both null when no package was entered; `checks` says whether the SEP number is set. `to_pay` is the amount BPJS does not cover, 0 once the bill is paid. Audited as `inpatient.bill_read`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdmissionBill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -10980,6 +11267,114 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    HomeMed:
+      type: object
+      properties:
+        name: { type: string }
+        instruction: { type: string }
+        qty: { type: string }
+    DischargeView:
+      type: object
+      properties:
+        file:
+          type: object
+          properties:
+            diagnosis: { type: string }
+            condition: { type: string }
+            done: { type: string }
+            advice: { type: string }
+            home_meds: { type: array, items: { $ref: "#/components/schemas/HomeMed" } }
+            follow_up: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, doctor: { type: string }, note: { type: string, nullable: true } } }
+            signed: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+            meds_prepared: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+            explained: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+            belongings: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+            left: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+        checklist:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, enum: [signed, meds, explained, followup, bill, belongings] }
+              label: { type: string }
+              done: { type: boolean }
+              note: { type: string }
+              required: { type: boolean }
+        blockers: { type: array, items: { type: string } }
+        can_leave: { type: boolean }
+    DischargeLetter:
+      type: object
+      properties:
+        facility: { type: object, properties: { name: { type: string }, address: { type: string }, phone: { type: string } } }
+        admission_number: { type: string }
+        patient: { type: object, properties: { name: { type: string }, age: { type: string }, sex: { type: string }, mrn: { type: string, nullable: true } } }
+        admitted_at: { type: string, format: date-time }
+        discharged_at: { type: string, format: date-time, nullable: true }
+        stay_days: { type: integer }
+        bed: { type: string }
+        diagnosis: { type: string }
+        condition: { type: string }
+        done: { type: string }
+        advice: { type: string }
+        home_meds: { type: array, items: { $ref: "#/components/schemas/HomeMed" } }
+        follow_up: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, doctor: { type: string }, note: { type: string, nullable: true } } }
+        signed_by: { type: string }
+        signed_at: { type: string, format: date-time }
+    AdmissionBillRef:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: BIL-26-00031 }
+        status: { type: string, enum: [open, paid] }
+        total: { type: integer }
+        covered: { type: integer }
+        payable: { type: integer }
+        sep: { type: string, nullable: true }
+    AdmissionBillLine:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        amount: { type: integer }
+        kind: { type: string, enum: [consultation, lab, medicine, document, other] }
+        covered: { type: boolean }
+        ref: { type: string, nullable: true }
+        date: { type: string, format: date, nullable: true }
+    AdmissionBill:
+      type: object
+      properties:
+        bill: { allOf: [{ $ref: "#/components/schemas/AdmissionBillRef" }], nullable: true, type: object }
+        lines: { type: array, items: { $ref: "#/components/schemas/AdmissionBillLine" } }
+        by_day:
+          type: array
+          items:
+            type: object
+            properties:
+              date: { type: string, format: date }
+              room_and_care: { type: integer }
+              doctor: { type: integer }
+              medicines: { type: integer }
+              tests: { type: integer }
+              other: { type: integer }
+              total: { type: integer }
+        total: { type: integer }
+        covered: { type: integer }
+        to_pay: { type: integer }
+        bpjs:
+          type: object
+          properties:
+            is_bpjs: { type: boolean }
+            package: { type: integer, nullable: true }
+            left_in_package: { type: integer, nullable: true }
+            cost: { type: integer }
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              ok: { type: boolean }
+              note: { type: string }
     Admission:
       type: object
       properties:

@@ -93,6 +93,8 @@ type Admission struct {
 	BPJSPackage    *int64
 	AdmittedByID   string
 	AdmittedBy     string
+	ChargedDays    int
+	BPJS           bool
 	Moves          []Move
 	Allergies      []string
 }
@@ -376,6 +378,8 @@ type Snapshot struct {
 	Age       string
 	Sex       string
 	Allergies []string
+	MRN       string
+	BPJS      bool // the patient pays through BPJS
 }
 
 // AdmitRecord is what the store writes: the validated input with names resolved.
@@ -390,6 +394,7 @@ type AdmitRecord struct {
 	ByID       string
 	ByName     string
 	Year       int
+	BPJS       bool
 	MaxActive  int // min(30, bed count)
 	Now        time.Time
 }
@@ -433,6 +438,7 @@ type Patients interface {
 // AdmissionStore persists admissions and charts. Every method filters by facility. Methods that change a chart check, under a row
 // lock, that the admission is still admitted (ErrNotAdmitted) and append to the timeline in the same transaction.
 type AdmissionStore interface {
+	DischargeStore
 	Admit(ctx context.Context, facilityID string, r AdmitRecord) (Admission, error)
 	Get(ctx context.Context, facilityID, id string) (Admission, error)
 	List(ctx context.Context, facilityID string, f ListFilter) ([]Admission, string, error)
