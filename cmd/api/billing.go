@@ -16,6 +16,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
+	subscriptiondomain "github.com/sangmul/medikmu-backend/internal/subscription/domain"
 )
 
 // billingVisits reads visits from the appointments module.
@@ -153,4 +154,17 @@ func (l billingLabs) Tests(ctx context.Context, facilityID string) ([]billingdom
 		out[i] = billingdomain.LabTest{Code: t.Code, Name: name, StandardAmount: t.PriceIDR, BPJSCovered: t.BPJSCovered}
 	}
 	return out, nil
+}
+
+// subscriptionFacilities reads what the licence needs of a facility.
+type subscriptionFacilities struct{ svc *facilitiesservice.Service }
+
+var _ subscriptiondomain.Facilities = subscriptionFacilities{}
+
+func (f subscriptionFacilities) Facts(ctx context.Context, facilityID string) (subscriptiondomain.Facts, error) {
+	fac, err := f.svc.Current(ctx, authctx.Principal{FacilityID: facilityID, Role: billingdomain.RoleAdmin})
+	if err != nil {
+		return subscriptiondomain.Facts{}, err
+	}
+	return subscriptiondomain.Facts{Kind: fac.Kind, ClinicClass: fac.ClinicClass, CreatedAt: fac.CreatedAt}, nil
 }

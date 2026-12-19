@@ -86,6 +86,11 @@ import (
 	settingshttp "github.com/sangmul/medikmu-backend/internal/settings/http"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
 	settingsstore "github.com/sangmul/medikmu-backend/internal/settings/store"
+	subscriptiondomain "github.com/sangmul/medikmu-backend/internal/subscription/domain"
+	subscriptiongateway "github.com/sangmul/medikmu-backend/internal/subscription/gateway"
+	subscriptionhttp "github.com/sangmul/medikmu-backend/internal/subscription/http"
+	subscriptionservice "github.com/sangmul/medikmu-backend/internal/subscription/service"
+	subscriptionstore "github.com/sangmul/medikmu-backend/internal/subscription/store"
 )
 
 func main() {
@@ -221,6 +226,13 @@ func run() error {
 		billingservice.WithDiagnoses(billingDiagnoses{recordsSvc}), billingservice.WithFacility(billingFacility{facilitiesSvc}), billingservice.WithTariffs(billingStore))
 	tariffSvc := billingservice.NewTariffs(billingStore, billingDoctors{doctorsSvc}, billingLabs{labsSvc}, auditor)
 	mounts = append(mounts, billinghttp.New(billingSvc, authSvc.VerifyAccessToken, billinghttp.WithIdempotency(idemStore), billinghttp.WithTariffs(tariffSvc)).Mount)
+	// Licence billing (#41): Medikmu's own invoices, paid through a gateway.
+	var payGateway subscriptiondomain.Gateway
+	if cfg.PaymentGateway == "fake" {
+		payGateway = subscriptiongateway.NewFake(cfg.PaymentWebhookSecret)
+	}
+	subscriptionSvc := subscriptionservice.New(subscriptionstore.New(pool), subscriptionFacilities{facilitiesSvc}, payGateway, auditor)
+	mounts = append(mounts, subscriptionhttp.New(subscriptionSvc, authSvc.VerifyAccessToken, subscriptionhttp.WithIdempotency(idemStore)).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
 		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))
