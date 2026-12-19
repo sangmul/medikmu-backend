@@ -101,6 +101,9 @@ import (
 	qualityhttp "github.com/sangmul/medikmu-backend/internal/quality/http"
 	qualityservice "github.com/sangmul/medikmu-backend/internal/quality/service"
 	qualitystore "github.com/sangmul/medikmu-backend/internal/quality/store"
+	radiologyhttp "github.com/sangmul/medikmu-backend/internal/radiology/http"
+	radiologyservice "github.com/sangmul/medikmu-backend/internal/radiology/service"
+	radiologystore "github.com/sangmul/medikmu-backend/internal/radiology/store"
 	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
 	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
@@ -281,7 +284,11 @@ func run() error {
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
 		inpatientservice.WithBilling(inpatientBilling{billingSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc)).Mount)
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc)).Mount)
+	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
+	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
+		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))
+	mounts = append(mounts, radiologyhttp.New(radiologySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor, pharmacyservice.WithDesk(&pharmacyDesk{rx: stack.rx}),
 		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)

@@ -439,6 +439,7 @@ type Patients interface {
 // lock, that the admission is still admitted (ErrNotAdmitted) and append to the timeline in the same transaction.
 type AdmissionStore interface {
 	DischargeStore
+	SurgeryStore
 	Admit(ctx context.Context, facilityID string, r AdmitRecord) (Admission, error)
 	Get(ctx context.Context, facilityID, id string) (Admission, error)
 	List(ctx context.Context, facilityID string, f ListFilter) ([]Admission, string, error)
