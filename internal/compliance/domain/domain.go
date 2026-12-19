@@ -177,3 +177,9 @@ type Credentials interface {
 type Files interface {
 	AttachToFacility(ctx context.Context, ownerUserID, facilityID, purpose string, fileIDs []string) error
 }
+
+// Incidents counts the open work of the incident register and the waste log (the quality module), for the summary.
+type Incidents interface {
+	OpenIncidents(ctx context.Context, facilityID string) (open, overdue int, err error)
+	OverdueWaste(ctx context.Context, facilityID string) (int, error)
+}

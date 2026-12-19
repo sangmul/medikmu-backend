@@ -35,6 +35,7 @@ tags:
   - name: documents
   - name: compliance
   - name: consent
+  - name: quality
   - name: dashboard
   - name: accounting
   - name: subscription
@@ -9899,6 +9900,278 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /incidents:
+    post:
+      tags: [quality]
+      operationId: reportIncident
+      summary: Report a patient-safety incident
+      description: |
+        Any staff role. The reporter is the caller. Rules: `date` not in the future (Asia/Jakarta); `location` required; `description` at least 10 characters; `immediate_action` required (write "None" when nothing was needed); a `Sentinel` type is always `red` (another grade is 422); a `KPC` (unsafe condition) cannot name a patient. The review deadline is the incident date plus 7 days for blue and green ("Simple review") or 45 days for yellow and red ("Root cause analysis"). The number is `INS-<year of the incident date>-<seq 4>`, per facility and year, gap-free. A report is never edited or deleted. 404 `patient_not_found`. Audited as `incident.create` (ids, type and grade; the free text is never logged).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, type, category, grade, location, description, immediate_action]
+              properties:
+                date: { type: string, format: date }
+                time: { type: string, example: "14:30", description: HH:MM }
+                type: { $ref: "#/components/schemas/IncidentType" }
+                category: { $ref: "#/components/schemas/IncidentCategory" }
+                grade: { type: string, enum: [blue, green, yellow, red] }
+                location: { type: string, maxLength: 120 }
+                patient_id: { type: string, format: uuid, nullable: true }
+                description: { type: string, minLength: 10, maxLength: 2000 }
+                immediate_action: { type: string, maxLength: 1000 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Incident" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [quality]
+      operationId: listIncidents
+      summary: The incident register
+      description: |
+        Any staff role reads the facility's list; `patient_id` is returned to admin and doctor only (null for the others). `status` is `reported`, `investigating`, `closed`, `open` (not closed) or `overdue` (open and past its due date). `from` and `to` filter the incident date. `counts` ignores `status` but respects the other filters. `format=csv` downloads the register (header `Number,Date,Time,Type,Category,Grade,Location,Patient,Description,Immediate action,Status,Due,Root cause,Corrective action,Reported by`, cells that start with a formula character are neutralised); admin and doctor only because it carries free text and patient ids; audited as `incident.export`. A list is audited as `incident.read` (filter only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [reported, investigating, closed, open, overdue] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/IncidentType" } }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/IncidentCategory" } }
+        - { name: grade, in: query, schema: { type: string, enum: [blue, green, yellow, red] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 }, description: Matches the number or the location }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Incident" } }
+                  next_cursor: { type: string, nullable: true }
+                  counts:
+                    type: object
+                    properties:
+                      reported: { type: integer }
+                      investigating: { type: integer }
+                      closed: { type: integer }
+                      overdue: { type: integer }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /incidents/{id}/start-review:
+    post:
+      tags: [quality]
+      operationId: startIncidentReview
+      summary: Start the review of an incident
+      description: Admin and doctor. reported to investigating only. 404 `incident_not_found`, 409 `review_already_started`. Audited as `incident.review.start`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Incident" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /incidents/{id}/close:
+    post:
+      tags: [quality]
+      operationId: closeIncident
+      summary: Close an incident
+      description: Admin and doctor. investigating to closed only; both texts at least 5 characters. A closed report cannot change (also enforced by a database trigger). 404 `incident_not_found`, 409 `review_not_started` (start the review before closing), 409 `already_closed`. Audited as `incident.close`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [root_cause, corrective_action]
+              properties:
+                root_cause: { type: string, minLength: 5, maxLength: 2000 }
+                corrective_action: { type: string, minLength: 5, maxLength: 2000 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Incident" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /hand-hygiene-audits:
+    post:
+      tags: [quality]
+      operationId: addHandHygieneAudit
+      summary: Record a hand hygiene observation round
+      description: Any staff role. `date` not in the future; `observed` at least 1; `compliant` 0 to `observed`; `observer` required; `notes` at most 500 characters. Audited as `hh.audit.create`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, unit, observer, observed, compliant]
+              properties:
+                date: { type: string, format: date }
+                unit: { $ref: "#/components/schemas/HandHygieneUnit" }
+                observer: { type: string, maxLength: 120 }
+                observed: { type: integer, minimum: 1, maximum: 100000 }
+                compliant: { type: integer, minimum: 0 }
+                notes: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/HandHygieneAudit" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [quality]
+      operationId: listHandHygieneAudits
+      summary: Hand hygiene rounds and the monthly rate
+      description: Admin and doctor. `month` (YYYY-MM) adds `month_rate`, which is total compliant over total observed moments in that month (not the average of the unit percentages). `target` is 85. `format=csv` downloads the rounds (formula cells neutralised).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: unit, in: query, schema: { $ref: "#/components/schemas/HandHygieneUnit" } }
+        - { name: month, in: query, schema: { type: string, example: "2026-11" } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/HandHygieneAudit" } }
+                  next_cursor: { type: string, nullable: true }
+                  target: { type: integer }
+                  month_rate:
+                    type: object
+                    nullable: true
+                    properties:
+                      month: { type: string }
+                      observed: { type: integer }
+                      compliant: { type: integer }
+                      rate: { type: integer, nullable: true }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /waste-entries:
+    post:
+      tags: [quality]
+      operationId: logWaste
+      summary: Log medical waste
+      description: Any staff role. `date` not in the future; `kg` above 0 and at most 500 (two decimals); `stored_at` required. Audited as `waste.create`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, category, kg, stored_at]
+              properties:
+                date: { type: string, format: date }
+                category: { $ref: "#/components/schemas/WasteCategory" }
+                kg: { type: number, minimum: 0.01, maximum: 500 }
+                stored_at: { type: string, maxLength: 120 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/WasteEntry" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [quality]
+      operationId: listWaste
+      summary: The medical waste log
+      description: Admin, doctor and nurse. `status` is `stored`, `handed_over` or `overdue` (stored longer than the category limit). `stored_kg` and `overdue_count` cover what is still stored under the other filters. `format=csv` downloads the log (formula cells neutralised).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [stored, handed_over, overdue] } }
+        - { name: category, in: query, schema: { $ref: "#/components/schemas/WasteCategory" } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/WasteEntry" } }
+                  next_cursor: { type: string, nullable: true }
+                  stored_kg: { type: number }
+                  overdue_count: { type: integer }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /waste-entries/{id}/handover:
+    post:
+      tags: [quality]
+      operationId: handOverWaste
+      summary: Hand waste over to a licensed transporter
+      description: Admin, doctor and nurse. `transporter` and `manifest` required; `date` not before the storage date and not in the future. 404 `entry_not_found`, 409 `already_handed_over`. Audited as `waste.handover`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, transporter, manifest]
+              properties:
+                date: { type: string, format: date }
+                transporter: { type: string, maxLength: 120 }
+                manifest: { type: string, maxLength: 60 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WasteEntry" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /compliance/profile:
     get:
       tags: [compliance]
@@ -12420,6 +12693,89 @@ components:
     ConsentType:
       type: string
       enum: [treatment, data_sharing, immunization, procedure, telemedicine]
+    IncidentType:
+      type: string
+      enum: [KTD, KTC, KNC, KPC, Sentinel]
+    IncidentCategory:
+      type: string
+      enum: [Medication, Patient identification, Fall, Procedure or treatment, Lab or specimen, Documentation or consent, Equipment, Needle-stick or body-fluid exposure, Other]
+    HandHygieneUnit:
+      type: string
+      enum: [Registration, Consulting room, Treatment room, Emergency, Laboratory, Pharmacy, Immunization, Dental]
+    WasteCategory:
+      type: string
+      enum: [infectious, sharps, pathological, pharmaceutical, chemical]
+    Incident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: INS-2026-0001 }
+        date: { type: string, format: date }
+        time: { type: string, nullable: true }
+        reported_at: { type: string, format: date-time }
+        reported_by: { type: object, properties: { user_id: { type: string, format: uuid }, name: { type: string } } }
+        type: { $ref: "#/components/schemas/IncidentType" }
+        category: { $ref: "#/components/schemas/IncidentCategory" }
+        grade: { type: string, enum: [blue, green, yellow, red] }
+        location: { type: string }
+        patient_id: { type: string, format: uuid, nullable: true, description: Admin and doctor only }
+        description: { type: string }
+        immediate_action: { type: string }
+        status: { type: string, enum: [reported, investigating, closed] }
+        review_kind: { type: string, enum: [Simple review, Root cause analysis] }
+        due_date: { type: string, format: date }
+        overdue: { type: boolean }
+        investigation:
+          type: object
+          nullable: true
+          properties:
+            started_at: { type: string, format: date-time }
+            by: { type: string }
+        closure:
+          type: object
+          nullable: true
+          properties:
+            at: { type: string, format: date-time }
+            by: { type: string }
+            root_cause: { type: string }
+            corrective_action: { type: string }
+    HandHygieneAudit:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        unit: { $ref: "#/components/schemas/HandHygieneUnit" }
+        observer: { type: string }
+        observed: { type: integer }
+        compliant: { type: integer }
+        rate: { type: integer, description: "Percent, rounded" }
+        notes: { type: string, nullable: true }
+        recorded_at: { type: string, format: date-time }
+    WasteEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        category: { $ref: "#/components/schemas/WasteCategory" }
+        kg: { type: number }
+        stored_at: { type: string }
+        recorded_by: { type: string }
+        handover:
+          type: object
+          nullable: true
+          properties:
+            date: { type: string, format: date }
+            transporter: { type: string }
+            manifest: { type: string }
+            by: { type: string }
+        storage:
+          type: object
+          nullable: true
+          description: Null once handed over
+          properties:
+            days: { type: integer }
+            max_days: { type: integer }
+            overdue: { type: boolean }
     Consent:
       type: object
       properties:
