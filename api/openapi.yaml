@@ -12613,7 +12613,7 @@ paths:
       operationId: getPharmacySaleReceipt
       summary: The data of a sale receipt
       description: >
-        Pharmacist, admin, staff, finance. Printing stays on the client. `footer_note` appears for a pharmacy that bills separately on a prescription sale not charged to the visit bill. `refunded` is the amount returned later (0 until returns exist).
+        Pharmacist, admin, staff, finance. Printing stays on the client. `footer_note` appears for a pharmacy that bills separately on a prescription sale not charged to the visit bill. `refunded` is the amount returned later.
       security:
         - bearerAuth: []
       responses:
@@ -12625,6 +12625,107 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /pharmacy/sales:
+    post:
+      tags: [pharmacy]
+      operationId: createPharmacyCounterSale
+      summary: Sell over the counter
+      description: >
+        Pharmacist, admin, staff. No prescription: rx-only and controlled products are refused for everyone (422 `rx_required_product`, details `{product_ids}`). Prices are snapshotted from the catalogue. `method` is `cash`, `qris` or `debit_card` (stored as `debit`; BPJS and visit bill are prescription-only); `paid` is required for cash (422 `cash_less_than_total` when under) and forced to the total otherwise. Repeated products in the cart are merged. FEFO stock with one `sale` movement per batch (ref = sale number), in one transaction: nothing changes when a line is short (409 `insufficient_stock`). Audited as `pharmacy.sale` with the sale id only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CounterSaleRequest" }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sale" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [pharmacy]
+      operationId: listPharmacySales
+      summary: The sales
+      description: >
+        Pharmacist, admin, staff, finance. Newest first. `from` and `to` are dates in the facility timezone (by `at`), `q` matches number, customer and rx number. `state` is derived from the returns: `complete`, `partly_returned`, `returned`. `totals` cover everything the filters match, not just the page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: source, in: query, schema: { type: string, enum: [counter, prescription] } }
+        - { name: method, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string, enum: [complete, partly_returned, returned] } }
+        - { name: q, in: query, schema: { type: string, maxLength: 100 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SalePage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/sales/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacySale
+      summary: One sale
+      description: >
+        Pharmacist, admin, staff, finance. Allocations, returns, `state`, `refunded` and `returnable` (what can still be returned per product). Reading a prescription sale shows the patient's name and is audited as a medical read (`pharmacy.sale_read`).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sale" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pharmacy/sales/{id}/returns:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [pharmacy]
+      operationId: createPharmacySaleReturn
+      summary: Return or void part or all of a sale
+      description: >
+        Pharmacist and admin (staff get 403). Refund is the sum of sale price times quantity, 0 for a BPJS covered sale. Units go back to the batches they came from, newest allocation first, `returned` on the allocation is incremented, and with `restock` a `return` movement is written per batch (a batch emptied earlier is refilled). Without `restock` no stock moves: the units are a loss. A full return is a void (state `returned`). `reason` is a code (`rung_up_by_mistake`, `wrong_medicine`, `changed_mind`, `damaged_or_faulty`) or free text of 3 to 100 characters. Restocking a controlled product needs `witness_user_id`. A sale charged to a visit bill cannot be returned here (409 `visit_bill_sale_not_returnable`): the clinic cashier corrects the bill. Errors: 422 `nothing_to_return`, `item_not_on_sale`, `exceeds_returnable` (details `{product_id, max}`), `no_batch_record`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReturnRequest" }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReturnResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -17958,7 +18059,16 @@ components:
               returned: { type: integer }
         returns:
           type: array
-          items: { type: object }
+          items: { $ref: "#/components/schemas/SaleReturn" }
+        state: { type: string, enum: [complete, partly_returned, returned] }
+        refunded: { type: integer, format: int64 }
+        returnable:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              qty: { type: integer }
         served_by:
           type: object
           properties:
@@ -18065,3 +18175,93 @@ components:
         bpjs_covered: { type: boolean }
         billing_note: { type: string, nullable: true }
         footer_note: { type: string, nullable: true }
+    CounterSaleRequest:
+      type: object
+      required: [cart, method]
+      properties:
+        cart:
+          type: array
+          items:
+            type: object
+            required: [product_id, qty]
+            properties:
+              product_id: { type: string, format: uuid }
+              qty: { type: integer, minimum: 1 }
+        method: { type: string, enum: [cash, qris, debit_card] }
+        paid: { type: integer, format: int64, description: "Required for cash" }
+        customer: { type: string, maxLength: 120, nullable: true }
+    ReturnRequest:
+      type: object
+      required: [items, reason]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [product_id, qty]
+            properties:
+              product_id: { type: string, format: uuid }
+              qty: { type: integer, minimum: 0 }
+        reason: { type: string, description: "A code or free text of 3 to 100 characters" }
+        restock: { type: boolean }
+        witness_user_id: { type: string, format: uuid, nullable: true }
+    SaleReturn:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            full_name: { type: string }
+        reason: { type: string }
+        restock: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              qty: { type: integer }
+              amount: { type: integer, format: int64 }
+        amount: { type: integer, format: int64 }
+        cost: { type: integer, format: int64, description: "Cost of the units put back on the shelf" }
+    ReturnResult:
+      type: object
+      properties:
+        return: { $ref: "#/components/schemas/SaleReturn" }
+        sale:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            state: { type: string, enum: [complete, partly_returned, returned] }
+            refunded: { type: integer, format: int64 }
+    SalePage:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: string }
+              at: { type: string, format: date-time }
+              source: { type: string, enum: [counter, prescription] }
+              rx_number: { type: string, nullable: true }
+              customer: { type: string }
+              method: { type: string }
+              total: { type: integer, format: int64 }
+              value: { type: integer, format: int64 }
+              refunded: { type: integer, format: int64 }
+              state: { type: string, enum: [complete, partly_returned, returned] }
+              served_by: { type: string }
+        next_cursor: { type: string, nullable: true }
+        totals:
+          type: object
+          properties:
+            count: { type: integer }
+            gross: { type: integer, format: int64 }
+            refunds: { type: integer, format: int64 }

@@ -144,7 +144,7 @@ func (s *Service) Dispense(ctx context.Context, who authctx.Principal, rxID stri
 		if in.Billed && (rx.VisitID == "" || rx.PrescriberFacilityID != who.FacilityID) {
 			return domain.ErrVisitNotFound // only an in-clinic pharmacy bills the visit
 		}
-		si := domain.SaleInput{Source: domain.SourcePrescription, PrescriptionID: rx.ID, RxNumber: rx.Number, Customer: rx.PatientName, Method: in.Method,
+		si := domain.SaleInput{Source: domain.SourcePrescription, PrescriptionID: rx.ID, RxNumber: rx.Number, Customer: rx.PatientName, PatientID: rx.PatientID, Method: in.Method,
 			Lines: lines, Fees: fees, Paid: in.Paid, Covered: in.Covered, Billed: in.Billed, BillingNote: in.BillingNote, WitnessID: witness, Today: s.today(),
 			NoSale: len(lines) == 0 && len(fees) == 0}
 		if in.Billed {
