@@ -21,7 +21,6 @@ const (
 type fakeStore struct {
 	domain.Store
 	shifts   []domain.Shift
-	swaps    map[string]domain.Swap
 	added    []domain.NewShift
 	onShift  bool
 	agreedBy string
