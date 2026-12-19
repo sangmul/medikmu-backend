@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/sangmul/medikmu-backend/api"
+	accountingservice "github.com/sangmul/medikmu-backend/internal/accounting/service"
+	accountingstore "github.com/sangmul/medikmu-backend/internal/accounting/store"
 	appointmentshttp "github.com/sangmul/medikmu-backend/internal/appointments/http"
 	auditloghttp "github.com/sangmul/medikmu-backend/internal/auditlog/http"
 	auditlogservice "github.com/sangmul/medikmu-backend/internal/auditlog/service"
@@ -256,6 +258,9 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
+	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
+	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)

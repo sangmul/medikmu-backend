@@ -30,6 +30,7 @@ tags:
   - name: billing
   - name: documents
   - name: dashboard
+  - name: accounting
   - name: subscription
   - name: medicines
   - name: me
@@ -9117,6 +9118,305 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /accounting/accounts:
+    get:
+      tags: [accounting]
+      operationId: listAccountingAccounts
+      summary: The chart of accounts
+      description: Static chart shared by every facility kind. Roles `admin`, `finance` (anyone else 403 `forbidden`).
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Accounts
+          content:
+            application/json:
+              schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/Account" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /accounting/journal:
+    get:
+      tags: [accounting]
+      operationId: listJournal
+      summary: The journal of a date range
+      description: |
+        Roles `admin`, `finance`. Cash basis: the journal is derived on read from paid bills (`visit_bills`, dated at the payment), closed days
+        (`day_close`), paid BPJS claims (`bpjs_claims`), and the feeds of the pharmacy, payout and tax modules when they exist; only manual
+        entries and reversals (`manual`) are stored. A paid bill is Dr cash (1100) or payment clearing (1110, QRIS and card) for the amount due,
+        Dr 1200 for the BPJS-covered part, Cr revenue by line kind (consultation 4100, lab 4200, medicine 4300, document and other 4400).
+        Derived entries have stable ids `<source>:<source id>` so the list cannot drift from its source. `from` and `to` are dates in the
+        facility's time zone, both included, at most 366 days apart. Newest first. `totals` sum the lines of every matching entry, not only the page.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: source, in: query, schema: { type: string, enum: [visit_bills, pharmacy_sales, supplier_bills, day_close, bpjs_claims, stock_count, doctor_pay, tax, manual] } }
+        - { name: account, in: query, schema: { type: string, example: "1100" } }
+        - { name: q, in: query, description: Substring of the memo or the reference, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: Entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor, totals]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/JournalEntry" } }
+                  next_cursor: { type: string, nullable: true }
+                  totals: { type: object, required: [debit, credit], properties: { debit: { type: integer, format: int64 }, credit: { type: integer, format: int64 } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/journal/entries:
+    post:
+      tags: [accounting]
+      operationId: createJournalEntry
+      summary: Post a manual journal entry
+      description: |
+        Role `admin`. At least two lines, debits equal credits, each line one side only, amounts whole rupiah >= 0, account codes from the
+        chart, memo 3-200 characters. Dated at `at` (default now); a date inside a locked month is 409 `month_locked`. Entries are never
+        edited or deleted; a mistake is fixed with a reversal. Audited as `accounting.entry.create` (id, amount).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memo, lines]
+              properties:
+                at: { type: string, format: date-time }
+                memo: { type: string }
+                ref: { type: string }
+                lines: { type: array, items: { $ref: "#/components/schemas/JournalLine" } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/JournalEntry" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { description: "`entry_unbalanced` (details.debit, details.credit) or `invalid_request`", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /accounting/journal/entries/{id}/reverse:
+    post:
+      tags: [accounting]
+      operationId: reverseJournalEntry
+      summary: Reverse an entry
+      description: |
+        Role `admin`. Posts a new entry dated now with debits and credits swapped, memo `Reversal of <memo>` and `reverses` set. Allowed on
+        derived entries too. An entry is reversed once (409 `already_reversed`). A reversal dated in a locked month is 409 `month_locked`.
+        Audited as `accounting.entry.reverse`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: "An entry id such as `bill:<uuid>` or `manual:<uuid>`" }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "201": { description: The reversal, content: { application/json: { schema: { $ref: "#/components/schemas/JournalEntry" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /accounting/reports/profit-and-loss:
+    get:
+      tags: [accounting]
+      operationId: getProfitAndLoss
+      summary: Profit and loss of a date range
+      description: Roles `admin`, `finance`. Computed from the journal. Only non-zero accounts are listed; `cost` is account 5100; `margin` is null when revenue is 0.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: Report, content: { application/json: { schema: { $ref: "#/components/schemas/ProfitAndLoss" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/reports/balance-sheet:
+    get:
+      tags: [accounting]
+      operationId: getBalanceSheet
+      summary: Balance sheet as of a date
+      description: Roles `admin`, `finance`. Everything up to the end of `as_of` (default today). Equity includes `P&L` (profit to date). `balanced` is assets = liabilities + equity.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: as_of, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: Report, content: { application/json: { schema: { $ref: "#/components/schemas/BalanceSheet" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/overview:
+    get:
+      tags: [accounting]
+      operationId: getAccountingOverview
+      summary: Cards for the accounting overview
+      description: Roles `admin`, `finance`. The last `days` days up to today (facility time zone). `by_method` sums the money taken per method; `insurers` is the BPJS-covered part.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: days, in: query, schema: { type: integer, enum: [7, 30, 90], default: 30 } }
+      responses:
+        "200": { description: Overview, content: { application/json: { schema: { $ref: "#/components/schemas/AccountingOverview" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/day-close/{date}:
+    parameters:
+      - { name: date, in: path, required: true, schema: { type: string, format: date } }
+    get:
+      tags: [accounting]
+      operationId: getDayClose
+      summary: The figures of a day and its close
+      description: Roles `admin`, `finance`. `fees` is round(qris x 0.007 + card x 0.015). `close` is null until the day is closed.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Figures, content: { application/json: { schema: { type: object, required: [date, figures, close], properties: { date: { type: string, format: date }, figures: { $ref: "#/components/schemas/DayFigures" }, close: { type: object, nullable: true, allOf: [{ $ref: "#/components/schemas/DayClose" }] } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [accounting]
+      operationId: closeDay
+      summary: Close a day
+      description: |
+        Role `admin`. `counted_cash` is whole rupiah >= 0; a non-zero difference needs a `reason` of at least 3 characters (422 `reason_required`).
+        One close per day (409 `day_already_closed`; only a reversal in the journal changes it). A difference of 50,000 or more sets `needs_review`.
+        Posts a `Day close` entry: payment fees (Dr 5200, Cr 1110) and the cash difference (to 5900). A day in a locked month is 409 `month_locked`.
+        Audited as `accounting.day.close`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [counted_cash], properties: { counted_cash: { type: integer, format: int64, minimum: 0 }, reason: { type: string } } }
+      responses:
+        "201": { description: Closed, content: { application/json: { schema: { $ref: "#/components/schemas/DayClose" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/day-closes:
+    get:
+      tags: [accounting]
+      operationId: listDayCloses
+      summary: Closed days
+      description: Roles `admin`, `finance`. Newest day first.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Closes, content: { application/json: { schema: { type: object, required: [data, next_cursor], properties: { data: { type: array, items: { $ref: "#/components/schemas/DayClose" } }, next_cursor: { type: string, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/claims/unclaimed:
+    get:
+      tags: [accounting]
+      operationId: listUnclaimed
+      summary: BPJS-covered value not yet in a claim
+      description: |
+        Roles `admin`, `finance`. The covered part of paid bills (and, when the pharmacy module feeds them, BPJS-covered pharmacy sales) that is in no claim.
+        An item with a `claim_problem` (for example a diagnosis without an ICD-10 code) cannot be claimed yet. The diagnosis comes from the records module.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Items, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/UnclaimedItem" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /accounting/claims:
+    get:
+      tags: [accounting]
+      operationId: listClaims
+      summary: BPJS claims
+      description: Roles `admin`, `finance`. Newest first.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [draft, submitted, paid] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Claims, content: { application/json: { schema: { type: object, required: [data, next_cursor], properties: { data: { type: array, items: { $ref: "#/components/schemas/Claim" } }, next_cursor: { type: string, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [accounting]
+      operationId: createClaim
+      summary: Batch unclaimed items into a draft claim
+      description: |
+        Role `admin`. The server fills `label`, `amount`, `date` and the diagnosis snapshot (primary first) and refuses items already claimed
+        (409 `item_already_claimed`) or with a `claim_problem` (422 `claim_blocked`, `details` per item). Number `CLM-<YY>-<seq 4>` per facility and
+        year. Audited as `accounting.claim.create`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items: { type: array, minItems: 1, items: { type: object, required: [kind, id], properties: { kind: { type: string, enum: [bill, pharmacy_sale] }, id: { type: string } } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Claim" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/claims/{id}:
+    get:
+      tags: [accounting]
+      operationId: getClaim
+      summary: A claim
+      description: Roles `admin`, `finance`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Claim, content: { application/json: { schema: { $ref: "#/components/schemas/Claim" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /accounting/claims/{id}/submit:
+    post:
+      tags: [accounting]
+      operationId: submitClaim
+      summary: Mark a draft claim submitted
+      description: Role `admin`. Bookkeeping only, nothing is sent to BPJS P-Care. draft to submitted only (409 `invalid_transition`). Audited as `accounting.claim.submit`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: Claim, content: { application/json: { schema: { $ref: "#/components/schemas/Claim" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /accounting/claims/{id}/mark-paid:
+    post:
+      tags: [accounting]
+      operationId: markClaimPaid
+      summary: Mark a submitted claim paid
+      description: |
+        Role `admin`. submitted to paid only (409 `invalid_transition`). Posts Dr 1120 bank, Cr 1200 at `paid_on` (default today); a date in a
+        locked month is 409 `month_locked`. Audited as `accounting.claim.paid`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { paid_on: { type: string, format: date }, reference: { type: string, maxLength: 60 } } }
+      responses:
+        "200": { description: Claim, content: { application/json: { schema: { $ref: "#/components/schemas/Claim" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /dashboard/stats:
     get:
       tags: [dashboard]
@@ -9522,6 +9822,144 @@ components:
         date: { type: string, format: date }
         timezone: { type: string, example: Asia/Jakarta }
         generated_at: { type: string, format: date-time }
+    Account:
+      type: object
+      required: [code, name, type]
+      properties:
+        code: { type: string, example: "1100" }
+        name: { type: string, example: Cash on hand }
+        type: { type: string, enum: [asset, liability, equity, revenue, expense] }
+    JournalLine:
+      type: object
+      required: [account, debit, credit]
+      properties:
+        account: { type: string, example: "4100" }
+        debit: { type: integer, format: int64, minimum: 0 }
+        credit: { type: integer, format: int64, minimum: 0 }
+    JournalEntry:
+      type: object
+      required: [id, at, source, ref, memo, auto, reverses, lines]
+      properties:
+        id: { type: string, example: "bill:c2f4a6b8-1d3e-4f50-8a7b-9c0d1e2f3a4b" }
+        at: { type: string, format: date-time }
+        source: { type: string, enum: [visit_bills, pharmacy_sales, supplier_bills, day_close, bpjs_claims, stock_count, doctor_pay, tax, manual] }
+        ref: { type: string }
+        memo: { type: string }
+        auto: { type: boolean, description: True for derived entries }
+        reverses: { type: string, nullable: true }
+        lines: { type: array, items: { $ref: "#/components/schemas/JournalLine" } }
+    ReportLine:
+      type: object
+      required: [code, name, amount]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        amount: { type: integer, format: int64 }
+    ProfitAndLoss:
+      type: object
+      required: [from, to, revenue, total_revenue, cost, gross_profit, margin, expenses, total_expenses, net_profit]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        revenue: { type: array, items: { $ref: "#/components/schemas/ReportLine" } }
+        total_revenue: { type: integer, format: int64 }
+        cost: { type: integer, format: int64 }
+        gross_profit: { type: integer, format: int64 }
+        margin: { type: number, nullable: true, example: 0.832 }
+        expenses: { type: array, items: { $ref: "#/components/schemas/ReportLine" } }
+        total_expenses: { type: integer, format: int64 }
+        net_profit: { type: integer, format: int64 }
+    BalanceSheet:
+      type: object
+      required: [as_of, assets, total_assets, liabilities, total_liabilities, equity, total_equity, balanced]
+      properties:
+        as_of: { type: string, format: date }
+        assets: { type: array, items: { $ref: "#/components/schemas/ReportLine" } }
+        total_assets: { type: integer, format: int64 }
+        liabilities: { type: array, items: { $ref: "#/components/schemas/ReportLine" } }
+        total_liabilities: { type: integer, format: int64 }
+        equity: { type: array, items: { $ref: "#/components/schemas/ReportLine" } }
+        total_equity: { type: integer, format: int64 }
+        balanced: { type: boolean }
+    AccountingOverview:
+      type: object
+      required: [from, to, sales_per_day, by_method, receivable_bpjs, cash_on_hand, bank, open_bills]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        sales_per_day: { type: array, items: { type: object, required: [date, total], properties: { date: { type: string, format: date }, total: { type: integer, format: int64 } } } }
+        by_method: { type: object, required: [cash, qris, card, insurers], properties: { cash: { type: integer, format: int64 }, qris: { type: integer, format: int64 }, card: { type: integer, format: int64 }, insurers: { type: integer, format: int64 } } }
+        receivable_bpjs: { type: integer, format: int64 }
+        cash_on_hand: { type: integer, format: int64 }
+        bank: { type: integer, format: int64 }
+        open_bills: { type: integer }
+    DayFigures:
+      type: object
+      required: [cash, qris, card, insurers, fees, expected_cash, prescriptions, other_sales, total_sales, open_bills]
+      properties:
+        cash: { type: integer, format: int64 }
+        qris: { type: integer, format: int64 }
+        card: { type: integer, format: int64 }
+        insurers: { type: integer, format: int64 }
+        fees: { type: integer, format: int64 }
+        expected_cash: { type: integer, format: int64 }
+        prescriptions: { type: integer, format: int64, description: Medicine revenue of the day }
+        other_sales: { type: integer, format: int64 }
+        total_sales: { type: integer, format: int64 }
+        open_bills: { type: integer }
+    DayClose:
+      type: object
+      required: [id, date, closed_at, closed_by, expected_cash, counted_cash, difference, reason, fees, needs_review]
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        closed_at: { type: string, format: date-time }
+        closed_by: { type: object, required: [user_id, name], properties: { user_id: { type: string, format: uuid }, name: { type: string } } }
+        expected_cash: { type: integer, format: int64 }
+        counted_cash: { type: integer, format: int64 }
+        difference: { type: integer, format: int64 }
+        reason: { type: string }
+        fees: { type: integer, format: int64 }
+        needs_review: { type: boolean }
+    ClaimDx:
+      type: object
+      required: [code, title, primary]
+      properties:
+        code: { type: string }
+        title: { type: string }
+        primary: { type: boolean }
+    ClaimItem:
+      type: object
+      required: [kind, id, label, amount, date, dx]
+      properties:
+        kind: { type: string, enum: [bill, pharmacy_sale] }
+        id: { type: string }
+        label: { type: string }
+        amount: { type: integer, format: int64 }
+        date: { type: string, format: date }
+        dx: { type: array, items: { $ref: "#/components/schemas/ClaimDx" } }
+    UnclaimedItem:
+      allOf:
+        - { $ref: "#/components/schemas/ClaimItem" }
+        - type: object
+          required: [claim_problem]
+          properties:
+            claim_problem: { type: string, nullable: true }
+    Claim:
+      type: object
+      required: [id, number, from, to, items, total, status, created_at, submitted_at, paid_at]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: CLM-26-0001 }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        items: { type: array, items: { $ref: "#/components/schemas/ClaimItem" } }
+        total: { type: integer, format: int64 }
+        status: { type: string, enum: [draft, submitted, paid] }
+        reference: { type: string }
+        created_at: { type: string, format: date-time }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        paid_at: { type: string, format: date-time, nullable: true }
     DoctorDashboard:
       allOf:
         - { $ref: "#/components/schemas/DashboardBase" }
