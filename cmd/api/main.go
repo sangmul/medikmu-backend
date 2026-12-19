@@ -24,6 +24,9 @@ import (
 	authhttp "github.com/sangmul/medikmu-backend/internal/auth/http"
 	authservice "github.com/sangmul/medikmu-backend/internal/auth/service"
 	authstore "github.com/sangmul/medikmu-backend/internal/auth/store"
+	billinghttp "github.com/sangmul/medikmu-backend/internal/billing/http"
+	billingservice "github.com/sangmul/medikmu-backend/internal/billing/service"
+	billingstore "github.com/sangmul/medikmu-backend/internal/billing/store"
 	chathttp "github.com/sangmul/medikmu-backend/internal/chat/http"
 	chatservice "github.com/sangmul/medikmu-backend/internal/chat/service"
 	chatstore "github.com/sangmul/medikmu-backend/internal/chat/store"
@@ -203,10 +206,8 @@ func run() error {
 		privacyhttp.New(stack.privacy, authSvc.VerifyAccessToken, privacyhttp.WithLimiters(httpx.NewLimiter(10, 10), httpx.NewLimiter(10, 5))).Mount,
 	}
 	// Doctors: bookable requires at least one hours row, answered by the schedule service.
-	mounts = append(mounts, doctorshttp.New(
-		doctorsservice.New(doctorsstore.New(pool), auditor, doctorsservice.WithHours(doctorHours{scheduleSvc})),
-		authSvc.VerifyAccessToken,
-	).Mount)
+	doctorsSvc := doctorsservice.New(doctorsstore.New(pool), auditor, doctorsservice.WithHours(doctorHours{scheduleSvc}))
+	mounts = append(mounts, doctorshttp.New(doctorsSvc, authSvc.VerifyAccessToken).Mount)
 	mounts = append(mounts, schedulehttp.New(scheduleSvc, authSvc.VerifyAccessToken).Mount)
 	// Public doctor directory of the patient app (#26): listed doctors, reviews and open slots, 60 reads a minute per user.
 	directorySvc := directoryservice.New(directorystore.New(pool), directorySlots{scheduleSvc})
@@ -214,6 +215,10 @@ func run() error {
 	// The patient app's bookings (#27) use the directory (doctor ids, fees, slot grid) and the family module.
 	sched.bookingDir.dir = directorySvc
 	sched.bookingFamily.svc = familySvc
+	// Billing (#39): one bill per visit; payments are idempotent.
+	billingSvc := billingservice.New(billingstore.New(pool), billingVisits{appointmentsSvc}, billingPatients{patientsSvc}, billingFees{doctorsSvc}, auditor,
+		billingservice.WithDiagnoses(billingDiagnoses{recordsSvc}), billingservice.WithFacility(billingFacility{facilitiesSvc}))
+	mounts = append(mounts, billinghttp.New(billingSvc, authSvc.VerifyAccessToken, billinghttp.WithIdempotency(idemStore)).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
 		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))

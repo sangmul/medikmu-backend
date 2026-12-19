@@ -27,6 +27,7 @@ tags:
   - name: kia-book
   - name: chat
   - name: realtime
+  - name: billing
   - name: medicines
   - name: me
   - name: patients
@@ -8196,6 +8197,241 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /bills:
+    post:
+      tags: [billing]
+      operationId: openBill
+      summary: Open the bill of a visit
+      description: |
+        Admin and staff. One bill per visit: a repeat answers 200 with the existing bill. The consultation line is the doctor's fee for the visit type (in person or video) and is marked `covered` for a BPJS patient; a fee of 0 adds no line. The bill is numbered `BIL-YY-NNNNN` per facility and year. 409 `visit_not_billable` for a booked, cancelled, no-show or open-block visit; 404 `visit_not_found`. The patient name, age label and doctor name are copied onto the bill, so a receipt never changes later. Audited as `bill.open`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visit_id]
+              properties:
+                visit_id: { type: string, format: uuid }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "200": { description: The visit already had a bill, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [billing]
+      operationId: listBills
+      summary: List bills
+      description: |
+        Admin, staff and finance see the facility's bills; a doctor sees only the bills of their own visits. Open bills come first, then newest number first. Rows carry totals but no lines. `date` is shorthand for `from` = `to`. `q` matches the bill number prefix or the patient name.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [open, paid] } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/BillRow" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bills/summary:
+    get:
+      tags: [billing]
+      operationId: getBillSummary
+      summary: The stat cards of a day
+      description: |
+        Admin, staff and finance. `date` defaults to today in Asia/Jakarta. `collected` is what paid bills of that day took (the amount due, not the cash handed over); `covered_by_bpjs` is the covered part of the day's paid bills; `visits_without_bill` counts the day's visits past booked (not cancelled, no-show or open blocks) that have no bill.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  date: { type: string, format: date }
+                  open_count: { type: integer }
+                  open_payable: { type: integer, format: int64, description: Rupiah still to be collected on open bills }
+                  paid_count: { type: integer }
+                  collected: { type: integer, format: int64 }
+                  covered_by_bpjs: { type: integer, format: int64 }
+                  visits_without_bill: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bills/{id}:
+    get:
+      tags: [billing]
+      operationId: getBill
+      summary: One bill with its lines, totals, payment and diagnosis block
+      description: |
+        Admin, staff, finance, or the doctor of the visit (anyone else 404). The `diagnosis` block comes from the visit's chart for the claim check; `claim_problem` says what is missing (no diagnosis, no primary one, or no ICD-10 code) or is null. `waiting_prescriptions` is always empty until the pharmacy module exists. Audited as `bill.read` (ids only). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /bills/{id}/lines:
+    post:
+      tags: [billing]
+      operationId: addBillLine
+      summary: Add a cashier charge to an open bill
+      description: |
+        Admin and staff. Only `kind: other` can be added by hand (422 `kind_not_allowed` for lab, medicine, document and consultation: those lines come from their modules). `amount` is a whole number of rupiah from 1 to 100,000,000. A cashier line is never BPJS-covered. 409 `bill_already_paid`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, label, amount]
+              properties:
+                kind: { type: string, enum: [other] }
+                label: { type: string, minLength: 2, maxLength: 120 }
+                amount: { type: integer, format: int64, minimum: 1, maximum: 100000000 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bills/{id}/lines/{lineId}:
+    delete:
+      tags: [billing]
+      operationId: removeBillLine
+      summary: Remove a line of an open bill
+      description: |
+        Admin and staff. Consultation, document and cashier lines can be removed; lab and medicine lines are removed where they were created (409 `line_not_removable`). 409 `bill_already_paid`; 404 `line_not_found`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: lineId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The bill without the line, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /bills/{id}/payments:
+    post:
+      tags: [billing]
+      operationId: payBill
+      summary: Take payment and close the bill
+      description: |
+        Admin and staff. `Idempotency-Key` is required (400 `idempotency_key_missing`); a retry with the same key replays the first answer. The amount due is computed on the server from the stored lines; the client sends only the method and, for cash, the money received. Cash needs `received` of at least the amount due (422 `cash_insufficient` with `details.due` and `details.received`); QRIS and debit card store received = due. A bill with nothing payable (all lines covered) closes with `method: bpjs` whatever the request says. At least one line is needed (422 `bill_has_no_lines`). Payment and the status change are one transaction; a paid bill never changes again (409 `bill_already_paid`). Audited as `bill.payment.create`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method: { type: string, enum: [cash, qris, debit_card] }
+                received: { type: integer, format: int64, minimum: 0, description: Rupiah handed over; cash only }
+      responses:
+        "201": { description: Paid, content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bills/{id}/receipt:
+    get:
+      tags: [billing]
+      operationId: getBillReceipt
+      summary: The receipt of a paid bill
+      description: |
+        Admin, staff and finance. 409 `bill_not_paid` before payment. `format=pdf` answers 501 `not_implemented` for now (the JSON is what the web prints). `notes` says medicines are paid at the pharmacy when the facility bills the pharmacy separately and the bill has no medicine line. `logo_url` is null until facilities have a logo.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: format, in: query, schema: { type: string, enum: [json, pdf] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  facility:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      address: { type: string }
+                      phone: { type: string }
+                      logo_url: { type: string, nullable: true }
+                  number: { type: string }
+                  paid_at: { type: string, format: date-time }
+                  patient_name: { type: string }
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        label: { type: string }
+                        amount: { type: integer, format: int64 }
+                        covered: { type: boolean }
+                        note: { type: string, nullable: true }
+                  covered_total: { type: integer, format: int64 }
+                  payable: { type: integer, format: int64 }
+                  payment:
+                    type: object
+                    properties:
+                      method: { type: string, enum: [cash, qris, debit_card, bpjs] }
+                      received: { type: integer, format: int64 }
+                      change: { type: integer, format: int64 }
+                  served_by: { type: string }
+                  notes: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "501": { $ref: "#/components/responses/Error" }
   /ws/tickets:
     post:
       tags: [realtime]
@@ -8528,6 +8764,96 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    BillTotals:
+      type: object
+      properties:
+        total: { type: integer, format: int64 }
+        covered: { type: integer, format: int64 }
+        payable: { type: integer, format: int64 }
+    BillLine:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [consultation, lab, medicine, document, other] }
+        label: { type: string }
+        amount: { type: integer, format: int64 }
+        covered: { type: boolean }
+        ref: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        date: { type: string, format: date, nullable: true }
+    BillPayment:
+      type: object
+      properties:
+        method: { type: string, enum: [cash, qris, debit_card, bpjs] }
+        due: { type: integer, format: int64 }
+        received: { type: integer, format: int64 }
+        change: { type: integer, format: int64 }
+        paid_at: { type: string, format: date-time }
+        paid_by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            name: { type: string }
+    BillRow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: BIL-26-00001 }
+        visit_id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        patient_name: { type: string }
+        patient_age_label: { type: string, example: 6 yr 2 mo }
+        doctor_id: { type: string, format: uuid }
+        doctor_name: { type: string }
+        date: { type: string, format: date }
+        status: { type: string, enum: [open, paid] }
+        line_count: { type: integer }
+        totals: { $ref: "#/components/schemas/BillTotals" }
+        paid_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    Bill:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: BIL-26-00001 }
+        visit_id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        patient_name: { type: string }
+        patient_age_label: { type: string }
+        doctor_id: { type: string, format: uuid }
+        doctor_name: { type: string }
+        date: { type: string, format: date }
+        status: { type: string, enum: [open, paid] }
+        created_at: { type: string, format: date-time }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/BillLine" }
+        totals: { $ref: "#/components/schemas/BillTotals" }
+        payment:
+          type: object
+          nullable: true
+          allOf:
+            - { $ref: "#/components/schemas/BillPayment" }
+        diagnosis:
+          type: object
+          properties:
+            primary:
+              type: object
+              nullable: true
+              properties:
+                code: { type: string, nullable: true }
+                title: { type: string }
+                primary: { type: boolean }
+            secondary:
+              type: array
+              items:
+                type: object
+                properties:
+                  code: { type: string, nullable: true }
+                  title: { type: string }
+                  primary: { type: boolean }
+            claim_problem: { type: string, nullable: true }
+        waiting_prescriptions: { type: array, items: { type: object } }
     BpjsCardStatus:
       type: object
       properties:

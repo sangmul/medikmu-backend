@@ -64,7 +64,7 @@ All under `/api/v1`. Status: ☐ todo, ☑ in `api/openapi.yaml`. Derived from `
 - ☐ `GET /medicines`
 
 ## Phase 4 — Business
-- ☐ Billing: `/bills`, `/tariffs`, `/recap`, `/subscription`
+- ◐ Billing bills (implemented in `internal/billing`, #39, migration 000042; `/tariffs`, `/recap` and `/subscription` are #40 and #41): `POST|GET /bills`, `GET /bills/summary`, `GET /bills/{id}`, `POST /bills/{id}/lines`, `DELETE /bills/{id}/lines/{lineId}`, `POST /bills/{id}/payments`, `GET /bills/{id}/receipt`. One bill per visit, numbered `BIL-YY-NNNNN` from a per-facility-per-year counter. Money is integer rupiah (`bigint`, never negative); totals are computed from the stored lines and the client never sends an amount due. Payment is one transaction (payment row plus status), keyed by a required `Idempotency-Key`, and a paid bill is immutable; a fully covered bill closes as `bpjs`. Writes are admin and staff, reads add finance and the visit's own doctor. Other modules bill a visit through `billing.Service.AddLines` (idempotent by module and source id). Deviations from the issue: the consultation fee is the doctor's profile fee until the tariff list of #40; `waiting_prescriptions` is empty until pharmacy exists; the receipt is JSON (`format=pdf` answers 501); `logo_url` is null; the bill keeps a `payer` snapshot (bpjs or private) from the patient's payment type at opening.
 - ☐ Documents: `/documents` (sick notes etc.), public `GET /documents/verify/{code}`
 - ☐ `GET /dashboard/stats` (per role)
 
