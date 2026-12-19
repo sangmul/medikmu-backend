@@ -734,3 +734,9 @@ func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
+
+// MembersOf lists a facility's members for trusted in-process callers (cmd/api adapters, for example the permit overview of the
+// compliance module, which applies its own role check). It does no authorization: never expose it through an endpoint.
+func (s *Service) MembersOf(ctx context.Context, facilityID string) ([]domain.Member, error) {
+	return s.store.Members(ctx, facilityID)
+}
