@@ -16,6 +16,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/documents/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/pdf"
 )
 
 var (
@@ -29,15 +30,17 @@ func Label(t string) string { return labels[t] }
 
 // Service holds the use cases.
 type Service struct {
-	store    domain.Store
-	patients domain.Patients
-	visits   domain.Visits
-	signer   domain.Signer
-	fees     domain.Fees
-	appts    domain.Appointments
-	audit    audit.Recorder
-	now      func() time.Time
-	zone     *time.Location
+	store     domain.Store
+	patients  domain.Patients
+	visits    domain.Visits
+	signer    domain.Signer
+	fees      domain.Fees
+	appts     domain.Appointments
+	audit     audit.Recorder
+	now       func() time.Time
+	zone      *time.Location
+	identity  pdf.Identity
+	verifyURL string
 }
 
 // Option customises a Service.

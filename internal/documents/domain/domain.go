@@ -173,6 +173,21 @@ type Store interface {
 	Void(ctx context.Context, facilityID, id, by, reason string, now time.Time) (Document, error)
 	SetBilling(ctx context.Context, facilityID, id string, b Billing) error
 	SetAppointment(ctx context.Context, facilityID, id, appointmentID string) error
+	// Verify finds an issued or void document by its public code (and the printed number when given). It has no facility: the code
+	// is unique across the platform. ErrNotFound for anything else, with no way to tell the cases apart.
+	Verify(ctx context.Context, code, number string) (Verification, error)
+}
+
+// Verification is the minimal public answer about a letter; it holds no medical content and no identifier.
+type Verification struct {
+	Type         string
+	Number       string
+	Status       string
+	IssuedOn     string
+	VoidedOn     string
+	SignedBy     string
+	FacilityName string
+	PatientName  string
 }
 
 // VisitFacts is what documents need of a visit.

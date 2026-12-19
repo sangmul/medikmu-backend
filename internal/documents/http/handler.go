@@ -3,6 +3,8 @@ package documentshttp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/documents/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
+	"github.com/sangmul/medikmu-backend/internal/platform/pdf"
 )
 
 // Documents is the subset of the service the HTTP layer needs.
@@ -26,13 +29,16 @@ type Documents interface {
 	Issue(ctx context.Context, a authctx.Principal, id string, in service.IssueInput) (domain.Document, error)
 	Void(ctx context.Context, a authctx.Principal, id, reason string) (domain.Document, error)
 	Correct(ctx context.Context, a authctx.Principal, id string) (domain.Document, error)
+	PDF(ctx context.Context, a authctx.Principal, id string) (pdf.File, error)
+	Verify(ctx context.Context, code, number string) (service.PublicDocument, error)
 }
 
 // Handler serves the endpoints.
 type Handler struct {
 	svc    Documents
 	verify httpx.TokenVerifier
-	extra  []func(*http.ServeMux)
+	rate   *httpx.Limiter // every verify request, per IP
+	misses *httpx.Limiter // verify requests that found nothing, per IP: the guard against guessing codes
 }
 
 // Option customises a Handler.
@@ -40,7 +46,7 @@ type Option func(*Handler)
 
 // New returns a Handler.
 func New(svc Documents, verify httpx.TokenVerifier, opts ...Option) *Handler {
-	h := &Handler{svc: svc, verify: verify}
+	h := &Handler{svc: svc, verify: verify, rate: httpx.NewLimiter(20, 20), misses: httpx.NewHourlyLimiter(30)}
 	for _, o := range opts {
 		o(h)
 	}
@@ -58,9 +64,18 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/documents/{id}/issue", auth(http.HandlerFunc(h.issue)))
 	mux.Handle("POST /api/v1/documents/{id}/void", auth(http.HandlerFunc(h.void)))
 	mux.Handle("POST /api/v1/documents/{id}/correct", auth(http.HandlerFunc(h.correct)))
-	for _, f := range h.extra {
-		f(mux)
-	}
+	// GET /documents/{first}/{second} serves both /documents/{id}/pdf and the public /documents/verify/{code}: as two patterns they
+	// would overlap on /documents/verify/pdf, which ServeMux refuses.
+	mux.HandleFunc("GET /api/v1/documents/{first}/{second}", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.PathValue("first") == "verify":
+			h.verifyPublic(w, r)
+		case r.PathValue("second") == "pdf":
+			auth(http.HandlerFunc(h.pdf)).ServeHTTP(w, r)
+		default:
+			httpx.Error(w, http.StatusNotFound, "not_found", "Tidak ditemukan.")
+		}
+	})
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -287,4 +302,59 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("documents request failed", "error", err, "path", r.URL.Path)
 		httpx.Error(w, http.StatusInternalServerError, "internal_error", "Terjadi kesalahan pada server.")
 	}
+}
+
+func (h *Handler) pdf(w http.ResponseWriter, r *http.Request) {
+	a, _ := authctx.From(r.Context())
+	f, err := h.svc.PDF(r.Context(), a, r.PathValue("first"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	pdf.Serve(w, f, r.URL.Query().Get("download") == "true")
+}
+
+// notFound is the one answer for every miss of the public check.
+func notFound(w http.ResponseWriter) {
+	httpx.Error(w, http.StatusNotFound, "document_not_found", "Dokumen tidak ditemukan. Anggap surat ini belum terverifikasi.")
+}
+
+func (h *Handler) verifyPublic(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	ip := httpx.ClientIP(r, false)
+	if ok, retry := h.rate.Allow(ip); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+		httpx.Error(w, http.StatusTooManyRequests, "too_many_requests", "Terlalu banyak percobaan. Coba lagi nanti.")
+		return
+	}
+	code := r.PathValue("second")
+	res, err := h.svc.Verify(r.Context(), code, r.URL.Query().Get("number"))
+	var ve *domain.ValidationError
+	switch {
+	case errors.As(err, &ve):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Kode harus 8 karakter.", ve.Fields)
+		return
+	case errors.Is(err, domain.ErrNotFound):
+		// Only a hash prefix of the code is logged, for abuse analysis.
+		sum := sha256.Sum256([]byte(code))
+		slog.Info("document verification miss", "code_hash", hex.EncodeToString(sum[:4]))
+		if ok, retry := h.misses.Allow(ip); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+			httpx.Error(w, http.StatusTooManyRequests, "too_many_requests", "Terlalu banyak percobaan. Coba lagi nanti.")
+			return
+		}
+		notFound(w)
+		return
+	case err != nil:
+		slog.Error("document verification failed", "error", err)
+		httpx.Error(w, http.StatusInternalServerError, "internal_error", "Terjadi kesalahan pada server.")
+		return
+	}
+	v := res.Verification
+	doc := map[string]any{"type": v.Type, "type_label": res.TypeLabel, "number": v.Number, "issued_on": v.IssuedOn, "signed_by": v.SignedBy, "facility_name": v.FacilityName, "patient_masked": res.PatientMask}
+	if v.VoidedOn != "" {
+		doc["voided_on"] = v.VoidedOn
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"valid": res.Valid, "status": v.Status, "document": doc})
 }
