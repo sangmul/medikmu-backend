@@ -72,7 +72,7 @@ func (s *Service) computeChecks(ctx context.Context, pharmacyID string, p domain
 	if s.planner != nil {
 		items := make([]domain.PlanItem, len(p.Items))
 		for i, it := range p.Items {
-			items[i] = domain.PlanItem{Name: it.Name, MedicineCode: it.MedicineCode, Qty: it.QuantityCount, Compound: it.Compound != nil}
+			items[i] = domain.PlanItem{Name: it.Name, MedicineCode: it.MedicineCode, Qty: it.Count(), Compound: it.Compound != nil}
 		}
 		plan, err := s.planner.Plan(ctx, pharmacyID, items)
 		if err != nil {

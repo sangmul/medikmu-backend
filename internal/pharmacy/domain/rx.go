@@ -16,6 +16,7 @@ type RxPlanLine struct {
 	ProductID, Name, Strength, Unit string
 	Qty                             int
 	UnitPrice                       int64
+	Controlled                      bool
 }
 
 // RxLow is a matched line that would leave the product under its minimum.

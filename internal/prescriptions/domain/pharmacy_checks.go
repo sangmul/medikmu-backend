@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // The pharmacist's checks of a prescription (#60): the safety engine of #23 on the lines as the pharmacy received them, plus what only
@@ -88,3 +89,26 @@ var ErrNumberRequired = errors.New("number required")
 type NotReadyError struct{ Status string }
 
 func (e *NotReadyError) Error() string { return "not ready for pickup" }
+
+// Count is how many units the line takes from stock: the explicit count, else the leading whole number of the written quantity
+// ("1 bottle (60 mL)" is 1). Nil when there is none.
+func (i Item) Count() *int {
+	if i.QuantityCount != nil {
+		return i.QuantityCount
+	}
+	q := strings.TrimSpace(i.Quantity)
+	n, digits := 0, 0
+	for _, r := range q {
+		if r < '0' || r > '9' {
+			break
+		}
+		if digits++; digits > 6 {
+			return nil // not a quantity anyone prescribes
+		}
+		n = n*10 + int(r-'0')
+	}
+	if digits == 0 || n < 1 {
+		return nil
+	}
+	return &n
+}

@@ -11600,6 +11600,75 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/dispense:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [pharmacy]
+      operationId: dispensePharmacyPrescription
+      summary: Hand a ready prescription over and sell it
+      description: >
+        Pharmacist, admin, staff (staff get 403 `pharmacist_required` while the facility setting is on). Only `ready_for_pickup` can be handed over (409 `invalid_status_transition`). One transaction under the prescription's row lock: FEFO stock is deducted (expired and quarantined batches never count), `dispense` movements are written with the rx number as ref (and the witness on controlled products), the sale with its items, fees and batch allocations is stored, an optional medicine line is booked on the visit bill, and the prescription becomes `collected`. Any failure rolls all of it back. Value is the sum of matched quantity times catalogue price plus the fees. `covered` (BPJS): the patient pays 0, `total` 0, the value stays as a claim. `billed`: nothing is paid here, the value is added as a `medicine` line on the bill of the prescription's own visit (only when the prescriber facility is this pharmacy, else 409 `visit_not_found`; 409 `visit_bill_paid` when that bill is paid). Cash needs `paid >= total` (422 `cash_less_than_total`), change is `paid - total`; QRIS and debit are paid exactly. A prescription with no priced line and no fee (an unpriced compound only) records the stock and the hand-over but no sale (`sale` is null). Compounds and lines not in the catalogue are skipped for stock. A retry with the same Idempotency-Key returns the first answer and never deducts twice. Audited as `pharmacy.dispense` with the prescription and sale ids only.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DispenseRequest" }
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DispenseResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/dispense-preview:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [pharmacy]
+      operationId: previewPharmacyDispense
+      summary: What handing a prescription over would take
+      description: >
+        Pharmacist, admin, staff. Changes nothing. Lines are the prescription's lines matched to active products by formulary code, else by name; `allocations` is the FEFO plan (empty while a shortage exists); `unmatched` lists compounds and lines not in the catalogue (they are charged with fees, not stock). `default_mode` is `here` when the pharmacy bills separately and `bill` when combined. `visit` is present for an in-clinic pharmacy when the prescription's visit has a bill. Audited as a pharmacy read.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DispensePreview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /pharmacy/sales/{id}/receipt:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacySaleReceipt
+      summary: The data of a sale receipt
+      description: >
+        Pharmacist, admin, staff, finance. Printing stays on the client. `footer_note` appears for a pharmacy that bills separately on a prescription sale not charged to the visit bill. `refunded` is the amount returned later (0 until returns exist).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SaleReceipt" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -16512,3 +16581,188 @@ components:
               type: array
               items: { type: string }
             value: { type: integer, format: int64 }
+    DispenseRequest:
+      type: object
+      required: [collector, payment]
+      properties:
+        collector:
+          type: object
+          required: [relation, id_checked]
+          properties:
+            relation: { type: string, enum: [patient_or_guardian, other] }
+            name: { type: string, description: "Who collects, when relation is other (at least 3 characters)" }
+            id_checked: { type: boolean, description: "Must be true: the pharmacist checked the collector's identity" }
+        payment:
+          type: object
+          properties:
+            covered: { type: boolean }
+            billed: { type: boolean }
+            method: { type: string, enum: [cash, qris, debit], description: "Ignored when covered or billed" }
+            paid: { type: integer, format: int64, description: "Cash handed over" }
+        fees:
+          type: array
+          items:
+            type: object
+            required: [label, amount]
+            properties:
+              label: { type: string, maxLength: 120 }
+              amount: { type: integer, format: int64, minimum: 1 }
+        billing_note: { type: string, maxLength: 300, nullable: true }
+        witness_user_id: { type: string, format: uuid, nullable: true, description: "Required when the plan holds a controlled product" }
+    Sale:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: INV-26-00012 }
+        source: { type: string, enum: [counter, prescription] }
+        rx_number: { type: string, nullable: true }
+        at: { type: string, format: date-time }
+        customer: { type: string }
+        method: { type: string, enum: [cash, qris, debit, bpjs, visit_bill] }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              unit: { type: string }
+              qty: { type: integer }
+              unit_price: { type: integer, format: int64 }
+        fees:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              amount: { type: integer, format: int64 }
+        value: { type: integer, format: int64 }
+        total: { type: integer, format: int64 }
+        paid: { type: integer, format: int64 }
+        change: { type: integer, format: int64 }
+        bpjs_covered: { type: boolean }
+        billing_note: { type: string, nullable: true }
+        cost: { type: integer, format: int64 }
+        cost_known: { type: boolean }
+        allocations:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              batch_id: { type: string, format: uuid }
+              batch_no: { type: string }
+              expiry: { type: string, format: date }
+              qty: { type: integer }
+              unit_cost: { type: integer, format: int64, nullable: true }
+              returned: { type: integer }
+        returns:
+          type: array
+          items: { type: object }
+        served_by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            full_name: { type: string }
+    DispenseResult:
+      type: object
+      properties:
+        prescription:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [collected] }
+            collected_by: { type: string, nullable: true }
+        sale:
+          type: object
+          allOf:
+            - { $ref: "#/components/schemas/Sale" }
+          nullable: true
+        visit_bill_line_id: { type: string, format: uuid, nullable: true }
+    DispensePreview:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              unit: { type: string }
+              qty: { type: integer }
+              unit_price: { type: integer, format: int64 }
+        allocations:
+          type: array
+          items:
+            type: object
+            properties:
+              batch_id: { type: string, format: uuid }
+              batch_no: { type: string }
+              expiry: { type: string, format: date }
+              qty: { type: integer }
+        shortages:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              need: { type: integer }
+              have: { type: integer }
+        unmatched:
+          type: array
+          items: { type: string }
+        catalogue_value: { type: integer, format: int64 }
+        needs_witness: { type: boolean }
+        default_mode: { type: string, enum: [here, bill] }
+        visit:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            bill_status: { type: string }
+        bpjs_patient: { type: boolean }
+    SaleReceipt:
+      type: object
+      properties:
+        pharmacy:
+          type: object
+          properties:
+            name: { type: string }
+            address: { type: string }
+            phone: { type: string }
+            license_no: { type: string, nullable: true }
+        number: { type: string }
+        at: { type: string, format: date-time }
+        rx_number: { type: string, nullable: true }
+        customer: { type: string }
+        served_by: { type: string }
+        method: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              qty: { type: integer }
+              unit_price: { type: integer, format: int64 }
+              line_total: { type: integer, format: int64 }
+        fees:
+          type: array
+          items:
+            type: object
+            properties:
+              label: { type: string }
+              amount: { type: integer, format: int64 }
+        value: { type: integer, format: int64 }
+        total: { type: integer, format: int64 }
+        paid: { type: integer, format: int64 }
+        change: { type: integer, format: int64 }
+        refunded: { type: integer, format: int64 }
+        bpjs_covered: { type: boolean }
+        billing_note: { type: string, nullable: true }
+        footer_note: { type: string, nullable: true }
