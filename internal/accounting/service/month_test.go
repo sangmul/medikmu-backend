@@ -121,7 +121,9 @@ func TestMonthChecksAndFlow(t *testing.T) {
 	if _, err := s.Lock(ctx, admin, "2026-10"); !errors.Is(err, domain.ErrNotPrepared) {
 		t.Errorf("lock without a prepare: %v", err)
 	}
-	s.Confirm(ctx, admin, "2026-10", "bank", true)
+	if _, err := s.Confirm(ctx, admin, "2026-10", "bank", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.Prepare(ctx, admin, "2026-10"); err != nil {
 		t.Fatal(err)
 	}
