@@ -163,7 +163,7 @@ func (s *Service) Admit(ctx context.Context, a authctx.Principal, in domain.Admi
 	now := s.now()
 	adm, err := s.adm.Admit(ctx, a.FacilityID, domain.AdmitRecord{
 		Snapshot: snap, Source: in.Source, SourceRef: in.SourceRef, Diagnosis: in.Diagnosis, DoctorID: in.DoctorID, DoctorName: doctorName,
-		BedID: in.BedID, ByID: a.UserID, ByName: by, Year: now.In(s.loc).Year(), MaxActive: min(domain.MaxBeds, set.BedCount), Now: now,
+		BedID: in.BedID, BPJS: snap.BPJS, ByID: a.UserID, ByName: by, Year: now.In(s.loc).Year(), MaxActive: min(domain.MaxBeds, set.BedCount), Now: now,
 	})
 	if err != nil {
 		return AdmissionView{}, err
@@ -528,7 +528,11 @@ func (s *Service) SignRound(ctx context.Context, a authctx.Principal, id string,
 	if err != nil {
 		return domain.Round{}, err
 	}
-	return r, s.recAdm(ctx, a, "inpatient.round_sign", adm, map[string]any{"round_id": r.ID})
+	if err := s.recAdm(ctx, a, "inpatient.round_sign", adm, map[string]any{"round_id": r.ID}); err != nil {
+		return domain.Round{}, err
+	}
+	s.chargeVisite(ctx, a, adm, r.Date)
+	return r, nil
 }
 
 // AddAddendum is POST .../rounds/{round_id}/addenda.

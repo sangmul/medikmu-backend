@@ -186,6 +186,8 @@ type Occupants interface {
 // Facilities tells what kind a facility is.
 type Facilities interface {
 	Kind(ctx context.Context, facilityID string) (string, error)
+	// Profile is the letterhead for printed letters.
+	Profile(ctx context.Context, facilityID string) (Profile, error)
 }
 
 // Store persists settings and beds. Every method filters by facility.
