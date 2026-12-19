@@ -91,4 +91,6 @@ type Store interface {
 	ProcurementStore
 	ReceivingStore
 	ControlledStore
+	RxStore
+	SaleStore
 }

@@ -17,6 +17,8 @@ import (
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
 	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
+	pharmacyservice "github.com/sangmul/medikmu-backend/internal/pharmacy/service"
+	pharmacystore "github.com/sangmul/medikmu-backend/internal/pharmacy/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
@@ -56,6 +58,7 @@ func TestPharmacyHandoffEndToEnd(t *testing.T) {
 	notifSvc := notificationsservice.New(notificationsstore.New(pool))
 	stack := newClinicalStack(pool, au, nil)
 	stack.rxSigner.auth = authSvc
+	stack.rxPlanner.svc = pharmacyservice.New(pharmacystore.New(pool), au) // the stock side of the checks (#60)
 	stack.rxSettings.facilities = facSvc
 	stack.rxNotices.svc = notifSvc
 	srv := httpx.NewRouter(config.Config{},
@@ -196,6 +199,11 @@ func TestPharmacyHandoffEndToEnd(t *testing.T) {
 	}
 	if code, m := do("POST", base+"/verify", apt, `{"note":"substitute brand"}`); code != 200 || m["status"] != "preparing" || m["verified_by_name"] != "apt. Wulan" {
 		t.Fatalf("verify: %d %v", code, m)
+	}
+	// #60: the checks snapshot was written inside the verification's transaction (it would wait on the row lock otherwise).
+	var snaps int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM rx_verification_checks WHERE prescription_id = $1::uuid AND facility_id = $2::uuid`, rxID, pharmacy).Scan(&snaps); err != nil || snaps != 1 {
+		t.Fatalf("checks snapshot: %d %v", snaps, err)
 	}
 	if code, m := do("POST", base+"/verify", apt, ""); code != 409 || errCode(m) != "invalid_transition" {
 		t.Fatalf("verify twice: %d %v", code, m)

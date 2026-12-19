@@ -29,10 +29,13 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 // Service holds the use cases.
 type Service struct {
-	store domain.Store
-	audit audit.Recorder
-	now   func() time.Time
-	zone  *time.Location
+	store    domain.Store
+	audit    audit.Recorder
+	now      func() time.Time
+	zone     *time.Location
+	desk     domain.RxDesk
+	billing  domain.VisitBilling
+	identity domain.Identity
 	// onInvoicePaid is the hook accounting uses to post a supplier payment.
 	onInvoicePaid func(ctx context.Context, who authctx.Principal, inv domain.Invoice, method, reference string)
 }

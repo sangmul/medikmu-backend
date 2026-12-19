@@ -592,6 +592,18 @@ func (s *Service) ChargeVisit(ctx context.Context, facilityID, visitID string, l
 	return Charged{BillID: b.ID}, nil
 }
 
+// VisitBillStatus is the status of the visit's bill ("" when it has none). The pharmacy's pickup panel shows it; nothing is written.
+func (s *Service) VisitBillStatus(ctx context.Context, facilityID, visitID string) (string, error) {
+	b, err := s.store.ByVisit(ctx, facilityID, visitID)
+	if errors.Is(err, domain.ErrBillNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return b.Status, nil
+}
+
 // PatientBills returns the newest bills of a patient of the facility, for the patient app. There is no authorization here: the
 // caller (the patientview module) has resolved the family link and audits the read. Nothing is written.
 func (s *Service) PatientBills(ctx context.Context, facilityID, patientID string, limit int) ([]domain.Bill, error) {
