@@ -10192,7 +10192,7 @@ components:
         ward: { type: string, example: A }
         status: { type: string, enum: [available, occupied, cleaning, out_of_service] }
         reason: { type: string, nullable: true, description: Why the bed is out of service }
-        admission: { allOf: [{ $ref: "#/components/schemas/BedStay" }], nullable: true }
+        admission: { type: object, nullable: true, allOf: [{ $ref: "#/components/schemas/BedStay" }] }
     BedBoardSummary:
       type: object
       properties:
