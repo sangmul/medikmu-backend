@@ -30,6 +30,9 @@ import (
 	chathttp "github.com/sangmul/medikmu-backend/internal/chat/http"
 	chatservice "github.com/sangmul/medikmu-backend/internal/chat/service"
 	chatstore "github.com/sangmul/medikmu-backend/internal/chat/store"
+	compliancehttp "github.com/sangmul/medikmu-backend/internal/compliance/http"
+	complianceservice "github.com/sangmul/medikmu-backend/internal/compliance/service"
+	compliancestore "github.com/sangmul/medikmu-backend/internal/compliance/store"
 	dashboardhttp "github.com/sangmul/medikmu-backend/internal/dashboard/http"
 	dashboardservice "github.com/sangmul/medikmu-backend/internal/dashboard/service"
 	dashboardstore "github.com/sangmul/medikmu-backend/internal/dashboard/store"
@@ -256,6 +259,10 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Compliance (#50): the clinic's standards profile, papers and the team's practice permits.
+	complianceSvc := complianceservice.New(compliancestore.New(pool), complianceFacilities{facilitiesSvc}, complianceTeam{facilitiesSvc}, complianceCredentials{settingsSvc}, auditor,
+		complianceservice.WithFiles(complianceFiles{filesSvc}))
+	mounts = append(mounts, compliancehttp.New(complianceSvc, authSvc.VerifyAccessToken).Mount)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
