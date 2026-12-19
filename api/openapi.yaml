@@ -13656,7 +13656,7 @@ components:
       required: [name]
       properties:
         name: { type: string, maxLength: 120 }
-        whatsapp: { type: string, nullable: true, example: "6281211110002", description: Digits only, international form without +. }
+        whatsapp: { type: string, nullable: true, example: "6281211110002", description: "Digits only; international form without +." }
         contact: { type: string, nullable: true, maxLength: 120 }
         credit_limit: { type: integer, format: int64, minimum: 0, default: 0 }
         verified: { type: boolean, default: false }
