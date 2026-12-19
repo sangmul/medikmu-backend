@@ -377,7 +377,7 @@ func (s *Postgres) List(ctx context.Context, facilityID string, f domain.ListFil
 	for rows.Next() {
 		var b domain.Bill
 		var total, covered int64
-		if err := rows.Scan(&b.ID, &b.FacilityID, &b.Number, &b.VisitID, &b.PatientID, &b.PatientName, &b.AgeLabel, &b.DoctorID, &b.DoctorName, &b.Date, &b.Status, &b.BPJS, &b.CreatedAt, &b.PaidAt,
+		if err := rows.Scan(&b.ID, &b.FacilityID, &b.Number, &b.VisitID, &b.RefType, &b.PatientID, &b.PatientName, &b.AgeLabel, &b.DoctorID, &b.DoctorName, &b.Date, &b.Status, &b.BPJS, &b.CreatedAt, &b.PaidAt,
 			&b.LineCount, &total, &covered); err != nil {
 			return nil, "", fmt.Errorf("scan bill: %w", err)
 		}
