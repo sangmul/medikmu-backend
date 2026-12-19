@@ -8432,6 +8432,162 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "501": { $ref: "#/components/responses/Error" }
+  /doctors/{userId}/consultation-fees:
+    get:
+      tags: [billing]
+      operationId: getDoctorFees
+      summary: A doctor's consultation fee list
+      description: |
+        `userId` may be `me`. Admin, finance and staff read any doctor of the facility; a doctor reads their own; anyone else 403. A doctor who never saved a list gets the standard one with `is_default: true` (the standard rows have ids `default-<code>`). 404 `user_not_found` for a user who is not a doctor of this facility. A saved `consultation` row is the fee a new in-person bill charges; without a saved list the doctor profile fee is used (and always for video visits). Existing bills keep their amounts.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DoctorFees" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [billing]
+      operationId: putDoctorFees
+      summary: Replace a doctor's consultation fee list
+      description: |
+        Only the doctor themself (`me` or their own id). The list is replaced as a whole in one transaction; ids are generated. Rules: `amount` is whole rupiah from 10,000 to 100,000,000; `code` is consultation, follow_up, vaccination, home_visit or other; `name` 2-80 characters; `length_minutes` 5-240; at least one `consultation` row; at most 20 rows. 422 `validation_failed` with `details` keyed like `fees[1].amount`. Audited as `fees.update`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fees]
+              properties:
+                fees:
+                  type: array
+                  items:
+                    type: object
+                    required: [code, name, length_minutes, amount]
+                    properties:
+                      code: { type: string, enum: [consultation, follow_up, vaccination, home_visit, other] }
+                      name: { type: string, minLength: 2, maxLength: 80 }
+                      length_minutes: { type: integer, minimum: 5, maximum: 240 }
+                      amount: { type: integer, format: int64, minimum: 10000, maximum: 100000000 }
+      responses:
+        "200": { description: The saved list, content: { application/json: { schema: { $ref: "#/components/schemas/DoctorFees" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /consultation-fees:
+    get:
+      tags: [billing]
+      operationId: listConsultationFees
+      summary: Every doctor's fees (the manager's tariff screen)
+      description: Admin and finance. The doctors of the active facility, each with their saved list or the standard one.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id: { type: string, format: uuid }
+                        doctor_name: { type: string }
+                        is_default: { type: boolean }
+                        fees:
+                          type: array
+                          items: { $ref: "#/components/schemas/DoctorFee" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /tariffs:
+    get:
+      tags: [billing]
+      operationId: getTariffs
+      summary: Clinic lab prices and letter fees
+      description: |
+        Admin, finance, staff and doctors (read). `lab_prices` lists the lab catalogue; `amount` is the clinic price or, without one, `standard_amount`. `document_fees` always has the four keys; 0 means free.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Tariffs" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [billing]
+      operationId: putTariffs
+      summary: Replace the clinic's lab prices and letter fees
+      description: |
+        Admin only. `lab_prices` is the full set of clinic prices (a test left out goes back to its standard price): `amount` is whole rupiah from 1,000. 422 `unknown_test` for a code that is not in the catalogue. `document_fees` keys are sick_leave, health_cert, referral and control, whole rupiah 0..10,000,000; keys left out keep their value. Prices apply to new charges only; a bill line keeps the amount it was charged. Audited as `tariffs.update`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lab_prices:
+                  type: array
+                  items:
+                    type: object
+                    required: [test_code, amount]
+                    properties:
+                      test_code: { type: string }
+                      amount: { type: integer, format: int64, minimum: 1000, maximum: 100000000 }
+                document_fees:
+                  type: object
+                  additionalProperties: { type: integer, format: int64, minimum: 0, maximum: 10000000 }
+      responses:
+        "200": { description: The saved tariffs, content: { application/json: { schema: { $ref: "#/components/schemas/Tariffs" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /billing/recap:
+    get:
+      tags: [billing]
+      operationId: getBillingRecap
+      summary: Takings by doctor
+      description: |
+        Admin, staff and finance see every doctor; a doctor always gets only their own row, and `total` is that row (`doctor_id` is ignored for them). A paid bill counts on the Asia/Jakarta day of its payment, for the doctor of its visit: `visits` +1, `collected` adds the uncovered line amounts by kind (document and other both go to `other`), `covered` adds the covered amounts. An open bill counts only in `open` (what is payable) when its date is in range. Doctors of the facility with no activity appear with zeros. Sorted by `collected` desc, then name. The range is at most 366 days (422 otherwise). `format=csv` returns `text/csv` with a BOM, a `Total` row and formula-safe cells, and is audited as `bill.recap.export`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: doctor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  rows:
+                    type: array
+                    items: { $ref: "#/components/schemas/RecapRow" }
+                  total: { $ref: "#/components/schemas/RecapRow" }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /ws/tickets:
     post:
       tags: [realtime]
@@ -8764,6 +8920,57 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    DoctorFee:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string, enum: [consultation, follow_up, vaccination, home_visit, other] }
+        name: { type: string }
+        length_minutes: { type: integer }
+        amount: { type: integer, format: int64 }
+    DoctorFees:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        is_default: { type: boolean }
+        fees:
+          type: array
+          items: { $ref: "#/components/schemas/DoctorFee" }
+        updated_at: { type: string, format: date-time, nullable: true }
+    Tariffs:
+      type: object
+      properties:
+        lab_prices:
+          type: array
+          items:
+            type: object
+            properties:
+              test_code: { type: string }
+              test_name: { type: string }
+              amount: { type: integer, format: int64 }
+              standard_amount: { type: integer, format: int64 }
+              bpjs_covered: { type: boolean }
+        document_fees:
+          type: object
+          properties:
+            sick_leave: { type: integer, format: int64 }
+            health_cert: { type: integer, format: int64 }
+            referral: { type: integer, format: int64 }
+            control: { type: integer, format: int64 }
+        updated_at: { type: string, format: date-time, nullable: true }
+    RecapRow:
+      type: object
+      properties:
+        doctor_id: { type: string, format: uuid }
+        doctor_name: { type: string }
+        visits: { type: integer }
+        consultation: { type: integer, format: int64 }
+        lab: { type: integer, format: int64 }
+        medicines: { type: integer, format: int64 }
+        other: { type: integer, format: int64 }
+        collected: { type: integer, format: int64 }
+        covered: { type: integer, format: int64 }
+        open: { type: integer, format: int64 }
     BillTotals:
       type: object
       properties:

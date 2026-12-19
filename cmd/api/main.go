@@ -216,9 +216,11 @@ func run() error {
 	sched.bookingDir.dir = directorySvc
 	sched.bookingFamily.svc = familySvc
 	// Billing (#39): one bill per visit; payments are idempotent.
-	billingSvc := billingservice.New(billingstore.New(pool), billingVisits{appointmentsSvc}, billingPatients{patientsSvc}, billingFees{doctorsSvc}, auditor,
-		billingservice.WithDiagnoses(billingDiagnoses{recordsSvc}), billingservice.WithFacility(billingFacility{facilitiesSvc}))
-	mounts = append(mounts, billinghttp.New(billingSvc, authSvc.VerifyAccessToken, billinghttp.WithIdempotency(idemStore)).Mount)
+	billingStore := billingstore.New(pool)
+	billingSvc := billingservice.New(billingStore, billingVisits{appointmentsSvc}, billingPatients{patientsSvc}, billingFees{doctorsSvc}, auditor,
+		billingservice.WithDiagnoses(billingDiagnoses{recordsSvc}), billingservice.WithFacility(billingFacility{facilitiesSvc}), billingservice.WithTariffs(billingStore))
+	tariffSvc := billingservice.NewTariffs(billingStore, billingDoctors{doctorsSvc}, billingLabs{labsSvc}, auditor)
+	mounts = append(mounts, billinghttp.New(billingSvc, authSvc.VerifyAccessToken, billinghttp.WithIdempotency(idemStore), billinghttp.WithTariffs(tariffSvc)).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
 		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))

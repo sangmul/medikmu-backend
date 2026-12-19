@@ -7,8 +7,10 @@ import (
 	appointmentsdomain "github.com/sangmul/medikmu-backend/internal/appointments/domain"
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
 	billingdomain "github.com/sangmul/medikmu-backend/internal/billing/domain"
+	doctorsdomain "github.com/sangmul/medikmu-backend/internal/doctors/domain"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
+	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
@@ -108,4 +110,47 @@ func (f billingFacility) PharmacyBilling(ctx context.Context, who authctx.Princi
 		return "", err
 	}
 	return st.PharmacyBilling, nil
+}
+
+// billingDoctors lists the facility's doctors for the fee screens and the recap. Billing has authorized the caller already, so the
+// directory is read as the facility's admin.
+type billingDoctors struct{ svc *doctorsservice.Service }
+
+var _ billingdomain.Doctors = billingDoctors{}
+
+func (d billingDoctors) Doctors(ctx context.Context, who authctx.Principal) ([]billingdomain.DoctorRef, error) {
+	admin := authctx.Principal{UserID: who.UserID, FacilityID: who.FacilityID, Role: billingdomain.RoleAdmin}
+	var out []billingdomain.DoctorRef
+	var cur *doctorsdomain.Cursor
+	for {
+		page, err := d.svc.List(ctx, admin, doctorsservice.ListInput{Cursor: cur, Limit: 100})
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range page.Doctors {
+			out = append(out, billingdomain.DoctorRef{UserID: x.UserID, Name: x.FullName})
+		}
+		if page.Next == nil {
+			return out, nil
+		}
+		cur = page.Next
+	}
+}
+
+// billingLabs reads the lab catalogue with its standard prices.
+type billingLabs struct{ svc *labsservice.Service }
+
+var _ billingdomain.LabCatalog = billingLabs{}
+
+func (l billingLabs) Tests(ctx context.Context, facilityID string) ([]billingdomain.LabTest, error) {
+	rows, err := l.svc.AllTests(ctx, facilityID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]billingdomain.LabTest, len(rows))
+	for i, t := range rows {
+		name := t.Name
+		out[i] = billingdomain.LabTest{Code: t.Code, Name: name, StandardAmount: t.PriceIDR, BPJSCovered: t.BPJSCovered}
+	}
+	return out, nil
 }
