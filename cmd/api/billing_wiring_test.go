@@ -81,7 +81,7 @@ func TestBillingEndToEnd(t *testing.T) {
 	visit := func(patient, doctor, status string) string {
 		slot++
 		return one(`INSERT INTO appointments (facility_id, doctor_user_id, patient_id, starts_at, minutes, status, kind, source)
-			VALUES ($1, $2, $3, date_trunc('day', now()) + ($5 || ' minutes')::interval, 15, $4, 'inperson', 'staff') RETURNING id::text`, fac, doctor, patient, status, fmt.Sprint(slot*20))
+			VALUES ($1, $2, $3, date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta' + ($5 || ' minutes')::interval, 15, $4, 'inperson', 'staff') RETURNING id::text`, fac, doctor, patient, status, fmt.Sprint(slot*20))
 	}
 	v1, vBooked, vBPJS, vNoFee := visit(pat, doc, "waiting"), visit(pat, doc, "booked"), visit(bpjsPat, doc, "done"), visit(pat, doc2, "waiting")
 
