@@ -28,11 +28,14 @@ type fakeStore struct {
 	owner     map[string]string
 	seq       int
 	inUse     map[string]bool
+	products  map[string]domain.Product
+	pOwner    map[string]string
+	stock     map[string]int
 }
 
 func newFake() *fakeStore {
 	return &fakeStore{kinds: map[string]string{facA: "clinic", facB: "pharmacy"}, billing: map[string]string{}, required: map[string]bool{},
-		suppliers: map[string]domain.Supplier{}, owner: map[string]string{}, inUse: map[string]bool{}}
+		suppliers: map[string]domain.Supplier{}, owner: map[string]string{}, inUse: map[string]bool{}, products: map[string]domain.Product{}, pOwner: map[string]string{}, stock: map[string]int{}}
 }
 
 func (f *fakeStore) FacilityKind(_ context.Context, id string) (string, error) {
@@ -108,4 +111,60 @@ func who(fac, role string) authctx.Principal {
 func newSvc() (*Service, *fakeStore, *audit.Memory) {
 	f, a := newFake(), &audit.Memory{}
 	return New(f, a), f, a
+}
+
+func (f *fakeStore) ListProducts(_ context.Context, fac string, q domain.ProductQuery) ([]domain.Product, error) {
+	var out []domain.Product
+	for _, p := range f.products {
+		if f.pOwner[p.ID] == fac && p.Active == q.Active {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if len(out) > q.Limit+1 {
+		out = out[:q.Limit+1]
+	}
+	return out, nil
+}
+func (f *fakeStore) GetProduct(_ context.Context, fac, id, _ string) (domain.Product, error) {
+	if f.pOwner[id] != fac {
+		return domain.Product{}, domain.ErrProductNotFound
+	}
+	return f.products[id], nil
+}
+func (f *fakeStore) ProductBatches(context.Context, string, string, string) ([]domain.Batch, error) {
+	return nil, nil
+}
+func (f *fakeStore) CreateProduct(_ context.Context, fac, _ string, p domain.Product) (domain.Product, error) {
+	for id, o := range f.products {
+		if f.pOwner[id] == fac && strings.EqualFold(o.Name, p.Name) && strings.EqualFold(o.Strength, p.Strength) {
+			return domain.Product{}, domain.ErrProductExists
+		}
+	}
+	f.seq++
+	p.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", f.seq)
+	f.products[p.ID], f.pOwner[p.ID] = p, fac
+	return p, nil
+}
+func (f *fakeStore) UpdateProduct(_ context.Context, fac, id, _ string, p domain.Product) (domain.Product, domain.Product, error) {
+	prev, ok := f.products[id]
+	if !ok || f.pOwner[id] != fac {
+		return domain.Product{}, domain.Product{}, domain.ErrProductNotFound
+	}
+	if prev.Controlled != p.Controlled && f.stock[id] > 0 {
+		return domain.Product{}, domain.Product{}, domain.ErrControlledHasStock
+	}
+	p.ID = id
+	f.products[id] = p
+	return p, prev, nil
+}
+func (f *fakeStore) DeleteProduct(_ context.Context, fac, id string) error {
+	if f.pOwner[id] != fac {
+		return domain.ErrProductNotFound
+	}
+	if f.stock[id] > 0 {
+		return domain.ErrProductInUse
+	}
+	delete(f.products, id)
+	return nil
 }

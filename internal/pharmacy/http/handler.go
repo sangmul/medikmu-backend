@@ -23,6 +23,11 @@ type Pharmacy interface {
 	CreateSupplier(ctx context.Context, who authctx.Principal, in service.SupplierInput) (domain.Supplier, error)
 	UpdateSupplier(ctx context.Context, who authctx.Principal, id string, in service.SupplierInput) (domain.Supplier, error)
 	DeleteSupplier(ctx context.Context, who authctx.Principal, id string) error
+	ListProducts(ctx context.Context, who authctx.Principal, in service.ProductList) (service.ProductPage, error)
+	GetProduct(ctx context.Context, who authctx.Principal, id string) (service.ProductDetail, error)
+	CreateProduct(ctx context.Context, who authctx.Principal, in service.ProductInput) (domain.Product, error)
+	UpdateProduct(ctx context.Context, who authctx.Principal, id string, in service.ProductInput) (domain.Product, error)
+	DeleteProduct(ctx context.Context, who authctx.Principal, id string) error
 }
 
 // Handler serves the endpoints.
@@ -53,6 +58,11 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/pharmacy/suppliers", h.createSupplier)
 	route("PUT /api/v1/pharmacy/suppliers/{id}", h.updateSupplier)
 	route("DELETE /api/v1/pharmacy/suppliers/{id}", h.deleteSupplier)
+	route("GET /api/v1/pharmacy/products", h.listProducts)
+	route("POST /api/v1/pharmacy/products", h.createProduct)
+	route("GET /api/v1/pharmacy/products/{id}", h.getProduct)
+	route("PUT /api/v1/pharmacy/products/{id}", h.updateProduct)
+	route("DELETE /api/v1/pharmacy/products/{id}", h.deleteProduct)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -113,6 +123,14 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusConflict, "supplier_exists", "Pemasok dengan nama itu sudah ada.")
 	case errors.Is(err, domain.ErrSupplierInUse):
 		httpx.Error(w, http.StatusConflict, "supplier_in_use", "Pemasok masih dipakai oleh pesanan, faktur, atau produk.")
+	case errors.Is(err, domain.ErrProductNotFound):
+		httpx.Error(w, http.StatusNotFound, "product_not_found", "Produk tidak ditemukan.")
+	case errors.Is(err, domain.ErrProductExists):
+		httpx.Error(w, http.StatusConflict, "product_exists", "Produk dengan nama dan kekuatan itu sudah ada.")
+	case errors.Is(err, domain.ErrProductInUse):
+		httpx.Error(w, http.StatusConflict, "product_in_use", "Produk sudah dipakai; nonaktifkan saja.")
+	case errors.Is(err, domain.ErrControlledHasStock):
+		httpx.Error(w, http.StatusConflict, "controlled_has_stock", "Status obat terkontrol tidak dapat diubah selama masih ada stok.")
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):
