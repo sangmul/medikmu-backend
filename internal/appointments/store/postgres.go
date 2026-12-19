@@ -31,6 +31,7 @@ func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
 const (
 	pgUniqueViolation    = "23505"
 	pgExclusionViolation = "23P01"
+	pgDeadlockDetected   = "40P01"
 	overlapConstraint    = "appointments_no_overlap"
 	codeIndex            = "appointments_booking_code_uidx"
 )
@@ -216,7 +217,9 @@ func (s *Postgres) mapWriteErr(ctx context.Context, err error, what, facilityID,
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch {
-		case pgErr.Code == pgExclusionViolation && pgErr.ConstraintName == overlapConstraint:
+		// Two requests inserting overlapping ranges can also deadlock on the exclusion constraint; Postgres aborts one of them. For a
+		// write of an appointment that is the same answer as losing the race: the slot is taken (409), never a 500.
+		case (pgErr.Code == pgExclusionViolation && pgErr.ConstraintName == overlapConstraint) || pgErr.Code == pgDeadlockDetected:
 			e := &domain.SlotTakenError{}
 			qerr := s.pool.QueryRow(ctx, `
 				SELECT a.id::text, to_char(a.starts_at AT TIME ZONE f.timezone, 'HH24:MI')
