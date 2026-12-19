@@ -35,6 +35,9 @@ import (
 	compliancehttp "github.com/sangmul/medikmu-backend/internal/compliance/http"
 	complianceservice "github.com/sangmul/medikmu-backend/internal/compliance/service"
 	compliancestore "github.com/sangmul/medikmu-backend/internal/compliance/store"
+	consenthttp "github.com/sangmul/medikmu-backend/internal/consent/http"
+	consentservice "github.com/sangmul/medikmu-backend/internal/consent/service"
+	consentstore "github.com/sangmul/medikmu-backend/internal/consent/store"
 	dashboardhttp "github.com/sangmul/medikmu-backend/internal/dashboard/http"
 	dashboardservice "github.com/sangmul/medikmu-backend/internal/dashboard/service"
 	dashboardstore "github.com/sangmul/medikmu-backend/internal/dashboard/store"
@@ -268,6 +271,9 @@ func run() error {
 	complianceSvc := complianceservice.New(compliancestore.New(pool), complianceFacilities{facilitiesSvc}, complianceTeam{facilitiesSvc}, complianceCredentials{settingsSvc}, auditor,
 		complianceservice.WithFiles(complianceFiles{filesSvc}))
 	mounts = append(mounts, compliancehttp.New(complianceSvc, authSvc.VerifyAccessToken).Mount)
+	// Consent (#51): immutable patient consents; other modules ask consentSvc.HasActive.
+	consentSvc := consentservice.New(consentstore.New(pool), consentPatients{patientsSvc}, auditor)
+	mounts = append(mounts, consenthttp.New(consentSvc, authSvc.VerifyAccessToken).Mount)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
