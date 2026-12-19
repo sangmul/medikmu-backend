@@ -36,6 +36,7 @@ type Handler struct {
 	svc    Inpatient
 	verify httpx.TokenVerifier
 	adm    Admissions
+	dis    Discharging
 	idem   idempotency.Store
 }
 
@@ -198,6 +199,8 @@ func writeError(w http.ResponseWriter, err error) {
 	var biu *domain.BedsInUseError
 	var occ *domain.BedOccupiedError
 	var inc *domain.RoundIncompleteError
+	var dinc *domain.DischargeIncompleteError
+	var blocked *domain.DischargeBlockedError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -207,6 +210,10 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "bed_occupied", "Tempat tidur sedang dipakai pasien.", map[string]string{"admission": occ.Admission})
 	case errors.As(err, &inc):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "round_incomplete", "Lengkapi S, O, A dan P sebelum menandatangani.", map[string]string{"field": inc.Field})
+	case errors.As(err, &dinc):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "discharge_incomplete", "Lengkapi ringkasan pulang sebelum menandatangani.", map[string]string{"field": dinc.Field})
+	case errors.As(err, &blocked):
+		httpx.ErrorDetails(w, http.StatusConflict, "discharge_blocked", "Pasien belum dapat pulang.", map[string]any{"blockers": blocked.Blockers})
 	case errors.Is(err, domain.ErrNoReadings):
 		httpx.Error(w, http.StatusUnprocessableEntity, "no_readings", "Isi minimal satu hasil pengukuran.")
 	case errors.Is(err, domain.ErrInvalidCursor):
@@ -255,6 +262,20 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, 409, "round_signed", "Visite hari ini sudah ditandatangani. Tambahkan addendum.")
 	case errors.Is(err, domain.ErrRoundNotSigned):
 		httpx.Error(w, 409, "round_not_signed", "Addendum hanya untuk visite yang sudah ditandatangani.")
+	case errors.Is(err, domain.ErrSummarySigned):
+		httpx.Error(w, 409, "summary_signed", "Ringkasan sudah ditandatangani dokter. Tidak dapat diubah.")
+	case errors.Is(err, domain.ErrAlreadySigned):
+		httpx.Error(w, 409, "already_signed", "Ringkasan sudah ditandatangani.")
+	case errors.Is(err, domain.ErrSummaryNotSigned):
+		httpx.Error(w, 409, "summary_not_signed", "Dokter belum menandatangani ringkasan.")
+	case errors.Is(err, domain.ErrMedsNotPrepared):
+		httpx.Error(w, 409, "meds_not_prepared", "Obat pulang belum disiapkan.")
+	case errors.Is(err, domain.ErrFollowUpNotFuture):
+		httpx.Error(w, 422, "follow_up_not_future", "Kontrol harus setelah hari ini.")
+	case errors.Is(err, domain.ErrDischargeNotSigned):
+		httpx.Error(w, 409, "discharge_not_signed", "Ringkasan pulang belum ditandatangani.")
+	case errors.Is(err, domain.ErrBillClosed):
+		httpx.Error(w, 409, "bill_closed", "Tagihan sudah dibayar. Tagihan baru diperlukan untuk biaya berikutnya.")
 	default:
 		slog.Error("inpatient request failed", "error", err)
 		httpx.Error(w, http.StatusInternalServerError, "internal", "Terjadi kesalahan pada server.")

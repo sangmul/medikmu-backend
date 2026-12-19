@@ -70,6 +70,13 @@ const (
 	BillDateLayout = "2006-01-02"
 )
 
+// What a bill is for (Bill.RefType).
+const (
+	RefVisit     = "visit"
+	RefAdmission = "admission"
+	RefERCase    = "er_case"
+)
+
 // Line is one charge.
 type Line struct {
 	ID           string
@@ -103,6 +110,7 @@ type Bill struct {
 	FacilityID  string
 	Number      string
 	VisitID     string
+	RefType     string // visit, admission or er_case: what VisitID is the id of
 	PatientID   string
 	PatientName string
 	AgeLabel    string
@@ -142,6 +150,7 @@ func (b Bill) Totals() Totals {
 // NewBill is what the store inserts when a visit's bill opens.
 type NewBill struct {
 	VisitID, PatientID, PatientName, AgeLabel, DoctorID, DoctorName, Date, CreatedBy string
+	RefType                                                                          string // empty means visit
 	BPJS                                                                             bool
 	Consultation                                                                     *Line
 }

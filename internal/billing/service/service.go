@@ -302,7 +302,7 @@ type viewResult struct {
 
 func (s *Service) view(ctx context.Context, a authctx.Principal, b domain.Bill) viewResult {
 	v := View{Bill: b}
-	if s.diagnoses == nil {
+	if s.diagnoses == nil || (b.RefType != "" && b.RefType != "visit") {
 		return viewResult{View: v}
 	}
 	ds, err := s.diagnoses.VisitDiagnoses(ctx, a.FacilityID, b.PatientID, b.VisitID)
