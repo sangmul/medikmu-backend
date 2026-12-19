@@ -433,7 +433,7 @@ func TestLinkPatient(t *testing.T) {
 	if _, err := f.st.LinkPatient(ctx, f.other, c.ID, p, "x", t0); !errors.Is(err, domain.ErrCaseNotFound) {
 		t.Fatalf("foreign: %v", err)
 	}
-	got, err := f.st.LinkPatient(ctx, f.fac, c.ID, p, "Ns. Wulan", t0)
+	got, err := f.st.LinkPatient(ctx, f.fac, c.ID, p, "Ns. Wulan", t0.Add(time.Minute))
 	if err != nil || got.PatientID != f.patient || got.Name != "Budi Santoso" || got.Sex != "M" || got.Notes[len(got.Notes)-1].Text != "Identified as Budi Santoso (was Unknown male)." {
 		t.Fatalf("link = %+v err=%v", got, err)
 	}
