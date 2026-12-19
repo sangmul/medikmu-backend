@@ -22,6 +22,7 @@ type Service struct {
 	audit audit.Recorder
 	feeds []domain.Feed
 	locks domain.Locks
+	inv   domain.Inventory
 	now   func() time.Time
 }
 
@@ -31,7 +32,10 @@ type Option func(*Service)
 // WithFeeds adds the derived entries of other modules (pharmacy, doctor payouts, tax).
 func WithFeeds(f ...domain.Feed) Option { return func(s *Service) { s.feeds = append(s.feeds, f...) } }
 
-// WithLocks plugs in the month lock.
+// WithInventory plugs in the pharmacy inventory (stock value, count differences, controlled-drugs book). Without it the facility has none.
+func WithInventory(i domain.Inventory) Option { return func(s *Service) { s.inv = i } }
+
+// WithLocks replaces the month lock (by default the stored month closes decide).
 func WithLocks(l domain.Locks) Option { return func(s *Service) { s.locks = l } }
 
 // WithClock overrides the clock (tests).
@@ -100,10 +104,13 @@ func rng(fromS, toS string, loc *time.Location) (time.Time, time.Time, error) {
 }
 
 func (s *Service) locked(ctx context.Context, facilityID string, at time.Time) error {
-	if s.locks == nil {
-		return nil
+	var l bool
+	var err error
+	if s.locks != nil {
+		l, err = s.locks.Locked(ctx, facilityID, at)
+	} else {
+		l, err = s.store.Locked(ctx, facilityID, at)
 	}
-	l, err := s.locks.Locked(ctx, facilityID, at)
 	if err != nil {
 		return fmt.Errorf("month lock: %w", err)
 	}
