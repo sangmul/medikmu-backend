@@ -61,7 +61,7 @@ func New(t *testing.T) *Env {
 	}
 	sort.Strings(files)
 	for _, f := range files {
-		sql, err := os.ReadFile(f) // #nosec G304 -- migration files found by Glob in the repo
+		sql, err := os.ReadFile(f) // #nosec G304 -- migration files found by Glob in the repo // #nosec G304 -- migration files found by Glob in the repo
 		if err != nil {
 			t.Fatal(err)
 		}

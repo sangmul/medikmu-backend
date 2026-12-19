@@ -173,6 +173,11 @@ func (s *Store) PharmacyTransition(ctx context.Context, pharmacyID, id string, i
 	if !domain.CanTransition(r.Status, in.To) {
 		return domain.PharmacyRx{}, &domain.InvalidTransitionError{From: r.Status, To: in.To}
 	}
+	if in.Guard != nil {
+		if err := in.Guard(ctx, s.pharmacyView(r)); err != nil {
+			return domain.PharmacyRx{}, err
+		}
+	}
 	if in.Dispense != nil {
 		if err := in.Dispense(ctx, s.pharmacyView(r)); err != nil {
 			return domain.PharmacyRx{}, err
@@ -216,5 +221,30 @@ func (s *Store) Resend(_ context.Context, facilityID, id string, in domain.Resen
 	r.Destination, r.Status, r.SentAt, r.UpdatedAt = &d, domain.StatusSentToPharmacy, &at, at
 	r.verifiedBy, r.VerifiedAt, r.ReadyAt, r.ReturnReason, r.PharmacyNote = "", nil, nil, "", ""
 	r.History = append(r.History, domain.StatusEvent{Status: domain.StatusSentToPharmacy, At: at})
+	return nil
+}
+
+// Planner is a fake domain.StockPlanner.
+type Planner struct {
+	Plan_ domain.DispensePlan
+	Saved []SavedChecks
+	Seen  [][]domain.PlanItem
+}
+
+// SavedChecks is one stored snapshot.
+type SavedChecks struct {
+	PharmacyID, PrescriptionID, ActorID, Forced string
+	Checks                                      []domain.RxCheck
+}
+
+// Plan implements domain.StockPlanner.
+func (p *Planner) Plan(_ context.Context, _ string, items []domain.PlanItem) (domain.DispensePlan, error) {
+	p.Seen = append(p.Seen, items)
+	return p.Plan_, nil
+}
+
+// SaveChecks implements domain.StockPlanner.
+func (p *Planner) SaveChecks(_ context.Context, pharmacyID, prescriptionID, actorID string, checks []domain.RxCheck, forced string) error {
+	p.Saved = append(p.Saved, SavedChecks{pharmacyID, prescriptionID, actorID, forced, checks})
 	return nil
 }

@@ -263,6 +263,9 @@ func (s *Service) SendOrder(ctx context.Context, who authctx.Principal, id strin
 	if !domain.Transitions[domain.ActSend].Allows(cur.Status) {
 		return SentOrder{}, &domain.InvalidTransitionError{From: cur.Status, To: domain.POSent}
 	}
+	if n := unsigned(cur); cur.Kind == domain.KindControlled && n > 0 {
+		return SentOrder{}, &domain.FormsUnsignedError{Unsigned: n}
+	}
 	if cur.SupplierWA == "" {
 		return SentOrder{}, domain.ErrWhatsAppMissing
 	}

@@ -118,7 +118,10 @@ func fillLines(ctx context.Context, q querier, facilityID string, orders []domai
 		}
 		orders[at[po]].Lines = append(orders[at[po]].Lines, l)
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return fillForms(ctx, q, facilityID, orders)
 }
 
 func getOrder(ctx context.Context, q querier, facilityID, id string) (domain.PurchaseOrder, error) {
@@ -215,6 +218,9 @@ func checkProducts(ctx context.Context, tx pgx.Tx, facilityID, kind string, line
 		if controlled && kind != domain.KindControlled {
 			return domain.ErrControlledNotAllowed
 		}
+		if !controlled && kind == domain.KindControlled {
+			return domain.ErrNotControlledProduct
+		}
 		found[id] = true
 	}
 	if err := rows.Err(); err != nil {
@@ -288,6 +294,11 @@ func (s *Postgres) CreateOrder(ctx context.Context, facilityID, userID string, i
 		if err := insertLines(ctx, tx, facilityID, id, in.Lines); err != nil {
 			return err
 		}
+		if in.Kind == domain.KindControlled {
+			if err := insertForms(ctx, tx, facilityID, id, in.FormYear, in.Lines); err != nil {
+				return err
+			}
+		}
 		out, err = getOrder(ctx, tx, facilityID, id)
 		return err
 	})
@@ -313,6 +324,9 @@ func (s *Postgres) ReplaceLines(ctx context.Context, facilityID, id string, line
 		status, kind, pct, above, err := lockOrder(ctx, tx, facilityID, id)
 		if err != nil {
 			return err
+		}
+		if kind == domain.KindControlled {
+			return domain.ErrControlledOrderLocked // the signed forms belong to these lines
 		}
 		if (kind == domain.KindRep || status != domain.PODraft) && (kind != domain.KindRep || status != domain.POAwaiting) {
 			return &domain.InvalidTransitionError{From: status, To: domain.ActEdit}

@@ -38,6 +38,7 @@ type Service struct {
 	settings      domain.Settings      // optional (#24): pharmacist_required
 	notifier      domain.Notifier      // optional (#24)
 	dispenser     domain.Dispenser     // optional (#24)
+	planner       domain.StockPlanner  // optional (#60): the pharmacy's stock
 	patientReader domain.PatientReader // optional (#31): the patient app's reads
 	now           func() time.Time
 }

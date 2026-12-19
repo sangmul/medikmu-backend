@@ -41,7 +41,7 @@ func poBody(o domain.PurchaseOrder) map[string]any {
 	}
 	return map[string]any{"id": o.ID, "number": o.Number, "supplier": map[string]any{"id": o.SupplierID, "name": o.SupplierName, "whatsapp": nilIf(o.SupplierWA)},
 		"status": o.Status, "kind": o.Kind, "lines": lines, "subtotal": o.Subtotal(), "discount": o.Discount, "total": o.Total(), "created_at": ts(o.CreatedAt), "sent_at": tsPtr(o.SentAt),
-		"receipts": []any{}, "reply": reply, "reply_kind": replyKind, "problems": []any{}, "rep": rep, "controlled": nil}
+		"receipts": []any{}, "reply": reply, "reply_kind": replyKind, "problems": []any{}, "rep": rep, "controlled": controlledBody(o)}
 }
 
 type lineRequest struct {

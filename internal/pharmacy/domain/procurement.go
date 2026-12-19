@@ -153,6 +153,7 @@ type PurchaseOrder struct {
 	Rep           *Rep
 	Reply         *Reply
 	ReplyKind     string
+	Forms         []Form // controlled orders only
 }
 
 // Subtotal is the sum of qty * unit cost.
@@ -296,6 +297,7 @@ type NewOrder struct {
 	Status     string
 	Lines      []LineInput
 	Rep        *Rep
+	FormYear   int // controlled orders: the year in the form numbers
 }
 
 // Change is the side effects of a status move, applied in the same transaction as the move.

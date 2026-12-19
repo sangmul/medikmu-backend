@@ -39,6 +39,8 @@ type Prescriptions interface {
 	Resend(ctx context.Context, who authctx.Principal, id string, req service.ResendRequest) (domain.Prescription, error)
 	PharmacyList(ctx context.Context, who authctx.Principal, req service.PharmacyQueue) (service.PharmacyPage, error)
 	PharmacyGet(ctx context.Context, who authctx.Principal, id string) (domain.PharmacyRx, error)
+	PharmacyChecks(ctx context.Context, who authctx.Principal, id string) (domain.RxChecks, error)
+	PharmacyLookup(ctx context.Context, who authctx.Principal, number string, ready bool) (domain.PharmacyRx, error)
 	Verify(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
 	Return(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
 	Ready(ctx context.Context, who authctx.Principal, id string, req service.ActionRequest) (domain.PharmacyRx, error)
@@ -92,7 +94,9 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/pharmacies", auth(http.HandlerFunc(h.pharmacies)))
 	mux.Handle("POST /api/v1/prescriptions/{id}/resend", auth(http.HandlerFunc(h.resend)))
 	mux.Handle("GET /api/v1/pharmacy/prescriptions", auth(http.HandlerFunc(h.pharmacyList)))
+	mux.Handle("GET /api/v1/pharmacy/prescriptions/lookup", auth(http.HandlerFunc(h.pharmacyLookup)))
 	mux.Handle("GET /api/v1/pharmacy/prescriptions/{id}", auth(http.HandlerFunc(h.pharmacyGet)))
+	mux.Handle("GET /api/v1/pharmacy/prescriptions/{id}/checks", auth(http.HandlerFunc(h.pharmacyChecks)))
 	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/verify", auth(http.HandlerFunc(h.verifyRx)))
 	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/return", auth(http.HandlerFunc(h.returnToDoctor)))
 	mux.Handle("POST /api/v1/pharmacy/prescriptions/{id}/ready", auth(http.HandlerFunc(h.ready)))
@@ -507,7 +511,22 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var sf *domain.SafetyFailedError
 	var locked *domain.SigningLockedError
 	var it *domain.InvalidTransitionError
+	var stop *domain.ChecksStopError
+	var changed *domain.StockChangedError
+	var notReady *domain.NotReadyError
 	switch {
+	case errors.As(err, &stop):
+		cs := make([]map[string]string, len(stop.Checks))
+		for i, c := range stop.Checks {
+			cs[i] = map[string]string{"id": c.ID, "level": c.Level, "title": c.Title, "text": c.Text}
+		}
+		httpx.ErrorDetails(w, http.StatusConflict, "checks_stop", "Ada pemeriksaan yang menghentikan resep. Selesaikan atau beri alasan untuk melanjutkan.", map[string]any{"checks": cs})
+	case errors.As(err, &changed):
+		httpx.ErrorDetails(w, http.StatusConflict, "stock_changed", "Stok berubah sejak verifikasi. Resep belum bisa ditandai siap.", map[string]any{"shortages": shortagesBody(changed.Shortages)})
+	case errors.As(err, &notReady):
+		httpx.ErrorDetails(w, http.StatusConflict, "not_ready_for_pickup", "Resep belum siap diambil.", map[string]string{"status": notReady.Status})
+	case errors.Is(err, domain.ErrNumberRequired):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Data tidak valid.", map[string]string{"number": "wajib diisi"})
 	case errors.As(err, &sf):
 		details := map[string]string{}
 		for _, i := range sf.Issues {
