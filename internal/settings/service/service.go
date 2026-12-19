@@ -435,3 +435,15 @@ func (s *Service) SetIntegration(ctx context.Context, who authctx.Principal, key
 	}
 	return merge(app, c), nil
 }
+
+// SetCredentials replaces the given licence fields of a user for trusted in-process callers (the compliance module's permit
+// editor, which applies its own role check and writes its own audit row). The rest of the profile is left as it is; a changed
+// licence number clears the verification.
+func (s *Service) SetCredentials(ctx context.Context, userID string, patch domain.CredentialsPatch) error {
+	cur, err := s.store.Practitioner(ctx, userID)
+	if err != nil {
+		return err
+	}
+	_, _, err = s.store.SavePractitioner(ctx, userID, domain.ProfileUpdate{Specialty: cur.Specialty, Title: cur.Title, Bio: cur.Bio, Credentials: patch})
+	return err
+}
