@@ -74,6 +74,8 @@ import (
 	medicineshttp "github.com/sangmul/medikmu-backend/internal/medicines/http"
 	medicinesservice "github.com/sangmul/medikmu-backend/internal/medicines/service"
 	medicinesstore "github.com/sangmul/medikmu-backend/internal/medicines/store"
+	mytaxservice "github.com/sangmul/medikmu-backend/internal/mytax/service"
+	mytaxstore "github.com/sangmul/medikmu-backend/internal/mytax/store"
 	notificationsdomain "github.com/sangmul/medikmu-backend/internal/notifications/domain"
 	notificationshttp "github.com/sangmul/medikmu-backend/internal/notifications/http"
 	notificationsservice "github.com/sangmul/medikmu-backend/internal/notifications/service"
@@ -303,6 +305,9 @@ func run() error {
 	// Quality (#52): incident reports, hand hygiene rounds and the medical waste log. The compliance summary counts from it.
 	qualitySvc := qualityservice.New(qualitystore.New(pool), qualityPatients{patientsSvc}, auditor)
 	mounts = append(mounts, qualityhttp.New(qualitySvc, authSvc.VerifyAccessToken).Mount)
+	// MyTax (#49): the practitioner's own tax-return worksheet, personal and sealed; the clinic's fees come from accounting.
+	mytaxSvc := mytaxservice.New(mytaxstore.New(pool), mytaxDirectory{auth: authSvc, accounting: accountingSvc}, mytaxBooks{accountingSvc}, auditor, mytaxservice.WithKey(taxKey))
+	mounts = append(mounts, mytaxMount(mytaxSvc, authSvc.VerifyAccessToken))
 	// Compliance (#50): the clinic's standards profile, papers and the team's practice permits.
 	complianceSvc := complianceservice.New(compliancestore.New(pool), complianceFacilities{facilitiesSvc}, complianceTeam{facilitiesSvc}, complianceCredentials{settingsSvc}, auditor,
 		complianceservice.WithFiles(complianceFiles{filesSvc}), complianceservice.WithIncidents(qualitySvc))

@@ -41,6 +41,7 @@ tags:
   - name: reporting
   - name: dashboard
   - name: accounting
+  - name: mytax
   - name: subscription
   - name: medicines
   - name: me
@@ -9977,6 +9978,110 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /me/tax-return:
+    get:
+      tags: [mytax]
+      operationId: getMyTaxReturn
+      summary: My tax-return worksheet
+      description: |
+        A practitioner's own yearly worksheet: roles `doctor`, and the `admin` of a solo-doctor facility (anyone else is 403). It is personal data: stored per user (never per facility), encrypted at rest, and no endpoint takes another user's id, so colleagues, admins, finance and platform staff have no path to it. With no worksheet the defaults come back: empty lists, single, `version` 0 and the sample rules with no sources (every rule group "not verified"). When the worksheet has no tax ID, the one the doctor keeps with accounting (`PUT /me/tax-id`) is offered in `family.tax_id`. Never cached.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: year, in: query, schema: { type: integer, minimum: 2000 }, description: "Defaults to the current year; at most next year." }
+      responses:
+        "200": { description: The worksheet, content: { application/json: { schema: { $ref: "#/components/schemas/MyTaxReturn" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [mytax]
+      operationId: putMyTaxReturn
+      summary: Save my tax-return worksheet
+      description: |
+        Stores the whole worksheet. `version` is the one last read (0 for a first save): 409 `version_conflict` when it is not the stored one. The body is at most 256 KB (413 `payload_too_large`) and at most 200 items per list. Validation (422 `invalid_request`, `details` keyed by path such as `income[0].amount`, `family.spouse`, `rules.layers`): item `label` at least 2 characters and `amount` whole rupiah, zero or more; `family.tax_id` 15 or 16 digits when present (separators are stripped); a married doctor needs a spouse name of at least 2 characters; every dependant needs a name; `family.bank` must not hold a run of 9 or more digits (write the bank and the last 4 digits); rules are whole rupiah, `max_dependants` 0 to 10, at least one layer, `up_to` strictly increasing, rates 0 to 100 with at most two decimals, only the last layer without `up_to`. The read-only `updated_at` and `handed_over_at` may be sent back and are ignored. The audit row (`mytax.update`) says that it changed, never what; nothing here is logged.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: year, in: query, schema: { type: integer, minimum: 2000 } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MyTaxInput" } } } }
+      responses:
+        "200": { description: The stored worksheet with its new version, content: { application/json: { schema: { $ref: "#/components/schemas/MyTaxReturn" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /me/tax-return/calculation:
+    get:
+      tags: [mytax]
+      operationId: getMyTaxCalculation
+      summary: The tax for the year so far
+      description: |
+        Server port of the web's `honorFromClinic`, `calculate`, `untaxedFor` and `reviewChecks`, on the stored worksheet. `honor.fee` is the sum of the doctor's monthly earnings from 1 January to the current month (to December for a past year), worked out exactly as the clinic's own statement does, across every facility where they are a doctor (or the admin of their solo practice), each with its own pay rules; `honor.rate` is the effective rate. `income` is `honor.fee` plus the counted items; `deductions` is `min(rules.deductions, income)`. The layers apply from the bottom and each layer's tax is rounded half up. `due` positive is still to pay; negative is a refund to claim. `verified` mirrors `rules.sources`: a group is verified only when its source is written down. The server never asserts that the figures are the correct tax.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: year, in: query, schema: { type: integer, minimum: 2000 } }
+      responses:
+        "200": { description: The figures, content: { application/json: { schema: { $ref: "#/components/schemas/MyTaxCalculation" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /me/tax-return/worksheet:
+    get:
+      tags: [mytax]
+      operationId: getMyTaxWorksheet
+      summary: The worksheet to print or send to the accountant
+      description: |
+        `format=html` (default, a printable page) or `format=csv` (every line, with formula-safe text cells). Personal financial data: `Cache-Control: no-store`, audited as `mytax.export` (year and format only).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: year, in: query, schema: { type: integer, minimum: 2000 } }
+        - { name: format, in: query, schema: { type: string, enum: [html, csv], default: html } }
+      responses:
+        "200":
+          description: The worksheet
+          headers:
+            Cache-Control: { schema: { type: string } }
+          content:
+            text/html: { schema: { type: string } }
+            text/csv: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /me/tax-return/handover:
+    post:
+      tags: [mytax]
+      operationId: handoverMyTaxReturn
+      summary: Mark the worksheet as handed to the accountant
+      description: |
+        `method` `accountant` records today's date (kept when the worksheet is edited afterwards); `worksheet` only records that the doctor took the worksheet and leaves the date alone. Nothing is sent by the server: the doctor sends the files themself. 404 `worksheet_not_found` when nothing was saved for the year. Audited as `mytax.handover`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method]
+              properties:
+                year: { type: integer, description: "Defaults to the current year." }
+                method: { type: string, enum: [accountant, worksheet] }
+      responses:
+        "200":
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [handed_over_at]
+                properties:
+                  handed_over_at: { type: string, format: date, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /dashboard/stats:
     get:
       tags: [dashboard]
@@ -14761,6 +14866,174 @@ components:
               title: { type: string }
               detail: { type: string }
               ok: { type: boolean }
+    MyTaxIncomeItem:
+      type: object
+      required: [id, section, label, amount, counted]
+      properties:
+        id: { type: string, maxLength: 64 }
+        section: { type: string, enum: [salary, freelance, rent, abroad] }
+        label: { type: string, minLength: 2, maxLength: 200 }
+        amount: { type: integer, format: int64, minimum: 0 }
+        counted: { type: boolean }
+        doc_needed: { type: string, nullable: true, description: "A paper the accountant will want." }
+    MyTaxAssetItem:
+      type: object
+      required: [id, section, label, amount]
+      properties:
+        id: { type: string }
+        section: { type: string, enum: [cash, invest, land, vehicle] }
+        label: { type: string, minLength: 2, maxLength: 200 }
+        amount: { type: integer, format: int64, minimum: 0 }
+    MyTaxDebtItem:
+      type: object
+      required: [id, label, amount]
+      properties:
+        id: { type: string }
+        label: { type: string, minLength: 2, maxLength: 200 }
+        amount: { type: integer, format: int64, minimum: 0 }
+        check: { type: boolean, description: "Check with the accountant whether it has to be reported." }
+    MyTaxFamily:
+      type: object
+      required: [marital, spouse_return]
+      properties:
+        marital: { type: string, enum: [single, married] }
+        tax_id: { type: string, description: "15 or 16 digits when present." }
+        spouse: { type: string }
+        spouse_return: { type: string, enum: [separate, combined] }
+        dependants:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string }
+              name: { type: string, minLength: 2 }
+              relation: { type: string }
+              born: { type: string, description: "YYYY-MM-DD or empty." }
+              no_income: { type: boolean }
+              counts: { type: boolean }
+        bank: { type: string, description: "Bank and the last 4 digits only; a run of 9 or more digits is refused." }
+        main_source: { type: string }
+    MyTaxRules:
+      type: object
+      required: [untaxed_base, untaxed_married, untaxed_per_dependant, max_dependants, deductions, layers]
+      properties:
+        untaxed_base: { type: integer, format: int64 }
+        untaxed_married: { type: integer, format: int64 }
+        untaxed_per_dependant: { type: integer, format: int64 }
+        max_dependants: { type: integer, minimum: 0, maximum: 10 }
+        deductions: { type: integer, format: int64 }
+        layers:
+          type: array
+          items:
+            type: object
+            required: [up_to, rate]
+            properties:
+              up_to: { type: integer, format: int64, nullable: true }
+              rate: { type: number, description: "Percent, 0 to 100 with at most two decimals." }
+        sources:
+          type: object
+          description: Where each rule group comes from, once an accountant has checked it. Keys `income`, `valuation`, `debts`, `untaxed`, `dependants`, `rates`. Empty means not verified.
+          additionalProperties: { type: string, maxLength: 200 }
+    MyTaxInput:
+      type: object
+      required: [version, income, assets, debts, family, rules]
+      properties:
+        year: { type: integer }
+        version: { type: integer, minimum: 0 }
+        income: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/MyTaxIncomeItem" } }
+        assets: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/MyTaxAssetItem" } }
+        debts: { type: array, maxItems: 200, items: { $ref: "#/components/schemas/MyTaxDebtItem" } }
+        family: { $ref: "#/components/schemas/MyTaxFamily" }
+        instalments:
+          type: object
+          properties:
+            label: { type: string }
+            amount: { type: integer, format: int64, minimum: 0 }
+        last_year_assets: { type: integer, format: int64, nullable: true }
+        asset_note: { type: string, maxLength: 2000 }
+        documents: { type: object, additionalProperties: { type: string, maxLength: 200 }, description: "The reference of a paper kept for an item, by item id. The file is not stored." }
+        done:
+          type: object
+          description: Steps marked done; keys `income`, `assets`, `debts`, `family`, `tax`, `review`.
+          additionalProperties: { type: boolean }
+        rules: { $ref: "#/components/schemas/MyTaxRules" }
+        handed_over_at: { type: string, nullable: true, description: "Read-only, ignored." }
+        updated_at: { type: string, nullable: true, description: "Read-only, ignored." }
+    MyTaxReturn:
+      allOf:
+        - { $ref: "#/components/schemas/MyTaxInput" }
+        - type: object
+          required: [year, version, handed_over_at, updated_at]
+          properties:
+            handed_over_at: { type: string, format: date, nullable: true }
+            updated_at: { type: string, format: date-time, nullable: true }
+    MyTaxCalculation:
+      type: object
+      required: [year, honor, income, deductions, net, untaxed, taxable, lines, tax, held_by_clinic, paid_by_you, covered, due, review, missing_docs, verified]
+      properties:
+        year: { type: integer }
+        honor:
+          type: object
+          required: [fee, held, rate, to]
+          properties:
+            fee: { type: integer, format: int64 }
+            held: { type: integer, format: int64 }
+            rate: { type: number }
+            to: { type: string, format: date }
+        income: { type: integer, format: int64 }
+        deductions: { type: integer, format: int64 }
+        net: { type: integer, format: int64 }
+        untaxed:
+          type: object
+          required: [status, you, married, dependants, dependant_count, total]
+          properties:
+            status: { type: string, example: K/1 }
+            you: { type: integer, format: int64 }
+            married: { type: integer, format: int64 }
+            dependants: { type: integer, format: int64 }
+            dependant_count: { type: integer }
+            total: { type: integer, format: int64 }
+        taxable: { type: integer, format: int64 }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [label, base, rate, tax]
+            properties:
+              label: { type: string }
+              base: { type: integer, format: int64 }
+              rate: { type: number }
+              tax: { type: integer, format: int64 }
+        tax: { type: integer, format: int64 }
+        held_by_clinic: { type: integer, format: int64 }
+        paid_by_you: { type: integer, format: int64 }
+        covered: { type: integer, format: int64 }
+        due: { type: integer, format: int64, description: "Positive is still to pay; negative is a refund to claim." }
+        review:
+          type: array
+          items:
+            type: object
+            required: [id, title, detail, ok, step]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              detail: { type: string }
+              ok: { type: boolean }
+              step: { type: string, nullable: true }
+        missing_docs:
+          type: array
+          items:
+            type: object
+            required: [item_id, label, amount, need]
+            properties:
+              item_id: { type: string }
+              label: { type: string }
+              amount: { type: integer, format: int64 }
+              need: { type: string }
+        verified:
+          type: object
+          additionalProperties: { type: boolean }
     DoctorDashboard:
       allOf:
         - { $ref: "#/components/schemas/DashboardBase" }

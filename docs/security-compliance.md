@@ -41,6 +41,12 @@ may need to integrate with **SatuSehat**. The web app already models these areas
   id is additional data, so a copied ciphertext opens for nobody else); never stored or logged in clear, never returned in full except to the
   admin (audited, IDs and counts only), masked to the last four digits for finance. Without the key the endpoints answer 503. Losing the key
   makes the stored values unreadable: back it up. Tested at service level (sealing, user binding, masking, audit) and against Postgres.
+- MyTax (accounting #49) is the documented exception to the facility-scoping rule: a practitioner's own tax-return worksheet is personal
+  data, so `mytax_returns` is keyed by `(user_id, year)` with no `facility_id` and no query can reach it through a facility. The module never
+  takes a user id from a request (every call acts on the caller), so admins, colleagues, finance and platform staff have no access path.
+  The worksheet is sealed with AES-256-GCM under `TAX_ENC_KEY` (user and year as additional data), exports are `no-store`, audit rows carry
+  the year and format only, and nothing about amounts, tax ID or bank text is logged. Tested with two doctors of the same facility and
+  against Postgres.
 
 ### Planned (not done yet; do not assume they exist)
 - **Malware scanning of uploads** (the `quarantined` status is only a hook) and image resizing/dimension checks.

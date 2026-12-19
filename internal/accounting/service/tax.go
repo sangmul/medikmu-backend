@@ -830,3 +830,66 @@ func (s *Service) costEntries(ctx context.Context, facilityID string, from, to t
 	}
 	return n, nil
 }
+
+// Honor is a practitioner's fees at one facility from 1 January to the end of a month, and the tax held back from them.
+type Honor struct {
+	Fee, Held int64
+	RateBP    int
+}
+
+// HonorFor adds up the practitioner's monthly earnings of a year through throughMonth, worked out exactly as the clinic's own statement
+// does (a month already set aside uses its frozen payout). It is the port MyTax reads; the caller there has already established that the
+// user works at the facility and asks only about themself.
+func (s *Service) HonorFor(ctx context.Context, facilityID, userID string, year, throughMonth int) (Honor, error) {
+	if throughMonth < 1 || throughMonth > 12 || year < 2000 {
+		return Honor{}, bad("month", "invalid")
+	}
+	loc := s.location(ctx, facilityID)
+	yStart := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
+	end := time.Date(year, time.Month(throughMonth)+1, 1, 0, 0, 0, 0, loc)
+	rules, err := s.rules(ctx, facilityID)
+	if err != nil {
+		return Honor{}, err
+	}
+	bills, err := s.bills.PaidBetween(ctx, facilityID, yStart, end)
+	if err != nil {
+		return Honor{}, fmt.Errorf("honor bills: %w", err)
+	}
+	payouts, err := s.store.PayoutsOfMonths(ctx, facilityID, fmt.Sprintf("%04d-01", year), fmt.Sprintf("%04d-%02d", year, throughMonth))
+	if err != nil {
+		return Honor{}, err
+	}
+	frozen := map[string]domain.Payout{}
+	for _, p := range payouts {
+		if p.DoctorID == userID {
+			frozen[p.Month] = p
+		}
+	}
+	out := Honor{RateBP: rules.TaxBP}
+	for m := 1; m <= throughMonth; m++ {
+		label := fmt.Sprintf("%04d-%02d", year, m)
+		if p, ok := frozen[label]; ok {
+			out.Fee += p.Earned
+			out.Held += p.Tax
+			continue
+		}
+		ms := time.Date(year, time.Month(m), 1, 0, 0, 0, 0, loc)
+		e := EarningsFor(bills, userID, loc, ms, ms.AddDate(0, 1, 0), rules)
+		out.Fee += e.Earned
+		out.Held += e.Tax
+	}
+	return out, nil
+}
+
+// OwnTaxID returns the caller's own tax ID in clear, empty when none. It is the one the caller typed; no one else's is reachable here.
+func (s *Service) OwnTaxID(ctx context.Context, userID string) (string, error) {
+	have, err := s.store.TaxIDs(ctx, []string{userID})
+	if err != nil {
+		return "", err
+	}
+	b, ok := have[userID]
+	if !ok {
+		return "", nil
+	}
+	return s.open(userID, b)
+}
