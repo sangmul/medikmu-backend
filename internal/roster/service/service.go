@@ -77,8 +77,6 @@ func (s *Service) member(ctx context.Context, facilityID, id string) (domain.Mem
 	return m, ok, nil
 }
 
-func (s *Service) today() string { return s.now().In(s.loc).Format("2006-01-02") }
-
 // Roster is GET /roster.
 type Roster struct {
 	Shifts []domain.Shift
