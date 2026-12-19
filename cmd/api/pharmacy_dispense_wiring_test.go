@@ -280,4 +280,32 @@ func TestPharmacyDispenseEndToEnd(t *testing.T) {
 	if ok != 2 || short != 1 || stockOf() != 0 {
 		t.Fatalf("concurrent hand-over: codes %v stock %d", codes, stockOf())
 	}
+
+	// #62: a counter sale and a return are idempotent too, and staff may sell but not refund.
+	if _, err := ph.ReceiveStock(ctx, aptP, pharmacyservice.ReceiveInput{ProductID: prod.ID, BatchNo: "AS-2404", Expiry: "2028-12-20", Qty: 5, UnitCost: &cost}); err != nil {
+		t.Fatal(err)
+	}
+	counter := fmt.Sprintf(`{"cart":[{"product_id":"%s","qty":2}],"method":"cash","paid":100000,"customer":"Ibu Sari"}`, prod.ID)
+	code, cs := do("POST", "/api/v1/pharmacy/sales", aptStaff, counter, "Idempotency-Key", "s1")
+	if code != 201 || cs["source"] != "counter" || cs["total"] != float64(56000) || cs["change"] != float64(44000) || cs["state"] != "complete" || stockOf() != 3 {
+		t.Fatalf("counter sale: %d %v stock %d", code, cs, stockOf())
+	}
+	if code, again := do("POST", "/api/v1/pharmacy/sales", aptStaff, counter, "Idempotency-Key", "s1"); code != 201 || again["id"] != cs["id"] || stockOf() != 3 {
+		t.Fatalf("counter replay: %d %v stock %d", code, again, stockOf())
+	}
+	retBody := fmt.Sprintf(`{"items":[{"product_id":"%s","qty":1}],"reason":"wrong_medicine","restock":true}`, prod.ID)
+	retURL := "/api/v1/pharmacy/sales/" + cs["id"].(string) + "/returns"
+	if code, m := do("POST", retURL, aptStaff, retBody, "Idempotency-Key", "r0"); code != 403 {
+		t.Fatalf("staff refunds: %d %v", code, m)
+	}
+	code, rt := do("POST", retURL, apt, retBody, "Idempotency-Key", "r1")
+	if code != 201 || rt["sale"].(map[string]any)["state"] != "partly_returned" || rt["return"].(map[string]any)["amount"] != float64(28000) || stockOf() != 4 {
+		t.Fatalf("return: %d %v stock %d", code, rt, stockOf())
+	}
+	if code, again := do("POST", retURL, apt, retBody, "Idempotency-Key", "r1"); code != 201 || again["return"].(map[string]any)["id"] != rt["return"].(map[string]any)["id"] || stockOf() != 4 {
+		t.Fatalf("return replay: %d %v stock %d", code, again, stockOf())
+	}
+	if code, lst := do("GET", "/api/v1/pharmacy/sales?source=counter", apt, ""); code != 200 || lst["totals"].(map[string]any)["count"] != float64(1) || lst["totals"].(map[string]any)["refunds"] != float64(28000) {
+		t.Fatalf("list: %d %v", code, lst)
+	}
 }

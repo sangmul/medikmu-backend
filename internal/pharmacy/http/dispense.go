@@ -28,7 +28,40 @@ func saleBody(s domain.Sale) map[string]any {
 	}
 	return map[string]any{"id": s.ID, "number": s.Number, "source": s.Source, "rx_number": nilIf(s.RxNumber), "at": ts(s.At), "customer": s.Customer, "method": s.Method,
 		"items": items, "fees": fees, "value": s.Value, "total": s.Total, "paid": s.Paid, "change": s.Change, "bpjs_covered": s.BPJSCovered, "billing_note": nilIf(s.BillingNote),
-		"cost": s.Cost, "cost_known": s.CostKnown, "allocations": allocs, "returns": []any{}, "served_by": map[string]any{"user_id": nilIf(s.ServedByID), "full_name": s.ServedByName}}
+		"cost": s.Cost, "cost_known": s.CostKnown, "allocations": allocs, "returns": returnsBody(s.Returns), "state": stateOf(s), "refunded": s.Refunded,
+		"returnable": returnableBody(s.Returnable), "served_by": map[string]any{"user_id": nilIf(s.ServedByID), "full_name": s.ServedByName}}
+}
+
+func stateOf(s domain.Sale) string {
+	if s.State == "" {
+		return domain.StateComplete
+	}
+	return s.State
+}
+
+func returnableBody(rs []domain.Returnable) []map[string]any {
+	out := make([]map[string]any, len(rs))
+	for i, r := range rs {
+		out[i] = map[string]any{"product_id": r.ProductID, "qty": r.Qty}
+	}
+	return out
+}
+
+func returnBody(r domain.SaleReturn) map[string]any {
+	items := make([]map[string]any, len(r.Items))
+	for i, it := range r.Items {
+		items[i] = map[string]any{"product_id": it.ProductID, "name": it.Name, "qty": it.Qty, "amount": it.Amount}
+	}
+	return map[string]any{"id": r.ID, "at": ts(r.At), "by": map[string]any{"user_id": nilIf(r.ByID), "full_name": r.ByName}, "reason": r.Reason, "restock": r.Restock,
+		"items": items, "amount": r.Amount, "cost": r.Cost}
+}
+
+func returnsBody(rs []domain.SaleReturn) []map[string]any {
+	out := make([]map[string]any, len(rs))
+	for i, r := range rs {
+		out[i] = returnBody(r)
+	}
+	return out
 }
 
 // dispense is POST /pharmacy/prescriptions/{id}/dispense.
@@ -130,6 +163,6 @@ func (h *Handler) saleReceipt(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{
 		"pharmacy": map[string]any{"name": rc.Pharmacy.Name, "address": rc.Pharmacy.Address, "phone": rc.Pharmacy.Phone, "license_no": nilIf(rc.Pharmacy.License)},
 		"number":   s.Number, "at": ts(s.At), "rx_number": nilIf(s.RxNumber), "customer": s.Customer, "served_by": s.ServedByName, "method": s.Method,
-		"items": items, "fees": fees, "value": s.Value, "total": s.Total, "paid": s.Paid, "change": s.Change, "refunded": 0, "bpjs_covered": s.BPJSCovered,
+		"items": items, "fees": fees, "value": s.Value, "total": s.Total, "paid": s.Paid, "change": s.Change, "refunded": s.Refunded, "bpjs_covered": s.BPJSCovered,
 		"billing_note": nilIf(s.BillingNote), "footer_note": nilIf(rc.FooterNote)})
 }
