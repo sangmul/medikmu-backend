@@ -10310,7 +10310,7 @@ paths:
       operationId: listBeds
       summary: Beds with their occupant
       description: |
-        Roles admin, doctor, nurse, staff. Ordered by bed name. An occupied bed embeds the admission (patient names are medical data, so each read writes one `inpatient.beds_list` audit row, fail closed). `stay_day` counts the admission day as day 1 in the facility time zone; `over_stay` is `stay_day > 7`, `near_limit` is `stay_day == 7`. `admission` is null on every bed until admissions exist.
+        Roles admin, doctor, nurse, staff. Ordered by bed name. An occupied bed embeds the admission (patient names are medical data, so each read writes one `inpatient.beds_list` audit row, fail closed). `stay_day` counts the admission day as day 1 in the facility time zone; `over_stay` is `stay_day > 7`, `near_limit` is `stay_day == 7`. `admission` is null on a bed nobody occupies.
       security:
         - bearerAuth: []
       parameters:
@@ -10392,6 +10392,405 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions:
+    post:
+      tags: [inpatient]
+      operationId: admitPatient
+      summary: Admit a patient to a bed
+      description: |
+        Doctor, nurse, admin. `Idempotency-Key` is honoured (a replay returns the first 201). Rules are checked in this order: 409 `inpatient_not_enabled`, 409 `no_beds_configured`, 409 `no_duty_doctor`, 422 `validation_failed` (a registered `patient_id` of this facility, or a free-text `name`, `age` and `sex` for an unregistered patient; `diagnosis` at least 3 characters; `doctor_user_id` must be a doctor of the facility; `source`), 404 `bed_not_found`, 409 `bed_occupied` (`details.admission` is the occupant's number), 409 `bed_cleaning`, 409 `bed_out_of_service`, 409 `all_beds_in_use` (active stays at the lower of 30 and the bed count), 409 `already_admitted`. 404 `patient_not_found` for a foreign or unknown `patient_id`. For a registered patient the name, age and sex are copied from the record. The number is `RI-<yy>-<3 digits>` from a per-facility, per-year counter taken inside the transaction. The database also holds one active stay per bed and per patient, so two racing admissions give one 201 and one 409. Audited as `inpatient.admit`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, diagnosis, doctor_user_id, bed_id]
+              properties:
+                patient_id: { type: string, format: uuid, nullable: true }
+                name: { type: string, nullable: true }
+                age: { type: string, nullable: true, example: 4 years }
+                sex: { type: string, enum: [F, M], nullable: true }
+                source: { type: string, enum: [outpatient_visit, emergency_room, referred_by_another_facility, direct] }
+                source_ref: { type: string, format: uuid, nullable: true }
+                diagnosis: { type: string, minLength: 3 }
+                doctor_user_id: { type: string, format: uuid }
+                bed_id: { type: string, format: uuid }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Admission" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [inpatient]
+      operationId: listAdmissions
+      summary: Admissions, newest first
+      description: |
+        Admin, doctor, nurse, staff, finance. Staff and finance get the summary without `diagnosis` (null). Filters: `status` (default `admitted`), `patient_id`, `ward`, `q` (name or number), `from` and `to` (admission date, inclusive). The summary has no chart and no `allergies`. One `inpatient.admissions_list` audit row per request.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [admitted, discharged], default: admitted } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: ward, in: query, schema: { type: string, enum: [A, B, C] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Admission" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [inpatient]
+      operationId: getAdmission
+      summary: An admission with its whole chart
+      description: >-
+        Admin, doctor, nurse. Adds `vitals`, `events`, `rounds` (with addenda), `orders`, `meds` and `doses` (empty until the MAR exists), `discharge` (null until discharge exists) and the computed `criteria`. 404 `admission_not_found`. Audited as `inpatient.chart.read`. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AdmissionChart" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [inpatient]
+      operationId: updateAdmission
+      summary: Change the doctor, the diagnosis, the SEP number or the BPJS package
+      description: Doctor, admin. `doctor_user_id` and `diagnosis` need an admitted stay (409 `not_admitted`); `sep` and `bpjs_package` (integer rupiah, 0 or more) may also be set after discharge. Audited as `inpatient.update`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                doctor_user_id: { type: string, format: uuid }
+                diagnosis: { type: string, minLength: 3 }
+                sep: { type: string, nullable: true }
+                bpjs_package: { type: integer, minimum: 0, nullable: true }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Admission" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/transfer:
+    post:
+      tags: [inpatient]
+      operationId: transferAdmission
+      summary: Move the patient to another bed
+      description: Doctor, nurse, admin. The old bed becomes `cleaning`. 404 `admission_not_found` or `bed_not_found`; 409 `not_admitted`, `same_bed`, `bed_occupied`, `bed_cleaning`, `bed_out_of_service`. Adds the event `Moved from A-03 to A-05.` and audits `inpatient.transfer`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to_bed_id]
+              properties:
+                to_bed_id: { type: string, format: uuid }
+                reason: { type: string }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Admission" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/vitals:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [inpatient]
+      operationId: listAdmissionVitals
+      summary: Vital readings, oldest first
+      description: Admin, doctor, nurse. Paged for long charts. Audited as `inpatient.chart.read`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdmissionVital" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inpatient]
+      operationId: addAdmissionVitals
+      summary: Record vital readings
+      description: >-
+        Nurse, doctor. 422 `no_readings` when no reading is given; 422 `validation_failed` with `details` (temp 30-43, spo2 30-100, hr 20-250, rr 4-80, gcs 3-15, `bp_sys` and `bp_dia` together with systolic above diastolic); 409 `not_admitted`. Adds the event `Vitals taken: temperature 38.4, oxygen 96%, pulse 112, BP 100/60.` Audited as `inpatient.vitals`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                temp: { type: number }
+                hr: { type: integer }
+                rr: { type: integer }
+                spo2: { type: integer }
+                bp_sys: { type: integer }
+                bp_dia: { type: integer }
+                gcs: { type: integer }
+                note: { type: string, nullable: true }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdmissionVital" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/notes:
+    post:
+      tags: [inpatient]
+      operationId: addAdmissionNote
+      summary: Add a free-text note to the timeline
+      description: Nurse, doctor. `text` at least 3 characters (422 `validation_failed`); 409 `not_admitted`. Audited as `inpatient.note`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 3 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdmissionEvent" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/orders:
+    post:
+      tags: [inpatient]
+      operationId: addAdmissionOrder
+      summary: Add a non-medication order
+      description: Doctor only. `kind` is `investigation`, `diet`, `oxygen`, `nursing` or `other`; `label` at least 3 characters (422 `validation_failed`); 409 `not_admitted`. Medication orders belong to the MAR. Audited as `inpatient.order`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, label]
+              properties:
+                kind: { type: string, enum: [investigation, diet, oxygen, nursing, other] }
+                label: { type: string, minLength: 3 }
+                detail: { type: string, nullable: true }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/ChartOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/orders/{order_id}/complete:
+    post:
+      tags: [inpatient]
+      operationId: completeAdmissionOrder
+      summary: Mark an order done
+      description: Nurse, doctor. 404 `order_not_found`; 409 `order_closed` (done or stopped already), 409 `not_admitted`. Audited as `inpatient.order_complete`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: order_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                result: { type: string, nullable: true }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ChartOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/orders/{order_id}/stop:
+    post:
+      tags: [inpatient]
+      operationId: stopAdmissionOrder
+      summary: Stop an order
+      description: Doctor only. 404 `order_not_found`; 409 `order_closed`, 409 `not_admitted`. Audited as `inpatient.order_stop`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: order_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ChartOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/rounds/today:
+    put:
+      tags: [inpatient]
+      operationId: saveRoundToday
+      summary: Save today's round as a draft
+      description: Doctor only. One round per admission per local date (Asia/Jakarta); saving again replaces the draft. `orders` are codes `discharge_today`, `book_control_visit`, `repeat_cbc_tomorrow`, `refer_to_hospital` (422 `validation_failed` otherwise). 409 `not_admitted`; 409 `round_signed`. Audited as `inpatient.round_save`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoundInput" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Round" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/rounds/today/sign:
+    post:
+      tags: [inpatient]
+      operationId: signRoundToday
+      summary: Save and sign today's round
+      description: |
+        Doctor only. 422 `round_incomplete` (`details.field` is `s`, `o`, `a` or `p` when shorter than 3 characters); 409 `not_admitted`; 409 `round_signed`. In one transaction: the event `Round signed, day N: <assessment>`, one event `Round order: ...` per ticked order, `discharge_today` sets the admission's flag, `repeat_cbc_tomorrow` adds an investigation order "Complete blood count". The doctor-visit charge is derived from signed rounds by the discharge and billing issue. Audited as `inpatient.round_sign`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RoundInput" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Round" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/rounds/{round_id}/addenda:
+    post:
+      tags: [inpatient]
+      operationId: addRoundAddendum
+      summary: Add an addendum to a signed round
+      description: Doctor only. 404 `round_not_found`; 409 `round_not_signed`; 422 `validation_failed` (text at least 3 characters). Audited as `inpatient.round_addendum`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: round_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 3 }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AdmissionEvent" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/eating-walking:
+    put:
+      tags: [inpatient]
+      operationId: setEatingWalking
+      summary: Tick or untick "eating and walking"
+      description: Nurse, doctor. 409 `not_admitted`. Returns the recomputed discharge `criteria`. Audited as `inpatient.eating_walking`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eating_walking: { type: boolean }
+                  criteria:
+                    type: array
+                    items: { $ref: "#/components/schemas/Criterion" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -10436,6 +10835,121 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    Admission:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: RI-26-001 }
+        patient_id: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        age: { type: string }
+        sex: { type: string, enum: [F, M] }
+        admitted_at: { type: string, format: date-time }
+        source: { type: string, enum: [outpatient_visit, emergency_room, referred_by_another_facility, direct] }
+        diagnosis: { type: string, nullable: true, description: Null for staff and finance }
+        doctor: { type: object, properties: { user_id: { type: string, format: uuid, nullable: true }, full_name: { type: string } } }
+        bed: { type: object, nullable: true, properties: { id: { type: string, format: uuid }, name: { type: string }, ward: { type: string } } }
+        moves:
+          type: array
+          items:
+            type: object
+            properties:
+              from: { type: string }
+              to: { type: string }
+              reason: { type: string }
+              at: { type: string, format: date-time }
+              by: { type: string }
+        status: { type: string, enum: [admitted, discharged] }
+        stay_day: { type: integer }
+        over_stay: { type: boolean }
+        near_limit: { type: boolean }
+        discharge_today: { type: boolean }
+        eating_walking: { type: boolean }
+        sep: { type: string, nullable: true }
+        bpjs_package: { type: integer, nullable: true }
+        discharged_at: { type: string, format: date-time, nullable: true }
+        discharge_note: { type: string, nullable: true }
+        admitted_by: { type: object, properties: { user_id: { type: string, format: uuid, nullable: true }, full_name: { type: string } } }
+        allergies: { type: array, items: { type: string }, description: From the patient record; only on a single admission }
+    AdmissionVital:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        by: { type: object, properties: { user_id: { type: string, format: uuid, nullable: true }, full_name: { type: string } } }
+        temp: { type: number, nullable: true }
+        hr: { type: integer, nullable: true }
+        rr: { type: integer, nullable: true }
+        spo2: { type: integer, nullable: true }
+        bp_sys: { type: integer, nullable: true }
+        bp_dia: { type: integer, nullable: true }
+        gcs: { type: integer, nullable: true }
+        note: { type: string, nullable: true }
+    AdmissionEvent:
+      type: object
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string }
+        text: { type: string }
+    ChartOrder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [investigation, diet, oxygen, nursing, other] }
+        label: { type: string }
+        detail: { type: string, nullable: true }
+        at: { type: string, format: date-time }
+        by: { type: string }
+        done: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string }, result: { type: string, nullable: true } } }
+        stopped: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+    RoundInput:
+      type: object
+      properties:
+        s: { type: string }
+        o: { type: string }
+        a: { type: string }
+        p: { type: string }
+        orders:
+          type: array
+          items: { type: string, enum: [discharge_today, book_control_visit, repeat_cbc_tomorrow, refer_to_hospital] }
+    Round:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        day: { type: integer }
+        started_at: { type: string, format: date-time }
+        by: { type: string }
+        s: { type: string }
+        o: { type: string }
+        a: { type: string }
+        p: { type: string }
+        orders: { type: array, items: { type: string } }
+        status: { type: string, enum: [draft, signed] }
+        signed_at: { type: string, format: date-time, nullable: true }
+        addenda: { type: array, items: { $ref: "#/components/schemas/AdmissionEvent" } }
+    Criterion:
+      type: object
+      description: One fit-to-go-home check, computed on read.
+      properties:
+        id: { type: string, enum: [fever, o2, eat] }
+        label: { type: string }
+        met: { type: boolean }
+        note: { type: string }
+        manual: { type: boolean }
+    AdmissionChart:
+      allOf:
+        - $ref: "#/components/schemas/Admission"
+        - type: object
+          properties:
+            vitals: { type: array, items: { $ref: "#/components/schemas/AdmissionVital" } }
+            events: { type: array, items: { $ref: "#/components/schemas/AdmissionEvent" } }
+            rounds: { type: array, items: { $ref: "#/components/schemas/Round" } }
+            orders: { type: array, items: { $ref: "#/components/schemas/ChartOrder" } }
+            meds: { type: array, items: { type: object } }
+            doses: { type: array, items: { type: object } }
+            discharge: { type: object, nullable: true }
+            criteria: { type: array, items: { $ref: "#/components/schemas/Criterion" } }
     InpatientSettings:
       type: object
       properties:
