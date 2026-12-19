@@ -71,6 +71,7 @@ import (
 	patientviewhttp "github.com/sangmul/medikmu-backend/internal/patientview/http"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/bpjs"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
 	"github.com/sangmul/medikmu-backend/internal/platform/db"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
@@ -144,7 +145,16 @@ func run() error {
 	go sweepFiles(ctx, filesSvc)
 	// BPJS status cache (#38). There is no BPJS client yet (credentials are a partnership with BPJS), so the status stays unknown.
 	familyStore := familystore.New(pool)
-	familySvc := familyservice.New(familyStore, familyservice.WithBPJS(nil, familyStore))
+	var bpjsClient familydomain.BPJSClient // nil without credentials: the card status stays unknown
+	if bc := (bpjs.Config{BaseURL: cfg.BPJSVClaimURL, ConsID: cfg.BPJSConsID, SecretKey: cfg.BPJSSecretKey, UserKey: cfg.BPJSUserKey}); bc.Valid() {
+		vc, err := bpjs.New(bc)
+		if err != nil {
+			return fmt.Errorf("bpjs client: %w", err)
+		}
+		bpjsClient = bpjsChecker{vc}
+		slog.Info("bpjs card status check enabled")
+	}
+	familySvc := familyservice.New(familyStore, familyservice.WithBPJS(bpjsClient, familyStore))
 	pusher, err := newPushSender(cfg)
 	if err != nil {
 		return err
