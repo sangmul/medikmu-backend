@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"sort"
@@ -29,6 +30,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
+	"github.com/sangmul/medikmu-backend/internal/platform/pdf"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
 	settingsstore "github.com/sangmul/medikmu-backend/internal/settings/store"
 )
@@ -72,7 +74,8 @@ func TestDocumentsEndToEnd(t *testing.T) {
 	now := time.Date(2026, 11, 29, 3, 10, 0, 0, time.UTC) // 10:10 WIB, month XI
 	svc := documentsservice.New(documentsstore.New(pool), docPatients{stack.patients}, &docSigner{auth: authSvc, settings: settingsSvc}, au,
 		documentsservice.WithVisits(docVisits{stack.appointments}), documentsservice.WithFees(docFees{tariffs: tariffs, billing: billingSvc}),
-		documentsservice.WithAppointments(followUps), documentsservice.WithClock(func() time.Time { return now }))
+		documentsservice.WithAppointments(followUps), documentsservice.WithClock(func() time.Time { return now }),
+		documentsservice.WithIdentity(&printIdentity{facilities: facSvc, settings: settingsSvc}), documentsservice.WithVerifyURL("https://app.medikmu.test/"))
 	principals := map[string]authctx.Principal{}
 	verify := func(token string) (authctx.Principal, error) {
 		if p, ok := principals[token]; ok {
@@ -372,6 +375,142 @@ func TestDocumentsEndToEnd(t *testing.T) {
 		t.Errorf("void: %d %v", code, v)
 	}
 
+	// PDF and the public check (#43).
+	raw := func(path, token string) (int, http.Header, []byte) {
+		req := httptest.NewRequest("GET", path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code, rec.Header(), rec.Body.Bytes()
+	}
+	text := func(id, token string) (http.Header, string) {
+		c, h, body := raw("/api/v1/documents/"+id+"/pdf", token)
+		if c != 200 {
+			t.Fatalf("pdf %s: %d %s", id, c, body)
+		}
+		got, err := pdf.ExtractText(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, strings.Join(strings.Fields(got), " ")
+	}
+	h, orig2 := text(sickID, "finance")
+	if h.Get("Content-Type") != "application/pdf" || h.Get("Cache-Control") != "no-store" || !strings.Contains(h.Get("Content-Disposition"), "inline") {
+		t.Errorf("pdf headers: %v", h)
+	}
+	for _, want := range []string{"SURAT KETERANGAN SAKIT", "Nomor: SKS/001/XI/2026", "Rendra Wijaya", "selama 2 (dua) hari", "29 November 2026 sampai dengan 30 November 2026", "DIBATALKAN / VOID", "dibatalkan pada 29 November 2026", "STR 1234567890123456", "SIP 503/1234/SIP-D/2025", "dr. Anindya Prameswari, Sp.A", "dengan nomor surat SKS/001/XI/2026 dan kode " + issued["verification_code"].(string) + " pada https://app.medikmu.test/verify"} {
+		if !strings.Contains(orig2, want) {
+			t.Errorf("sick note PDF lacks %q in %q", want, orig2)
+		}
+	}
+	if strings.Contains(orig2, "Acute upper respiratory") {
+		t.Error("the diagnosis stays off the letter unless show_diagnosis is set")
+	}
+	if c, hh, _ := raw("/api/v1/documents/"+sickID+"/pdf?download=true", "doc"); c != 200 || !strings.Contains(hh.Get("Content-Disposition"), "attachment") {
+		t.Errorf("download: %d %v", c, hh)
+	}
+	_, ctlText := text(ctl["id"].(string), "doc")
+	for _, want := range []string{"SURAT KONTROL", "6 Desember 2026", "09:00 WIB", "Poli Umum"} {
+		if !strings.Contains(ctlText, want) {
+			t.Errorf("control PDF lacks %q", want)
+		}
+	}
+	if strings.Contains(ctlText, "DIBATALKAN") {
+		t.Error("an issued letter has no void watermark")
+	}
+	_, draftText := text(other["id"].(string), "nurse")
+	if !strings.Contains(draftText, "DRAFT") || strings.Contains(draftText, "Nomor:") {
+		t.Errorf("draft PDF: %q", draftText)
+	}
+	_, hc := create("doc", "health_cert", map[string]any{"purpose": "Kerja", "height_cm": "128", "weight_kg": "26", "bp": "100/65", "findings": "Baik.", "conclusion": "healthy", "valid_days": 30}, "")
+	issue("doc", hc["id"].(string), pin)
+	_, hcText := text(hc["id"].(string), "doc")
+	for _, want := range []string{"SURAT KETERANGAN SEHAT", "128 cm", "26 kg", "100/65 mmHg", "Dalam keadaan sehat", "30 (tiga puluh) hari"} {
+		if !strings.Contains(hcText, want) {
+			t.Errorf("health certificate PDF lacks %q", want)
+		}
+	}
+	_, rf := create("doc", "referral", map[string]any{"facility": "RSU Harapan", "unit": "Kardiologi Anak", "urgency": "Urgent", "diagnosis": "Murmur", "summary": "Bising jantung", "reason": "Echo"}, "")
+	issue("doc", rf["id"].(string), pin)
+	_, rfText := text(rf["id"].(string), "doc")
+	for _, want := range []string{"SURAT RUJUKAN", "Kardiologi Anak, RSU Harapan", "Segera", "Bising jantung"} {
+		if !strings.Contains(rfText, want) {
+			t.Errorf("referral PDF lacks %q", want)
+		}
+	}
+	for _, tok := range []string{"pharmacist", "other-doc"} {
+		if c, _, _ := raw("/api/v1/documents/"+sickID+"/pdf", tok); c != 403 && c != 404 {
+			t.Errorf("%s fetches the PDF: %d", tok, c)
+		}
+	}
+	if c, _, _ := raw("/api/v1/documents/"+sickID+"/pdf", ""); c != 401 {
+		t.Errorf("no token: %d", c)
+	}
+	if one(`SELECT count(*)::text FROM audit_logs WHERE action = 'document.print' AND resource_id = $1`, sickID) == "0" {
+		t.Error("audit document.print")
+	}
+	for tc, want := range map[int]string{0: "nol", 1: "satu", 11: "sebelas", 12: "dua belas", 21: "dua puluh satu", 100: "seratus", 115: "seratus lima belas", 365: "tiga ratus enam puluh lima"} {
+		if got := documentsservice.Terbilang(tc); got != want {
+			t.Errorf("Terbilang(%d) = %q", tc, got)
+		}
+	}
+
+	// The public check: valid, withdrawn, and one identical miss for everything else.
+	code1 := ctl["id"].(string)
+	_, ctlDoc := do("GET", "/api/v1/documents/"+code1, "doc", nil)
+	ctlCode, ctlNumber := ctlDoc["verification_code"].(string), ctlDoc["number"].(string)
+	vc, vh, vb := raw("/api/v1/documents/verify/"+ctlCode, "")
+	var ok map[string]any
+	_ = json.Unmarshal(vb, &ok)
+	pubDoc, _ := ok["document"].(map[string]any)
+	if vc != 200 || ok["valid"] != true || ok["status"] != "issued" || pubDoc["number"] != ctlNumber || pubDoc["facility_name"] != "Klinik Sehat" || pubDoc["patient_masked"] != "R***** W*****" || pubDoc["signed_by"] != "dr. Anindya Prameswari, Sp.A" || pubDoc["issued_on"] != "2026-11-29" || pubDoc["type_label"] != "Surat kontrol" {
+		t.Fatalf("verify: %d %s", vc, vb)
+	}
+	if vh.Get("Cache-Control") != "no-store" || vh.Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("verify headers: %v", vh)
+	}
+	for _, leak := range []string{"Poli Umum", "Review", "MRN-000812", "2020-09-14", pat, fac, "Rendra", "Wijaya", "diagnosis", "start_date"} {
+		if strings.Contains(string(vb), leak) {
+			t.Errorf("the public answer leaks %q: %s", leak, vb)
+		}
+	}
+	lower := strings.ToLower(strings.ReplaceAll(ctlCode, "-", " "))
+	if c, _, _ := raw("/api/v1/documents/verify/"+strings.ReplaceAll(lower, " ", "-")+"?number="+strings.ToLower(ctlNumber), ""); c != 200 {
+		t.Errorf("case-insensitive code and number: %d", c)
+	}
+	if c, _, _ := raw("/api/v1/documents/verify/"+strings.ReplaceAll(strings.ReplaceAll(ctlCode, "-", ""), "1", "I"), ""); c != 200 {
+		t.Errorf("Crockford normalisation (I for 1): %d", c)
+	}
+	_, vv, vvb := raw("/api/v1/documents/verify/"+issued["verification_code"].(string), "")
+	_ = vv
+	var wd map[string]any
+	_ = json.Unmarshal(vvb, &wd)
+	if wd["valid"] != false || wd["status"] != "void" || wd["document"].(map[string]any)["voided_on"] != "2026-11-29" {
+		t.Errorf("a withdrawn letter reports withdrawn: %s", vvb)
+	}
+	exec(`UPDATE documents SET verification_code = 'ABCD-EFGH' WHERE id = $1`, other["id"]) // a draft, even with a code, is never found
+	var misses [][]byte
+	for _, path := range []string{"/api/v1/documents/verify/ZZZZ-ZZZZ", "/api/v1/documents/verify/" + ctlCode + "?number=SKS/999/XI/2026", "/api/v1/documents/verify/ABCD-EFGH"} {
+		c, _, body := raw(path, "")
+		if c != 404 {
+			t.Errorf("miss %s: %d", path, c)
+		}
+		misses = append(misses, body)
+	}
+	if !bytes.Equal(misses[0], misses[1]) || !bytes.Equal(misses[1], misses[2]) {
+		t.Errorf("misses differ: %s | %s | %s", misses[0], misses[1], misses[2])
+	}
+	for _, bad := range []string{"ABC", "ABCD-EFGH-J", "UUUU-UUUU"} {
+		if c, _, _ := raw("/api/v1/documents/verify/"+bad, ""); c != 422 {
+			t.Errorf("malformed code %q: %d", bad, c)
+		}
+	}
+	if code, _, _ := raw("/api/v1/documents/verify/pdf", ""); code != 422 && code != 401 {
+		t.Errorf("the pdf word is not special as a code: %d", code)
+	}
+
 	// Register: filters, counts, search, isolation.
 	code, list := do("GET", "/api/v1/documents?limit=3", "finance", nil)
 	if code != 200 || len(list["data"].([]any)) != 3 || list["next_cursor"] == nil {
@@ -451,7 +590,8 @@ func TestDocumentsEndToEnd(t *testing.T) {
 	wg.Wait()
 	sort.Strings(numbers)
 	for i, nm := range numbers {
-		if want := fmt.Sprintf("SKH/%03d/XI/2026", i+1); nm != want {
+		// SKH/001 went to the health certificate of the PDF check.
+		if want := fmt.Sprintf("SKH/%03d/XI/2026", i+2); nm != want {
 			t.Fatalf("number %d = %q, want %q (gap or duplicate)", i, nm, want)
 		}
 	}

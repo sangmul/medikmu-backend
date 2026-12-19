@@ -392,3 +392,21 @@ func (s *Postgres) Counts(ctx context.Context, facilityID string, f domain.ListF
 	}
 	return c, nil
 }
+
+// Verify answers the public check: the letter's type, number, dates, signer, facility and patient name, and nothing else. Only issued
+// and void letters are found; a draft, a wrong code and a wrong number all read as ErrNotFound.
+func (s *Postgres) Verify(ctx context.Context, code, number string) (domain.Verification, error) {
+	var v domain.Verification
+	err := s.pool.QueryRow(ctx, `SELECT d.type, d.number, d.status, to_char(d.issued_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD'),
+			COALESCE(to_char(d.voided_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD'), ''), COALESCE(d.signed_by_name, ''), f.name, d.patient_snapshot->>'name'
+		FROM documents d JOIN facilities f ON f.id = d.facility_id
+		WHERE d.verification_code = $1 AND d.status IN ('issued', 'void') AND ($2 = '' OR upper(d.number) = upper($2))`, code, number).
+		Scan(&v.Type, &v.Number, &v.Status, &v.IssuedOn, &v.VoidedOn, &v.SignedBy, &v.FacilityName, &v.PatientName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Verification{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Verification{}, fmt.Errorf("verify document: %w", err)
+	}
+	return v, nil
+}

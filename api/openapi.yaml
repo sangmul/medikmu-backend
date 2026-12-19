@@ -8894,6 +8894,58 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /documents/{id}/pdf:
+    get:
+      tags: [documents]
+      operationId: getDocumentPdf
+      summary: The letter as a PDF
+      description: |
+        Admin, doctor, nurse, staff and finance of the document's facility (404 for others). Indonesian wording per type (the days of rest and validity spelled out), letterhead, patient, content, the signer block with STR and SIP as they were at issue time, and the verification line with the number, the code and the public page. A void letter carries a diagonal "DIBATALKAN / VOID" and the void date; a draft a "DRAFT" watermark and no number. `download=true` sends it as an attachment. The PDF is rendered on each request (deterministic for an issued letter). Audited as `document.print`. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: download, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200": { description: The PDF, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /documents/verify/{code}:
+    get:
+      tags: [documents]
+      operationId: verifyDocument
+      summary: Public check of a printed letter
+      description: |
+        Public: no token. `code` is the printed code (8 Crockford base32 characters, case-insensitive, dash optional; `O` reads as 0 and `I` or `L` as 1). `number` is the printed document number; when given it must match. A valid letter answers `valid: true`; a withdrawn one `valid: false, status: void` with `voided_on`. Every other case (no such code, a draft, a wrong number) is the same 404 `document_not_found` body. The answer never holds the diagnosis, content, rest dates, date of birth, MRN or any id: only the type, number, issue date, signer, facility name and the patient's name masked to the first letter of each word. 422 `invalid_request` for a malformed code. Rate limited per IP: 20 requests a minute and 30 misses an hour (429 `too_many_requests` with `Retry-After`). No cookies; `Cache-Control: no-store`; any origin may call it. The log keeps only a hash prefix of a missed code.
+      security: []
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string, example: K7QX-4M2R } }
+        - { name: number, in: query, schema: { type: string, example: SKS/001/XI/2026 } }
+      responses:
+        "200":
+          description: A valid or withdrawn letter
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean }
+                  status: { type: string, enum: [issued, void] }
+                  document:
+                    type: object
+                    properties:
+                      type: { type: string, enum: [sick_leave, health_cert, referral, control] }
+                      type_label: { type: string, example: Surat keterangan sakit }
+                      number: { type: string }
+                      issued_on: { type: string, format: date }
+                      voided_on: { type: string, format: date }
+                      signed_by: { type: string }
+                      facility_name: { type: string }
+                      patient_masked: { type: string, example: "R***** W*****" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /documents/{id}/issue:
     post:
       tags: [documents]
