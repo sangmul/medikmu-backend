@@ -559,3 +559,35 @@ func (s *Service) consultationFee(ctx context.Context, a authctx.Principal, v do
 	}
 	return s.fees.ConsultationFee(ctx, a, v.DoctorUserID, v.VisitType)
 }
+
+// Charged says where ChargeVisit put a line.
+type Charged struct{ BillID, LineID string }
+
+// ChargeVisit adds one line from another module (the documents fee) to the visit's open bill and returns its ids. ErrBillNotFound
+// when the visit has no bill and ErrAlreadyPaid when it is paid: the caller then bills separately. A repeat of the same
+// (module, source id) adds nothing and returns the same line.
+func (s *Service) ChargeVisit(ctx context.Context, facilityID, visitID string, l ModuleLine) (Charged, error) {
+	if l.Kind != domain.KindDocument && l.Kind != domain.KindLab && l.Kind != domain.KindMedicine {
+		return Charged{}, domain.ErrKindNotAllowed
+	}
+	if l.Amount < 0 || l.Amount > domain.MaxAmount || l.Module == "" || l.SourceID == "" {
+		return Charged{}, &domain.ValidationError{Fields: map[string]string{"line": "invalid amount or source"}}
+	}
+	b, err := s.store.ByVisit(ctx, facilityID, visitID)
+	if err != nil {
+		return Charged{}, err
+	}
+	out, err := s.store.AddLine(ctx, facilityID, b.ID, domain.Line{Kind: l.Kind, Label: l.Label, Amount: l.Amount, Ref: l.Ref, Note: l.Note, Date: b.Date, SourceModule: l.Module, SourceID: l.SourceID})
+	if err != nil {
+		return Charged{}, err
+	}
+	for _, ln := range out.Lines {
+		if ln.SourceModule == l.Module && ln.SourceID == l.SourceID {
+			if err := s.audit.Record(ctx, audit.Entry{FacilityID: facilityID, ActorRole: "system", Action: "bill.line.add", Resource: "bill", ResourceID: b.ID, PatientID: b.PatientID, Metadata: map[string]any{"kind": l.Kind, "amount": l.Amount, "source": l.Module}}); err != nil {
+				return Charged{}, fmt.Errorf("audit bill.line.add: %w", err)
+			}
+			return Charged{BillID: b.ID, LineID: ln.ID}, nil
+		}
+	}
+	return Charged{BillID: b.ID}, nil
+}

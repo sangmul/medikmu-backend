@@ -28,6 +28,7 @@ tags:
   - name: chat
   - name: realtime
   - name: billing
+  - name: documents
   - name: subscription
   - name: medicines
   - name: me
@@ -8754,6 +8755,215 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /documents:
+    post:
+      tags: [documents]
+      operationId: createDocument
+      summary: Prepare a draft letter
+      description: |
+        Admin, doctor, nurse and staff. `content` is checked for shape only (unknown fields and wrong types are 422; text up to 2,000 characters); the full rules run on issue. The `patient` snapshot (name, MRN, birth date, age label, sex, guardian) is built by the server from the patient record; a client-supplied `patient` is rejected. 404 `patient_not_found` (also another facility's patient), 404 `visit_not_found` (the visit must be the patient's). Audited as `document.create` (ids and type only; the content is medical data and is never logged).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, patient_id]
+              properties:
+                type: { type: string, enum: [sick_leave, health_cert, referral, control] }
+                patient_id: { type: string, format: uuid }
+                visit_id: { type: string, format: uuid }
+                content: { $ref: "#/components/schemas/DocumentContent" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      summary: The register of letters
+      description: |
+        Admin, doctor, nurse, staff and finance. Newest first (by `issued_at`, or `created_at` for drafts). `q` matches the number prefix, patient name, MRN or type name. `from` and `to` are Asia/Jakarta dates on that same time. `counts` ignores `status` and `q` but respects the other filters. Audited as `document.list`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [draft, issued, void] } }
+        - { name: type, in: query, schema: { type: string, enum: [sick_leave, health_cert, referral, control] } }
+        - { name: patient_id, in: query, schema: { type: string, format: uuid } }
+        - { name: visit_id, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        type: { type: string }
+                        status: { type: string, enum: [draft, issued, void] }
+                        number: { type: string, nullable: true }
+                        patient_id: { type: string, format: uuid }
+                        patient:
+                          type: object
+                          properties:
+                            name: { type: string }
+                            mrn: { type: string }
+                        signed_by: { type: string, nullable: true }
+                        issued_at: { type: string, format: date-time, nullable: true }
+                        created_at: { type: string, format: date-time }
+                  next_cursor: { type: string, nullable: true }
+                  counts:
+                    type: object
+                    properties:
+                      draft: { type: integer }
+                      issued: { type: integer }
+                      void: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /documents/{id}:
+    get:
+      tags: [documents]
+      operationId: getDocument
+      summary: One letter
+      description: |
+        Admin, doctor, nurse, staff and finance. Issued documents carry `verification_code`. 404 `document_not_found` (also another facility's). Audited as `document.read`. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [documents]
+      operationId: updateDocument
+      summary: Replace a draft's content
+      description: The author of the draft, a doctor or an admin. Type and patient cannot change. 409 `document_locked` for an issued or void letter ("issue a corrected copy or void it"). Audited as `document.update`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { $ref: "#/components/schemas/DocumentContent" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [documents]
+      operationId: deleteDocument
+      summary: Delete a draft
+      description: |
+        The author, a doctor or an admin. Drafts only: issued and void letters are never deleted (409 `document_locked`). Audited as `document.delete`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /documents/{id}/issue:
+    post:
+      tags: [documents]
+      operationId: issueDocument
+      summary: Sign and issue a draft
+      description: |
+        Doctor only; the issuing doctor is the signer. Send `signing_pin` or a single-use `signing_token`. One transaction: full validation (422 `validation_failed` with `details` like `content.days`), the gap-free number `PREFIX/NNN/ROMAN-MONTH/YYYY` (sequence per facility, type and year from a row-locked counter; month and year from the issue day in Asia/Jakarta), a random verification code, and, when the draft replaces a document, voiding that one with the reason `Replaced by <number>`. Afterwards: the letter's fee (`document_fees` of the clinic tariffs) is added to the visit's open bill and `billing` reports `billed` or `skipped` with `reason` `no_fee`, `no_visit`, `no_bill` or `bill_paid`; a `control` letter with `create_appointment` books the follow-up with the signing doctor (`appointment_id`). A failure of either leaves the letter issued, with `billing` null or no appointment. 403 `invalid_pin`, 409 `signing_pin_not_set`, 423 `signing_locked` (with `Retry-After`), 409 `not_a_draft`. Audited as `document.issue`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                signing_pin: { type: string }
+                signing_token: { type: string }
+      responses:
+        "200": { description: Issued, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "423": { $ref: "#/components/responses/Error" }
+  /documents/{id}/void:
+    post:
+      tags: [documents]
+      operationId: voidDocument
+      summary: Void an issued letter
+      description: Doctor or admin. `reason` is 3-300 characters. The number is kept. 409 `not_issued` for a draft or an already void letter. Audited as `document.void`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        "200": { description: Void, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /documents/{id}/correct:
+    post:
+      tags: [documents]
+      operationId: correctDocument
+      summary: Start a corrected copy of an issued letter
+      description: Doctor or admin. Creates a new draft with the same type, visit and content, a fresh patient snapshot, no number, the caller as author and `supersedes` set. The original stays valid until the copy is issued; issuing the copy voids it in the same transaction (409 `not_issued` if it was voided meanwhile). Audited as `document.correct`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Document" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /ws/tickets:
     post:
       tags: [realtime]
@@ -9086,6 +9296,71 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    DocumentContent:
+      description: |
+        The content of the letter, by type. Unknown fields are rejected. sick_leave: `diagnosis`, `show_diagnosis`, `start_date`, `days` (1-30 on issue), `note`. health_cert: `purpose`, `height_cm`, `weight_kg`, `bp` (free strings), `findings`, `conclusion` (healthy, healthy_with_notes, not_fit), `conclusion_note` (required unless healthy), `valid_days` (1-365). referral: `facility`, `unit`, `urgency` (Routine, Urgent, Emergency), `diagnosis`, `summary`, `therapy`, `reason`, `include_labs`. control: `date` (today or later), `time` (HH:MM), `unit`, `reason`, `instructions`, `create_appointment`.
+      type: object
+      additionalProperties: true
+    Document:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [sick_leave, health_cert, referral, control] }
+        status: { type: string, enum: [draft, issued, void] }
+        number: { type: string, nullable: true, example: SKS/001/XI/2026 }
+        verification_code: { type: string, nullable: true, example: K7QX-4M2R }
+        patient_id: { type: string, format: uuid }
+        patient:
+          type: object
+          properties:
+            name: { type: string }
+            mrn: { type: string }
+            dob: { type: string, format: date }
+            age: { type: string }
+            sex: { type: string }
+            guardian: { type: string }
+        visit_id: { type: string, format: uuid, nullable: true }
+        content: { $ref: "#/components/schemas/DocumentContent" }
+        created_by:
+          type: object
+          nullable: true
+          properties:
+            user_id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        issued_by:
+          type: object
+          nullable: true
+          properties:
+            user_id: { type: string, format: uuid }
+            name: { type: string }
+        issued_at: { type: string, format: date-time, nullable: true }
+        signed_by: { type: string, nullable: true }
+        signer_credentials:
+          type: object
+          nullable: true
+          properties:
+            str_number: { type: string, nullable: true }
+            sip_number: { type: string, nullable: true }
+        voided_by:
+          type: object
+          nullable: true
+          properties:
+            user_id: { type: string, format: uuid }
+            name: { type: string }
+        voided_at: { type: string, format: date-time, nullable: true }
+        void_reason: { type: string, nullable: true }
+        supersedes: { type: string, format: uuid, nullable: true }
+        billing:
+          type: object
+          nullable: true
+          properties:
+            status: { type: string, enum: [billed, skipped] }
+            reason: { type: string, nullable: true, enum: [no_fee, no_visit, no_bill, bill_paid] }
+            bill_id: { type: string, format: uuid, nullable: true }
+            line_id: { type: string, format: uuid, nullable: true }
+            amount: { type: integer, format: int64 }
+        appointment_id: { type: string, format: uuid, nullable: true }
     SubscriptionInvoice:
       type: object
       properties:
