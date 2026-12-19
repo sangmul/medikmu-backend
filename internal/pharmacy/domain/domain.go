@@ -90,4 +90,5 @@ type Store interface {
 	StockStore
 	ProcurementStore
 	ReceivingStore
+	ControlledStore
 }

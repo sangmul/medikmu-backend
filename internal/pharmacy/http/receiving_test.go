@@ -69,3 +69,23 @@ func TestReceiptIdempotencyReplay(t *testing.T) {
 func (s stub) PayInvoice(context.Context, authctx.Principal, string, string, string, string) (domain.Invoice, error) {
 	return domain.Invoice{}, s.err
 }
+
+func TestControlledErrorMapping(t *testing.T) {
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+		detail string
+	}{
+		{domain.ErrFormNotFound, 404, "form_not_found", ""}, {domain.ErrPOAlreadySent, 409, "po_already_sent", ""}, {domain.ErrFormSigned, 409, "form_already_signed", ""},
+		{domain.ErrSipaMissing, 422, "sipa_missing", ""}, {domain.ErrNotControlledProduct, 422, "not_controlled_product", ""}, {domain.ErrCountWitnessRequired, 422, "witness_required", ""},
+		{domain.ErrWitnessSame, 422, "witness_same_as_counter", ""}, {domain.ErrCountIncomplete, 422, "count_incomplete", ""},
+		{&domain.FormsUnsignedError{Unsigned: 2}, 409, "controlled_forms_unsigned", `"unsigned_forms":2`},
+		{&domain.DifferenceUnexplainedError{ProductID: "p1"}, 422, "difference_unexplained", `"product_id":"p1"`},
+	} {
+		rec := serve(t, stub{err: c.err}, "POST", "/api/v1/pharmacy/supplier-invoices/x/pay", `{}`)
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), `"`+c.code+`"`) || !strings.Contains(rec.Body.String(), c.detail) {
+			t.Errorf("%v: %d %s", c.err, rec.Code, rec.Body.String())
+		}
+	}
+}

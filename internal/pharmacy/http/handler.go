@@ -60,6 +60,16 @@ type Pharmacy interface {
 	ListInvoices(ctx context.Context, who authctx.Principal, status, supplierID, dueBefore string, limit int, cursor string) (service.InvoicePage, error)
 	CreateInvoice(ctx context.Context, who authctx.Principal, in domain.InvoiceInput) (domain.Invoice, error)
 	PayInvoice(ctx context.Context, who authctx.Principal, id, paidOn, method, reference string) (domain.Invoice, error)
+	ListControlledProducts(ctx context.Context, who authctx.Principal) ([]domain.ControlledProduct, error)
+	StockBook(ctx context.Context, who authctx.Principal, productID, from, to string, limit int, cursor string) (service.BookPage, error)
+	CreateCount(ctx context.Context, who authctx.Principal, in service.CountIn) (domain.Count, error)
+	ListCounts(ctx context.Context, who authctx.Principal, from, to string, limit int, cursor string) (service.CountPage, error)
+	CreateControlledOrder(ctx context.Context, who authctx.Principal, supplierID string, lines []service.LineIn) (domain.PurchaseOrder, error)
+	SignForm(ctx context.Context, who authctx.Principal, poID, formID string) (domain.Form, error)
+	OrderStage(ctx context.Context, who authctx.Principal, poID string) (service.Stage, error)
+	FormPrint(ctx context.Context, who authctx.Principal, formID string) (domain.FormPrint, error)
+	SipnapReport(ctx context.Context, who authctx.Principal, month string) (service.Sipnap, error)
+	CSV(r service.Sipnap) []byte
 }
 
 // Handler serves the endpoints.
@@ -135,6 +145,15 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/pharmacy/supplier-invoices", h.listInvoices)
 	route("POST /api/v1/pharmacy/supplier-invoices", h.createInvoice)
 	route("POST /api/v1/pharmacy/supplier-invoices/{id}/pay", h.payInvoice)
+	route("GET /api/v1/pharmacy/controlled/products", h.controlledProducts)
+	route("GET /api/v1/pharmacy/controlled/products/{product_id}/stock-book", h.stockBook)
+	route("POST /api/v1/pharmacy/controlled/counts", h.createCount)
+	route("GET /api/v1/pharmacy/controlled/counts", h.listCounts)
+	route("POST /api/v1/pharmacy/controlled/purchase-orders", idem(h.createControlledOrder))
+	route("POST /api/v1/pharmacy/controlled/purchase-orders/{po_id}/forms/{form_id}/sign", h.signForm)
+	route("GET /api/v1/pharmacy/controlled/purchase-orders/{po_id}/stage", h.orderStage)
+	route("GET /api/v1/pharmacy/controlled/forms/{form_id}/print", h.formPrint)
+	route("GET /api/v1/pharmacy/controlled/reports/sipnap", h.sipnap)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -185,6 +204,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ite *domain.InvalidTransitionError
 	var pin *domain.PinInvalidError
 	var locked *domain.PinLockedError
+	var fu *domain.FormsUnsignedError
+	var du *domain.DifferenceUnexplainedError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -284,6 +305,30 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.Error(w, http.StatusConflict, "invoice_exists", "Nomor faktur itu sudah tercatat untuk pemasok ini.")
 	case errors.Is(err, domain.ErrInvoicePaid):
 		httpx.Error(w, http.StatusConflict, "invoice_already_paid", "Faktur sudah dibayar.")
+	case errors.Is(err, domain.ErrFormNotFound):
+		httpx.Error(w, http.StatusNotFound, "form_not_found", "Formulir tidak ditemukan.")
+	case errors.Is(err, domain.ErrPOAlreadySent):
+		httpx.Error(w, http.StatusConflict, "po_already_sent", "Pesanan sudah dikirim.")
+	case errors.Is(err, domain.ErrFormSigned):
+		httpx.Error(w, http.StatusConflict, "form_already_signed", "Formulir sudah ditandatangani.")
+	case errors.Is(err, domain.ErrSipaMissing):
+		httpx.Error(w, http.StatusUnprocessableEntity, "sipa_missing", "Nomor SIPA apoteker belum diisi.")
+	case errors.Is(err, domain.ErrNotControlledProduct):
+		httpx.Error(w, http.StatusUnprocessableEntity, "not_controlled_product", "Hanya produk terkontrol yang bisa dipesan di sini.")
+	case errors.Is(err, domain.ErrControlledOrderLocked):
+		httpx.Error(w, http.StatusConflict, "controlled_order_locked", "Pesanan obat terkontrol tidak bisa diubah; buat pesanan baru.")
+	case errors.Is(err, domain.ErrCountWitnessRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "witness_required", "Saksi wajib diisi.")
+	case errors.Is(err, domain.ErrWitnessSame):
+		httpx.Error(w, http.StatusUnprocessableEntity, "witness_same_as_counter", "Saksi harus orang lain.")
+	case errors.Is(err, domain.ErrCountIncomplete):
+		httpx.Error(w, http.StatusUnprocessableEntity, "count_incomplete", "Semua produk terkontrol harus dihitung.")
+	case errors.Is(err, domain.ErrCountNoBatch):
+		httpx.Error(w, http.StatusUnprocessableEntity, "count_no_batch", "Tidak ada batch untuk mencatat selisih.")
+	case errors.As(err, &fu):
+		httpx.ErrorDetails(w, http.StatusConflict, "controlled_forms_unsigned", "Tanda tangani semua formulir pesanan sebelum mengirim.", map[string]any{"unsigned_forms": fu.Unsigned})
+	case errors.As(err, &du):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "difference_unexplained", "Selisih hitungan harus diberi alasan.", map[string]any{"product_id": du.ProductID})
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):
