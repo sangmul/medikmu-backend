@@ -107,7 +107,7 @@ func TestControlledOrderAndForms(t *testing.T) {
 		}
 	}
 	// the SIPA is copied at signing time: changing the credential later does not change the form
-	f.env.Pool.Exec(ctx, `UPDATE practitioner_credentials SET sipa_number = 'NEW' WHERE user_id = $1::uuid`, f.ph.UserID)
+	_, _ = f.env.Pool.Exec(ctx, `UPDATE practitioner_credentials SET sipa_number = 'NEW' WHERE user_id = $1::uuid`, f.ph.UserID)
 	pr, err := f.svc.FormPrint(ctx, f.ad, o.Forms[2].ID)
 	if err != nil || pr.Form.SIPA != "SIPA-19/2024" || pr.Pharmacist != "User pharmacist" || pr.Supplier != "PBF Narkotika" || len(pr.Lines) != 1 || pr.Lines[0].Qty != 200 || pr.PONumber != o.Number {
 		t.Errorf("print: %+v %v", pr, err)

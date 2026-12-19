@@ -144,6 +144,7 @@ func nextCreditNumber(ctx context.Context, tx pgx.Tx, facilityID string) (string
 	return fmt.Sprintf("CN-%03d", n), nil
 }
 
+// #nosec G101 -- SQL text, not a credential
 const creditSelect = `SELECT c.id::text, c.number, c.supplier_id::text, COALESCE(po.number, ''), COALESCE(c.product_id::text, ''), c.reason, c.status, c.qty, c.amount, c.asked_at,
 	(c.asked_at AT TIME ZONE 'Asia/Jakarta')::date::text, COALESCE((c.received_at AT TIME ZONE 'Asia/Jakarta')::date::text, '')
 	FROM supplier_credits c LEFT JOIN purchase_orders po ON po.id = c.po_id`
@@ -278,9 +279,7 @@ func (s *Postgres) ListCredits(ctx context.Context, facilityID string, q domain.
 	where := []string{"c.facility_id = $1::uuid"}
 	args := []any{facilityID}
 	add := func(cond string, v ...any) {
-		for _, a := range v {
-			args = append(args, a)
-		}
+		args = append(args, v...)
 		where = append(where, cond)
 	}
 	if q.SupplierID != "" {
