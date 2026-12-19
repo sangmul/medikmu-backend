@@ -35,6 +35,13 @@ type Accounting interface {
 	GetClaim(ctx context.Context, a authctx.Principal, id string) (domain.Claim, error)
 	SubmitClaim(ctx context.Context, a authctx.Principal, id string) (domain.Claim, error)
 	MarkClaimPaid(ctx context.Context, a authctx.Principal, id string, in service.PaidInput) (domain.Claim, error)
+	Month(ctx context.Context, a authctx.Principal, month string) (service.MonthView, error)
+	Confirm(ctx context.Context, a authctx.Principal, month, check string, on bool) (service.MonthView, error)
+	Prepare(ctx context.Context, a authctx.Principal, month string) (service.MonthView, error)
+	Lock(ctx context.Context, a authctx.Principal, month string) (service.MonthView, error)
+	InventoryValue(ctx context.Context, a authctx.Principal) (service.Value, error)
+	UnpostedStock(ctx context.Context, a authctx.Principal, from, to string) ([]domain.Movement, []domain.Movement, error)
+	PostStock(ctx context.Context, a authctx.Principal, ids []string) (domain.Entry, error)
 }
 
 // Handler serves the endpoints.
@@ -68,6 +75,13 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/accounting/claims/{id}", h.getClaim)
 	route("POST /api/v1/accounting/claims/{id}/submit", h.submitClaim)
 	route("POST /api/v1/accounting/claims/{id}/mark-paid", h.markPaid)
+	route("GET /api/v1/accounting/months/{month}", h.month)
+	route("PUT /api/v1/accounting/months/{month}/confirmations/{checkId}", h.confirm)
+	route("POST /api/v1/accounting/months/{month}/prepare", h.prepare)
+	route("POST /api/v1/accounting/months/{month}/lock", h.lock)
+	route("GET /api/v1/accounting/inventory-value", h.inventoryValue)
+	route("GET /api/v1/accounting/stock-adjustments/unposted", h.unposted)
+	route("POST /api/v1/accounting/stock-adjustments/post", h.postStock)
 }
 
 func principal(r *http.Request) authctx.Principal {
@@ -92,6 +106,14 @@ func fail(w http.ResponseWriter, err error) {
 			msg = "Selisih kas harus disertai alasan."
 		case "claim_blocked":
 			msg = "Ada item yang belum bisa diklaim."
+		case "checks_not_ready":
+			msg = "Masih ada pemeriksaan yang belum selesai."
+		case "month_not_ended":
+			msg = "Bulan ini berakhir pada " + ve.Fields["ends"] + ". Penutupan dapat disiapkan mulai " + ve.Fields["from"] + "."
+		case "not_manual_check":
+			msg = "Pemeriksaan ini dihitung otomatis dan tidak dapat dicentang."
+		case "unvalued_movement":
+			msg = "Ada mutasi stok yang belum punya harga pokok."
 		}
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, code, msg, ve.Fields)
 	case errors.Is(err, domain.ErrForbidden):
@@ -110,6 +132,14 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusConflict, "item_already_claimed", "Ada item yang sudah masuk klaim lain.")
 	case errors.Is(err, domain.ErrInvalidTransition):
 		httpx.Error(w, http.StatusConflict, "invalid_transition", "Status klaim tidak dapat diubah ke tahap ini.")
+	case errors.Is(err, domain.ErrNotPrepared):
+		httpx.Error(w, http.StatusConflict, "not_prepared", "Seseorang harus menyiapkan penutupan terlebih dahulu.")
+	case errors.Is(err, domain.ErrSamePerson):
+		httpx.Error(w, http.StatusForbidden, "same_person", "Orang yang menyiapkan penutupan tidak dapat menyetujuinya. Minta orang lain untuk mengunci.")
+	case errors.Is(err, domain.ErrAlreadyPosted):
+		httpx.Error(w, http.StatusConflict, "already_posted", "Mutasi stok ini sudah dibukukan.")
+	case errors.Is(err, domain.ErrNoPharmacy):
+		httpx.Error(w, http.StatusNotFound, "pharmacy_not_enabled", "Fasilitas ini tidak memiliki stok apotek.")
 	case errors.Is(err, domain.ErrInvalidCursor):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"cursor": "invalid"})
 	default:
@@ -493,4 +523,150 @@ func (h *Handler) markPaid(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, toClaim(c))
+}
+
+type actorJSON struct {
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+}
+
+func toMonth(v service.MonthView) map[string]any {
+	checks := make([]map[string]any, len(v.Checks))
+	for i, c := range v.Checks {
+		var action any
+		if c.ActionLabel != "" {
+			action = map[string]string{"label": c.ActionLabel, "to": c.ActionTo}
+		}
+		checks[i] = map[string]any{"id": c.ID, "title": c.Title, "state": c.State, "manual": c.Manual, "detail": c.Detail, "action": action}
+	}
+	var prepBy, lock any
+	if v.Close.PreparedAt != nil {
+		prepBy = actorJSON{v.Close.PreparedByID, v.Close.PreparedBy}
+	}
+	if v.Close.LockedAt != nil {
+		lock = map[string]any{"by": actorJSON{v.Close.LockedByID, v.Close.LockedBy}, "at": v.Close.LockedAt.UTC()}
+	}
+	var blocker any
+	if v.Blocker != "" {
+		blocker = v.Blocker
+	}
+	var preparedAt any
+	if v.Close.PreparedAt != nil {
+		preparedAt = v.Close.PreparedAt.UTC()
+	}
+	return map[string]any{"month": v.Close.Month, "checks": checks, "confirmed": v.Close.Confirmed, "prepared_by": prepBy, "prepared_at": preparedAt, "lock": lock,
+		"status": map[string]any{"ready": v.Ready, "ended": v.Ended, "can_prepare": v.CanPrepare, "locked": v.Locked, "blocker": blocker}}
+}
+
+func (h *Handler) month(w http.ResponseWriter, r *http.Request) {
+	v, err := h.svc.Month(r.Context(), principal(r), r.PathValue("month"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toMonth(v))
+}
+
+func (h *Handler) confirm(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Confirmed *bool `json:"confirmed"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	if body.Confirmed == nil {
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"confirmed": "required"})
+		return
+	}
+	v, err := h.svc.Confirm(r.Context(), principal(r), r.PathValue("month"), r.PathValue("checkId"), *body.Confirmed)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toMonth(v))
+}
+
+func (h *Handler) prepare(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !decode(w, r, &body, false) {
+		return
+	}
+	v, err := h.svc.Prepare(r.Context(), principal(r), r.PathValue("month"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toMonth(v))
+}
+
+func (h *Handler) lock(w http.ResponseWriter, r *http.Request) {
+	var body struct{}
+	if !decode(w, r, &body, false) {
+		return
+	}
+	v, err := h.svc.Lock(r.Context(), principal(r), r.PathValue("month"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, toMonth(v))
+}
+
+func (h *Handler) inventoryValue(w http.ResponseWriter, r *http.Request) {
+	v, err := h.svc.InventoryValue(r.Context(), principal(r))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	groups := make([]map[string]any, len(v.ByGroup))
+	for i, g := range v.ByGroup {
+		groups[i] = map[string]any{"group": g.Group, "amount": g.Amount, "share": g.Share}
+	}
+	explained := make([]map[string]any, len(v.Explained))
+	for i, e := range v.Explained {
+		explained[i] = map[string]any{"label": e.Label, "amount": e.Amount}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{
+		"as_of": v.AsOf, "total": v.Total, "products": v.Products, "batches": v.Batches, "without_cost": v.WithoutCost, "by_group": groups,
+		"expiring":     map[string]any{"amount": v.ExpiringAmount, "products": v.ExpiringProducts, "within_30": v.ExpiringWithin30},
+		"cost_per_day": v.CostPerDay, "days_of_stock": v.DaysOfStock,
+		"reconciliation": map[string]any{"shelf": v.Shelf, "books": v.Books, "difference": v.Difference, "explained": explained, "unexplained": v.Unexplained},
+	})
+}
+
+func toMovements(in []domain.Movement) []map[string]any {
+	out := make([]map[string]any, len(in))
+	for i, m := range in {
+		o := map[string]any{"id": m.ID, "date": m.Date, "product": m.Product, "batch": m.Batch, "qty": m.Qty}
+		if m.UnitCost != nil {
+			o["unit_cost"], o["value"] = *m.UnitCost, m.Value()
+		}
+		out[i] = o
+	}
+	return out
+}
+
+func (h *Handler) unposted(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	pending, unvalued, err := h.svc.UnpostedStock(r.Context(), principal(r), q.Get("from"), q.Get("to"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"pending": toMovements(pending), "unvalued": toMovements(unvalued)})
+}
+
+func (h *Handler) postStock(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"movement_ids"`
+	}
+	if !decode(w, r, &body, true) {
+		return
+	}
+	e, err := h.svc.PostStock(r.Context(), principal(r), body.IDs)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"entry": toEntry(e), "posted": body.IDs})
 }
