@@ -9424,6 +9424,151 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /accounting/months/{month}:
+    parameters:
+      - { name: month, in: path, required: true, schema: { type: string, example: "2026-10" }, description: "YYYY-MM, in the facility's time zone" }
+    get:
+      tags: [accounting]
+      operationId: getAccountingMonth
+      summary: The month-end checklist
+      description: |
+        Roles `admin`, `finance`. Eight checks: `days` (every day with takings is closed), `bank`, `payouts`, `suppliers` and `ppn` (ticked by the manager),
+        `stock` (count differences are posted), `controlled` (the controlled-drugs book is signed) and `costs` (a cost entry exists, or ticked).
+        `days`, `stock`, `controlled` and part of `costs` are computed on the server. Facilities without a pharmacy module get `stock` and `controlled`
+        as `ready` with a detail saying so. `status.ended` is true once the month's last day has passed in the facility zone; `status.blocker` says what stops
+        preparing (null when nothing does). `prepared_by`, `prepared_at` and `lock` are null until they happen.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: The month, content: { application/json: { schema: { $ref: "#/components/schemas/AccountingMonth" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/months/{month}/confirmations/{checkId}:
+    put:
+      tags: [accounting]
+      operationId: confirmMonthCheck
+      summary: Tick or untick a manual check
+      description: |
+        Role `admin`. Only the manual checks `bank|payouts|suppliers|costs|ppn` (422 `not_manual_check` otherwise), and only until the month is locked (409 `month_locked`).
+        Any change clears `prepared_by` and `prepared_at`. Audited as `accounting.month.confirm`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: path, required: true, schema: { type: string } }
+        - { name: checkId, in: path, required: true, schema: { type: string, enum: [days, bank, payouts, suppliers, stock, controlled, costs, ppn] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [confirmed], properties: { confirmed: { type: boolean } } }
+      responses:
+        "200": { description: The month, content: { application/json: { schema: { $ref: "#/components/schemas/AccountingMonth" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/months/{month}/prepare:
+    post:
+      tags: [accounting]
+      operationId: prepareMonth
+      summary: Prepare the month close
+      description: |
+        Roles `admin`, `finance` (the preparer). Only when every check is `ready` (422 `checks_not_ready`, `details` lists the open check ids) and the month has
+        ended (422 `month_not_ended`). 409 `month_locked` after the lock. Audited as `accounting.month.prepare`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: The month, content: { application/json: { schema: { $ref: "#/components/schemas/AccountingMonth" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/months/{month}/lock:
+    post:
+      tags: [accounting]
+      operationId: lockMonth
+      summary: Lock a prepared month
+      description: |
+        Role `admin`. Four eyes: someone must have prepared the close (409 `not_prepared`) and the locker must be a different user (403 `same_person`). The checks are
+        re-run (422 `checks_not_ready`). After the lock, manual journal entries, day closes, claim payments and stock postings dated in the month are 409 `month_locked`
+        (the database refuses them too); a mistake is fixed by a reversal in an open month. There is no unlock endpoint. Audited as `accounting.month.lock`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: The month, content: { application/json: { schema: { $ref: "#/components/schemas/AccountingMonth" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/inventory-value:
+    get:
+      tags: [accounting]
+      operationId: getInventoryValue
+      summary: Stock at cost and its reconciliation with the books
+      description: |
+        Roles `admin`, `finance`. Stock at cost by batch (quantity x batch cost) grouped by product group, from the pharmacy module's inventory interface; batches without
+        a cost are counted in `without_cost` and left out. `cost_per_day` is the cost of medicines sold (account 5100) over the last 30 days divided by 30 and `days_of_stock`
+        is `total / cost_per_day` (null when nothing was sold). `reconciliation.books` is the balance of account 1300; the explained part is the count differences not
+        posted yet. 404 `pharmacy_not_enabled` when the facility has no pharmacy inventory.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Value, content: { application/json: { schema: { $ref: "#/components/schemas/InventoryValue" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /accounting/stock-adjustments/unposted:
+    get:
+      tags: [accounting]
+      operationId: listUnpostedStockAdjustments
+      summary: Stock count differences not yet in the books
+      description: Roles `admin`, `finance`. Movements already posted are left out; `unvalued` ones (no unit cost) cannot be posted. 404 `pharmacy_not_enabled` without a pharmacy inventory.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: Movements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pending, unvalued]
+                properties:
+                  pending: { type: array, items: { $ref: "#/components/schemas/StockMovement" } }
+                  unvalued: { type: array, items: { $ref: "#/components/schemas/StockMovement" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/stock-adjustments/post:
+    post:
+      tags: [accounting]
+      operationId: postStockAdjustments
+      summary: Post count differences to the books
+      description: |
+        Role `admin`. One journal entry (`stock_count` source): losses Dr 5100 Cr 1300, gains Dr 1300 Cr 5100. A movement is posted once (409 `already_posted`); unvalued
+        ones are refused (422 `unvalued_movement`); an unknown id is 422 `invalid_request`; a date inside a locked month is 409 `month_locked`. Audited as `accounting.stock.post`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [movement_ids], properties: { movement_ids: { type: array, minItems: 1, items: { type: string } } } }
+      responses:
+        "201":
+          description: Posted
+          content:
+            application/json:
+              schema: { type: object, required: [entry, posted], properties: { entry: { $ref: "#/components/schemas/JournalEntry" }, posted: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /dashboard/stats:
     get:
       tags: [dashboard]
@@ -11094,6 +11239,79 @@ components:
         created_at: { type: string, format: date-time }
         submitted_at: { type: string, format: date-time, nullable: true }
         paid_at: { type: string, format: date-time, nullable: true }
+    MonthCheck:
+      type: object
+      required: [id, title, state, manual, detail, action]
+      properties:
+        id: { type: string, enum: [days, bank, payouts, suppliers, stock, controlled, costs, ppn] }
+        title: { type: string }
+        state: { type: string, enum: [ready, open] }
+        manual: { type: boolean, description: True when the manager ticks it }
+        detail: { type: string }
+        action: { type: object, nullable: true, properties: { label: { type: string }, to: { type: string, description: A web route hint } } }
+    MonthActor:
+      type: object
+      required: [user_id, name]
+      properties:
+        user_id: { type: string, format: uuid }
+        name: { type: string }
+    AccountingMonth:
+      type: object
+      required: [month, checks, confirmed, prepared_by, prepared_at, lock, status]
+      properties:
+        month: { type: string, example: "2026-10" }
+        checks: { type: array, items: { $ref: "#/components/schemas/MonthCheck" } }
+        confirmed: { type: object, additionalProperties: { type: boolean } }
+        prepared_by: { type: object, nullable: true, allOf: [{ $ref: "#/components/schemas/MonthActor" }] }
+        prepared_at: { type: string, format: date-time, nullable: true }
+        lock:
+          type: object
+          nullable: true
+          properties:
+            by: { $ref: "#/components/schemas/MonthActor" }
+            at: { type: string, format: date-time }
+        status:
+          type: object
+          required: [ready, ended, can_prepare, locked, blocker]
+          properties:
+            ready: { type: boolean }
+            ended: { type: boolean }
+            can_prepare: { type: boolean }
+            locked: { type: boolean }
+            blocker: { type: string, nullable: true }
+    StockMovement:
+      type: object
+      required: [id, product, qty]
+      properties:
+        id: { type: string }
+        date: { type: string, format: date }
+        product: { type: string }
+        batch: { type: string }
+        qty: { type: integer }
+        unit_cost: { type: integer, format: int64 }
+        value: { type: integer, format: int64 }
+    InventoryValue:
+      type: object
+      required: [as_of, total, products, batches, without_cost, by_group, expiring, cost_per_day, days_of_stock, reconciliation]
+      properties:
+        as_of: { type: string, format: date }
+        total: { type: integer, format: int64 }
+        products: { type: integer }
+        batches: { type: integer }
+        without_cost: { type: integer }
+        by_group: { type: array, items: { type: object, required: [group, amount, share], properties: { group: { type: string }, amount: { type: integer, format: int64 }, share: { type: number } } } }
+        expiring: { type: object, required: [amount, products, within_30], properties: { amount: { type: integer, format: int64 }, products: { type: integer }, within_30: { type: integer } } }
+        cost_per_day: { type: integer, format: int64 }
+        days_of_stock: { type: integer, nullable: true }
+        reconciliation:
+          type: object
+          required: [shelf, books, difference, explained, unexplained]
+          properties:
+            shelf: { type: integer, format: int64 }
+            books: { type: integer, format: int64 }
+            difference: { type: integer, format: int64 }
+            explained: { type: array, items: { type: object, required: [label, amount], properties: { label: { type: string }, amount: { type: integer, format: int64 } } } }
+            unexplained: { type: integer, format: int64 }
     DoctorDashboard:
       allOf:
         - { $ref: "#/components/schemas/DashboardBase" }
