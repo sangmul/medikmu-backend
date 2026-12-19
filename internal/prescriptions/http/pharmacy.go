@@ -201,6 +201,7 @@ type actionRequest struct {
 	CollectedBy   string `json:"collected_by"`
 	CollectorName string `json:"collector_name"`
 	IDChecked     bool   `json:"id_checked"`
+	ForceReason   string `json:"force_reason"`
 }
 
 // decodeAction reads an optional body: verify and ready work with none.
@@ -214,7 +215,7 @@ func decodeAction(w http.ResponseWriter, r *http.Request) (actionRequest, bool) 
 }
 
 func (a actionRequest) service() service.ActionRequest {
-	return service.ActionRequest{Note: a.Note, Reason: a.Reason, CollectedBy: a.CollectedBy, CollectorName: a.CollectorName, IDChecked: a.IDChecked}
+	return service.ActionRequest{Note: a.Note, Reason: a.Reason, CollectedBy: a.CollectedBy, CollectorName: a.CollectorName, IDChecked: a.IDChecked, ForceReason: a.ForceReason}
 }
 
 func (h *Handler) verifyRx(w http.ResponseWriter, r *http.Request) {
@@ -312,4 +313,58 @@ func (h *Handler) resend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writePHI(w, http.StatusOK, toDetail(p))
+}
+
+type rxCheckBody struct {
+	ID    string `json:"id"`
+	Level string `json:"level"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+func toChecks(cs []domain.RxCheck) []rxCheckBody {
+	out := make([]rxCheckBody, len(cs))
+	for i, c := range cs {
+		out[i] = rxCheckBody{c.ID, c.Level, c.Title, c.Text}
+	}
+	return out
+}
+
+func shortagesBody(ss []domain.PlanShortage) []map[string]any {
+	out := make([]map[string]any, len(ss))
+	for i, s := range ss {
+		out[i] = map[string]any{"product_id": s.ProductID, "name": s.Name, "need": s.Need, "have": s.Have}
+	}
+	return out
+}
+
+// pharmacyChecks is GET /pharmacy/prescriptions/{id}/checks.
+func (h *Handler) pharmacyChecks(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	res, err := h.svc.PharmacyChecks(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	lines := make([]map[string]any, len(res.Plan.Lines))
+	for i, l := range res.Plan.Lines {
+		lines[i] = map[string]any{"product_id": l.ProductID, "name": l.Name, "strength": optional(l.Strength), "unit": l.Unit, "qty": l.Qty, "unit_price": l.UnitPrice}
+	}
+	unmatched := res.Plan.Unmatched
+	if unmatched == nil {
+		unmatched = []string{}
+	}
+	writePHI(w, http.StatusOK, map[string]any{"checks": toChecks(res.Checks), "has_stop": res.HasStop,
+		"plan": map[string]any{"lines": lines, "shortages": shortagesBody(res.Plan.Shortages), "unmatched": unmatched, "value": res.Plan.Value}})
+}
+
+// pharmacyLookup is GET /pharmacy/prescriptions/lookup?number=&ready=.
+func (h *Handler) pharmacyLookup(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	p, err := h.svc.PharmacyLookup(r.Context(), who, r.URL.Query().Get("number"), r.URL.Query().Get("ready") == "true")
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writePHI(w, http.StatusOK, toPharmacyRx(p))
 }

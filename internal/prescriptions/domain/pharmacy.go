@@ -184,6 +184,8 @@ type TransitionInput struct {
 	At         time.Time
 	Collection *Collection
 	Dispense   func(ctx context.Context, p PharmacyRx) error
+	// Guard runs first, under the same lock: an error aborts the action (verify and ready use it for the pharmacist's checks).
+	Guard func(ctx context.Context, p PharmacyRx) error
 }
 
 // ResendInput is what the store writes when a returned prescription goes to a pharmacy again.

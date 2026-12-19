@@ -296,13 +296,20 @@ func (s *Postgres) transitionTx(ctx context.Context, pharmacyID, id string, in d
 	if !domain.CanTransition(status, in.To) {
 		return &domain.InvalidTransitionError{From: status, To: in.To}
 	}
-	if in.Dispense != nil {
+	if in.Dispense != nil || in.Guard != nil {
 		view, err := pharmacyGet(ctx, tx, pharmacyID, id)
 		if err != nil {
 			return err
 		}
-		if err := in.Dispense(ctx, view); err != nil {
-			return err // the hook's own error: nothing is written
+		if in.Guard != nil {
+			if err := in.Guard(ctx, view); err != nil {
+				return err
+			}
+		}
+		if in.Dispense != nil {
+			if err := in.Dispense(ctx, view); err != nil {
+				return err // the hook's own error: nothing is written
+			}
 		}
 	}
 	at := in.At.UTC()

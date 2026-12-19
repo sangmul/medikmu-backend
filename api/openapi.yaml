@@ -5404,7 +5404,9 @@ paths:
         `sent_to_pharmacy` to `preparing`. Role pharmacist; admin and staff only while the facility setting
         `pharmacist_required` is off (else 403 `pharmacist_required`). The body is optional. Two pharmacists acting at once:
         one wins, the other gets 409 `invalid_transition`. Audited as `rx.verify` in the pharmacy's log and `rx.pharmacy_event`
-        in the prescribing facility's log; neither holds the note.
+        in the prescribing facility's log; neither holds the note. The pharmacist's checks (`GET .../checks`) run under the same
+        lock: while a `stop` remains the answer is 409 `checks_stop` with details `{checks}` unless `force_reason` (at least 5
+        characters) is sent. The snapshot of the checks (ids and levels) and the reason are stored with the verification.
       requestBody:
         required: false
         content:
@@ -5413,6 +5415,7 @@ paths:
               type: object
               properties:
                 note: { type: string, maxLength: 500, description: "Shown to the doctor, e.g. a substitute brand" }
+                force_reason: { type: string, maxLength: 300, description: "Why to go on past a stop-level check" }
       responses:
         "200":
           description: Now preparing
@@ -5435,7 +5438,7 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
-          description: "`invalid_transition`, details `{status: <current status>}`"
+          description: "`invalid_transition`, details `{status: <current status>}`, or `checks_stop`, details `{checks: [...]}`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5528,7 +5531,7 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
-          description: "`invalid_transition`"
+          description: "`invalid_transition`, or `stock_changed` (the medicines are no longer in stock), details `{shortages}`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -11399,6 +11402,49 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/lookup:
+    get:
+      tags: [prescriptions]
+      operationId: lookupPharmacyPrescription
+      summary: Find a prescription of this pharmacy by number
+      description: >
+        Pharmacist, admin, staff. Reads only prescriptions addressed to the caller's pharmacy (404 `not_found` otherwise). With `ready=true` the prescription must be `ready_for_pickup` (409 `not_ready_for_pickup`, details `{status}`): the pickup desk. Audited as a pharmacy read.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: number, in: query, required: true, schema: { type: string } }
+        - { name: ready, in: query, schema: { type: boolean } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacyPrescription" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/prescriptions/{id}/checks:
+    get:
+      tags: [prescriptions]
+      operationId: getPharmacyPrescriptionChecks
+      summary: The pharmacist's checks and the dispense plan
+      description: >
+        Pharmacist, admin (staff get 403). Computed on demand, nothing stored. Allergy, age and duplicates come from the safety engine of the prescriptions module on the lines as the pharmacy received them; stock comes from the pharmacy's batches by FEFO (expired and quarantined batches do not count). A line is matched to an active product by formulary code, else by name (case-insensitive); a compound or a line without a number in its quantity is listed in `unmatched`. Levels: `ok`, `warn` (note, may go on), `stop` (resolve first). Verify refuses while a `stop` remains unless a `force_reason` is sent. Audited.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacyChecks" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -16225,3 +16271,44 @@ components:
               ref: { type: string, nullable: true }
               pharmacist: { type: string, nullable: true }
               witness: { type: string, nullable: true }
+    PharmacySafetyCheck:
+      type: object
+      properties:
+        id: { type: string, enum: [allergy, age, duplicate, stock, signed] }
+        level: { type: string, enum: [ok, warn, stop] }
+        title: { type: string }
+        text: { type: string }
+    PharmacyChecks:
+      type: object
+      properties:
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/PharmacySafetyCheck" }
+        has_stop: { type: boolean }
+        plan:
+          type: object
+          properties:
+            lines:
+              type: array
+              items:
+                type: object
+                properties:
+                  product_id: { type: string, format: uuid }
+                  name: { type: string }
+                  strength: { type: string, nullable: true }
+                  unit: { type: string }
+                  qty: { type: integer }
+                  unit_price: { type: integer, format: int64 }
+            shortages:
+              type: array
+              items:
+                type: object
+                properties:
+                  product_id: { type: string, format: uuid }
+                  name: { type: string }
+                  need: { type: integer }
+                  have: { type: integer }
+            unmatched:
+              type: array
+              items: { type: string }
+            value: { type: integer, format: int64 }
