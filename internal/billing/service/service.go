@@ -28,6 +28,7 @@ type Service struct {
 	fees      domain.Fees
 	diagnoses domain.Diagnoses
 	facility  domain.Facility
+	tariffs   domain.TariffStore
 	audit     audit.Recorder
 	now       func() time.Time
 }
@@ -40,6 +41,9 @@ func WithDiagnoses(d domain.Diagnoses) Option { return func(s *Service) { s.diag
 
 // WithFacility adds receipt headers and the pharmacy billing setting.
 func WithFacility(f domain.Facility) Option { return func(s *Service) { s.facility = f } }
+
+// WithTariffs makes a new bill take the in-person fee from the doctor's saved fee list (the profile fee stays the fallback and the video fee).
+func WithTariffs(t domain.TariffStore) Option { return func(s *Service) { s.tariffs = t } }
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -135,7 +139,7 @@ func (s *Service) open(ctx context.Context, a authctx.Principal, visitID string)
 	date, _ := time.Parse(domain.BillDateLayout, v.Date)
 	n := domain.NewBill{VisitID: v.ID, PatientID: v.PatientID, PatientName: pt.Name, AgeLabel: AgeLabel(pt.BirthDate, date), DoctorID: v.DoctorUserID,
 		DoctorName: v.DoctorName, Date: v.Date, CreatedBy: a.UserID, BPJS: pt.BPJS}
-	fee, err := s.fees.ConsultationFee(ctx, a, v.DoctorUserID, v.VisitType)
+	fee, err := s.consultationFee(ctx, a, v)
 	if err != nil {
 		return domain.Bill{}, false, err
 	}
@@ -536,4 +540,22 @@ func (s *Service) Receipt(ctx context.Context, a authctx.Principal, id string) (
 		}
 	}
 	return r, nil
+}
+
+// consultationFee is the doctor's saved "consultation" row for an in-person visit, else the profile fee of the visit type.
+func (s *Service) consultationFee(ctx context.Context, a authctx.Principal, v domain.Visit) (int64, error) {
+	if s.tariffs != nil && v.VisitType != "video" {
+		list, saved, err := s.tariffs.DoctorFees(ctx, a.FacilityID, v.DoctorUserID)
+		if err != nil {
+			return 0, err
+		}
+		if saved {
+			for _, f := range list.Fees {
+				if f.Code == domain.FeeConsultation {
+					return f.Amount, nil
+				}
+			}
+		}
+	}
+	return s.fees.ConsultationFee(ctx, a, v.DoctorUserID, v.VisitType)
 }

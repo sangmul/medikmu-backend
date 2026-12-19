@@ -22,6 +22,8 @@ var (
 	ErrNoLines          = errors.New("bill has no lines")
 	ErrLineNotRemovable = errors.New("line not removable")
 	ErrKindNotAllowed   = errors.New("kind not allowed")
+	ErrUserNotFound     = errors.New("user not found")
+	ErrUnknownTest      = errors.New("unknown test")
 	ErrInvalidCursor    = errors.New("invalid cursor")
 )
 

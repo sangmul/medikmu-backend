@@ -496,3 +496,13 @@ func (s *Service) VisitCounts(ctx context.Context, facilityID string, visitIDs [
 func (s *Service) OrderIDsForVisit(ctx context.Context, facilityID, visitID string) ([]string, error) {
 	return s.store.OrderIDsForVisit(ctx, facilityID, visitID)
 }
+
+// AllTests lists the facility's whole catalog for another module (billing's tariff list). It neither authorizes nor audits: the
+// calling module has authorized the caller, and the catalog holds no patient data.
+func (s *Service) AllTests(ctx context.Context, facilityID string) ([]domain.Test, error) {
+	tests, err := s.store.Catalog(ctx, facilityID, "", domain.MaxCatalogLimit)
+	if err != nil {
+		return nil, fmt.Errorf("all tests: %w", err)
+	}
+	return tests, nil
+}

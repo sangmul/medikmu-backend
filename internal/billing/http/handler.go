@@ -33,7 +33,22 @@ type Handler struct {
 	svc    Billing
 	verify httpx.TokenVerifier
 	idem   idempotency.Store
+	tariff Tariffs
 }
+
+// Tariffs is the part of the tariff service the HTTP layer needs.
+type Tariffs interface {
+	DoctorFees(ctx context.Context, a authctx.Principal, userID string) (domain.DoctorFees, error)
+	SaveDoctorFees(ctx context.Context, a authctx.Principal, userID string, in []service.FeeInput) (domain.DoctorFees, error)
+	AllDoctorFees(ctx context.Context, a authctx.Principal) ([]domain.DoctorFees, error)
+	Tariffs(ctx context.Context, a authctx.Principal) (domain.Tariffs, error)
+	SaveTariffs(ctx context.Context, a authctx.Principal, labs []domain.LabPrice, docs map[string]int64) (domain.Tariffs, error)
+	Recap(ctx context.Context, a authctx.Principal, in service.RecapInput) (domain.Recap, error)
+	RecapCSV(ctx context.Context, a authctx.Principal, in service.RecapInput) ([]byte, error)
+}
+
+// WithTariffs mounts the fee, tariff and recap routes.
+func WithTariffs(t Tariffs) Option { return func(h *Handler) { h.tariff = t } }
 
 // Option customises a Handler.
 type Option func(*Handler)
@@ -66,6 +81,9 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("DELETE /api/v1/bills/{id}/lines/{lineId}", http.HandlerFunc(h.removeLine))
 	route("POST /api/v1/bills/{id}/payments", requireKey(idem(http.HandlerFunc(h.pay))))
 	route("GET /api/v1/bills/{id}/receipt", http.HandlerFunc(h.receipt))
+	if h.tariff != nil {
+		h.mountTariffs(route)
+	}
 }
 
 func requireKey(next http.Handler) http.Handler {
@@ -316,6 +334,8 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, code, "Data tidak valid.", ve.Fields)
 	case errors.As(err, &ce):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "cash_insufficient", "Uang yang diterima kurang dari tagihan.", map[string]int64{"due": ce.Due, "received": ce.Received})
+	case errors.Is(err, domain.ErrUserNotFound):
+		httpx.Error(w, http.StatusNotFound, "user_not_found", "Pengguna tidak ditemukan.")
 	case errors.Is(err, domain.ErrBillNotFound):
 		httpx.Error(w, http.StatusNotFound, "bill_not_found", "Tagihan tidak ditemukan.")
 	case errors.Is(err, domain.ErrLineNotFound):
