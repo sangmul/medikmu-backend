@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -139,4 +140,58 @@ func (s *Postgres) Delete(ctx context.Context, userID, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+// GetBPJS returns the cached BPJS check of an owned member, only if it was made for this card (hash).
+func (s *Postgres) GetBPJS(ctx context.Context, userID, memberID string, numberHash []byte) (*domain.BPJSStatus, error) {
+	var st domain.BPJSStatus
+	err := s.pool.QueryRow(ctx, `SELECT b.active, b.status_text, b.source, b.checked_at FROM bpjs_status b
+		JOIN family_members m ON m.id = b.family_member_id WHERE m.id = $1 AND m.user_id = $2 AND b.number_hash = $3`,
+		memberID, userID, numberHash).Scan(&st.Active, &st.Text, &st.Source, &st.CheckedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bpjs status: %w", err)
+	}
+	return &st, nil
+}
+
+// SaveBPJS stores the check of an owned member.
+func (s *Postgres) SaveBPJS(ctx context.Context, userID, memberID string, numberHash []byte, st domain.BPJSStatus) error {
+	tag, err := s.pool.Exec(ctx, `INSERT INTO bpjs_status (family_member_id, number_hash, active, status_text, source, checked_at)
+		SELECT m.id, $3, $4, $5, $6, $7 FROM family_members m WHERE m.id = $1 AND m.user_id = $2
+		ON CONFLICT (family_member_id) DO UPDATE SET number_hash = EXCLUDED.number_hash, active = EXCLUDED.active,
+			status_text = EXCLUDED.status_text, source = EXCLUDED.source, checked_at = EXCLUDED.checked_at`,
+		memberID, userID, numberHash, st.Active, st.Text, st.Source, st.CheckedAt)
+	if err != nil {
+		return fmt.Errorf("save bpjs status: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// BPJSStatuses returns the caches of the account's members that still match the member's current card.
+func (s *Postgres) BPJSStatuses(ctx context.Context, userID string) (map[string]domain.BPJSStatus, error) {
+	rows, err := s.pool.Query(ctx, `SELECT m.id::text, b.active, b.status_text, b.source, b.checked_at, b.number_hash, COALESCE(m.bpjs_number, '')
+		FROM bpjs_status b JOIN family_members m ON m.id = b.family_member_id WHERE m.user_id = $1`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("bpjs statuses: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]domain.BPJSStatus{}
+	for rows.Next() {
+		var id, number string
+		var hash []byte
+		var st domain.BPJSStatus
+		if err := rows.Scan(&id, &st.Active, &st.Text, &st.Source, &st.CheckedAt, &hash, &number); err != nil {
+			return nil, fmt.Errorf("scan bpjs status: %w", err)
+		}
+		if number != "" && bytes.Equal(hash, domain.NumberHash(number)) {
+			out[id] = st
+		}
+	}
+	return out, rows.Err()
 }
