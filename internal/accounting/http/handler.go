@@ -971,7 +971,7 @@ func (h *Handler) withholding(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body)
+		_, _ = w.Write(body) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
 		return
 	default:
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", map[string]string{"format": "must be json or csv"})

@@ -671,8 +671,7 @@ type Obligations struct {
 	FileChecks  []FileCheck
 }
 
-func strp(v string) *string { return &v }
-func i64p(v int64) *int64   { return &v }
+func i64p(v int64) *int64 { return &v }
 
 // Obligations computes the tax center rows and file checks for a month from the rules, withholding, payouts, payments and filings.
 func (s *Service) Obligations(ctx context.Context, a authctx.Principal, month string) (Obligations, error) {
