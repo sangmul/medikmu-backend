@@ -21,6 +21,8 @@ tags:
       Pharmacy (Phase 5). Money is integer rupiah. Enums are snake_case. "Who did it" comes from the token. Human numbers come from per-facility
       counters in the writing transaction. Stock never goes negative and every stock change writes an append-only movement. A foreign id is 404.
   - name: auth
+  - name: inpatient
+  - name: radiology
   - name: bookings
   - name: links
   - name: privacy
@@ -11078,6 +11080,293 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /radiology/exam-types:
+    get:
+      tags: [radiology]
+      operationId: listRadiologyExamTypes
+      summary: Radiology exam catalogue
+      description: >-
+        Doctor, nurse, staff, admin. A fixed catalogue with sample prices, not yet the facility tariff list.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/RadiologyExamType" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /radiology/orders:
+    get:
+      tags: [radiology]
+      operationId: listRadiologyOrders
+      summary: Radiology orders and the day's summary
+      description: >-
+        Doctor, nurse, staff, admin. Newest first, paged. Reading is audited as `radiology.list`. `summary.today` counts orders dated today (Asia/Jakarta, scheduled time or order time), `done` those of today whose image was taken, `scheduled` those still waiting for the image, `waiting` all orders waiting for a report, `avg_report_minutes` averages report time minus sent time of reported orders.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [ordered, scheduled, waiting_for_report, reported] } }
+        - { name: admission_id, in: query, schema: { type: string, format: uuid } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: modality, in: query, schema: { type: string, enum: [xray, ultrasound] } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data, summary], properties: { data: { type: array, items: { $ref: "#/components/schemas/RadiologyOrder" } }, next_cursor: { type: string, nullable: true }, summary: { $ref: "#/components/schemas/RadiologySummary" } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [radiology]
+      operationId: createRadiologyOrder
+      summary: Order an exam
+      description: >-
+        Doctor only. Status is `scheduled` for a future `scheduled_at`, else `ordered`. 422 `exam_not_found`, `patient_required`, `validation_failed`, `pregnancy_override_required` (a pregnant patient needs a reason of at least 3 characters for an X-ray); 404 `admission_not_found`, `patient_not_found`; 409 `duplicate_exam` (same admission, exam and local date, not yet reported), `not_admitted`. Audited as `radiology.order`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [exam_code, reason], properties: { admission_id: { type: string, format: uuid, nullable: true }, patient_id: { type: string, format: uuid, nullable: true }, patient_name: { type: string, nullable: true }, exam_code: { type: string }, reason: { type: string }, scheduled_at: { type: string, format: date-time, nullable: true }, pregnant: { type: boolean }, pregnancy_override: { type: string, nullable: true } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RadiologyOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radiology/orders/{id}/take:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [radiology]
+      operationId: takeRadiologyOrder
+      summary: The image is taken
+      description: >-
+        Nurse, staff, doctor. Sets `waiting_for_report`, `taken_at` and `sent_at`. For an order of an active stay the exam price is charged on the stay's bill (kind lab, covered for BPJS) and the chart gets the event `<exam> taken.`. 409 `already_taken`; 409 `bill_closed` (the bill is paid and the exam is not marked taken). Audited as `radiology.take`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RadiologyOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radiology/orders/{id}/resend:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [radiology]
+      operationId: resendRadiologyOrder
+      summary: Send the image again
+      description: >-
+        Nurse, staff, doctor. Restarts the waiting clock (`sent_at` = now). 409 `invalid_status_transition` unless `waiting_for_report`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RadiologyOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radiology/orders/{id}/report:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [radiology]
+      operationId: reportRadiologyOrder
+      summary: Write the report
+      description: >-
+        Doctor (the radiologist). `text` is at least 10 characters; a `critical` finding needs `phoned_to` of at least 3 characters. 409 `already_reported`, `image_not_taken`; 422 `report_too_short`, `critical_phone_required`. Adds the exam's result to the stay chart. The report text is never logged. Audited as `radiology.report`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string }, critical: { type: boolean }, phoned_to: { type: string, nullable: true } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RadiologyOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries:
+    get:
+      tags: [inpatient]
+      operationId: listSurgeries
+      summary: Operating room schedule
+      description: >-
+        Doctor, nurse, admin, staff. Ordered by start time. `next_case` is the nearest planned case from now. Reading is audited as `inpatient.surgery_list`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: status, in: query, schema: { type: string, enum: [planned, in_progress, done, cancelled, cannot_be_done] } }
+        - { name: room, in: query, schema: { type: integer, enum: [1, 2] } }
+        - { name: admission_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/SurgeryCase" } }, next_cursor: { type: string, nullable: true }, next_case: { type: object, nullable: true, properties: { id: { type: string, format: uuid }, start: { type: string, format: date-time } } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inpatient]
+      operationId: bookSurgery
+      summary: Book an operation
+      description: >-
+        Doctor, admin. 201 also for a case the clinic standard refuses: it is kept with `status: cannot_be_done`, `refused` and a note (`asa_too_high`: general anaesthesia above ASA 2; `major_surgery_disabled`). 422 `validation_failed`, `anaesthetist_required` (general or spinal); 409 `room_busy` with `details` (room, patient_name, from, to), `not_admitted`; 404 `admission_not_found`. The room overlap is enforced by the database. Audited as `inpatient.surgery_book`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [operation, surgeon_user_id, anaesthesia, asa, room, start, minutes], properties: { admission_id: { type: string, format: uuid, nullable: true }, patient_name: { type: string, nullable: true }, age: { type: string, nullable: true }, operation: { type: string }, surgeon_user_id: { type: string, format: uuid }, anaesthetist_user_id: { type: string, format: uuid, nullable: true }, anaesthesia: { type: string, enum: [general, spinal, local, sedation] }, asa: { type: integer, minimum: 1, maximum: 5 }, room: { type: integer, enum: [1, 2] }, start: { type: string, format: date-time }, minutes: { type: integer, minimum: 10, maximum: 480 } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries/{id}/checklist/{item}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [inpatient]
+      operationId: tickSurgeryChecklist
+      summary: Tick a pre-operative item
+      description: >-
+        Nurse, doctor. Items `consent`, `fasting`, `labs`, `anaesthesia`, `site`, `blood`, `sterile`. `on: false` clears it. 409 `checklist_closed` unless the case is `planned`; 422 `validation_failed` for an unknown item. Audited as `inpatient.surgery_checklist`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: item, in: path, required: true, schema: { type: string, enum: [consent, fasting, labs, anaesthesia, site, blood, sterile] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [on], properties: { on: { type: boolean }, note: { type: string, nullable: true } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries/{id}/start:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [inpatient]
+      operationId: startSurgery
+      summary: Start the operation
+      description: >-
+        Doctor only. 409 `invalid_status_transition` unless `planned`; 409 `checklist_incomplete` with `details` (done, total); 409 `room_in_use` while another case is in progress in the room. Audited as `inpatient.surgery_start`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries/{id}/finish:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [inpatient]
+      operationId: finishSurgery
+      summary: Finish the operation
+      description: >-
+        Doctor only. 409 `invalid_status_transition` unless `in_progress`. Audited as `inpatient.surgery_finish`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [inpatient]
+      operationId: cancelSurgery
+      summary: Cancel a planned operation
+      description: >-
+        Doctor, admin. `reason` is at least 3 characters and becomes the note. 409 `invalid_status_transition` unless `planned`. Audited as `inpatient.surgery_cancel`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/surgeries/{id}/team:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [inpatient]
+      operationId: setSurgeryTeam
+      summary: Name the scrub and circulating nurses
+      description: >-
+        Nurse, doctor, admin. Free-text names, at most 80 characters. 409 `invalid_status_transition` once the case is done, cancelled or refused. Audited as `inpatient.surgery_team`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { scrub: { type: string, nullable: true }, circulating: { type: string, nullable: true } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SurgeryCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -11122,6 +11411,89 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    RadiologyExamType:
+      type: object
+      required: [code, label, modality, price]
+      properties:
+        code: { type: string }
+        label: { type: string }
+        modality: { type: string, enum: [xray, ultrasound] }
+        price: { type: integer, format: int64 }
+    RadiologyReport:
+      type: object
+      nullable: true
+      properties:
+        text: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+        critical: { type: boolean }
+        phoned_to: { type: string, nullable: true }
+    RadiologyOrder:
+      type: object
+      required: [id, patient_name, exam, exam_code, modality, reason, ordered_by, ordered_at, status, pregnant]
+      properties:
+        id: { type: string, format: uuid }
+        admission_id: { type: string, format: uuid, nullable: true }
+        patient_id: { type: string, format: uuid, nullable: true }
+        patient_name: { type: string }
+        bed: { type: string, nullable: true }
+        exam: { type: string }
+        exam_code: { type: string }
+        modality: { type: string, enum: [xray, ultrasound] }
+        reason: { type: string }
+        ordered_by: { type: object, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        ordered_at: { type: string, format: date-time }
+        scheduled_at: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [ordered, scheduled, waiting_for_report, reported] }
+        pregnant: { type: boolean }
+        pregnancy_override: { type: string, nullable: true }
+        taken_at: { type: string, format: date-time, nullable: true }
+        sent_at: { type: string, format: date-time, nullable: true }
+        report: { $ref: "#/components/schemas/RadiologyReport" }
+    RadiologySummary:
+      type: object
+      properties:
+        today: { type: integer }
+        done: { type: integer }
+        scheduled: { type: integer }
+        waiting: { type: integer }
+        reported_today: { type: integer }
+        critical_today: { type: integer }
+        avg_report_minutes: { type: integer }
+        longest_waiting: { type: object, nullable: true, properties: { id: { type: string, format: uuid }, minutes: { type: integer } } }
+    SurgeryCheck:
+      type: object
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string }
+        note: { type: string, nullable: true }
+    SurgeryCase:
+      type: object
+      required: [id, patient_name, operation, surgeon, anaesthesia, asa, room, start, end, minutes, status, checks, progress, checks_total]
+      properties:
+        id: { type: string, format: uuid }
+        admission_id: { type: string, format: uuid, nullable: true }
+        patient_name: { type: string }
+        age: { type: string, nullable: true }
+        operation: { type: string }
+        surgeon: { type: object, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        anaesthetist: { type: object, nullable: true, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        anaesthesia: { type: string, enum: [general, spinal, local, sedation] }
+        asa: { type: integer }
+        room: { type: integer }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        minutes: { type: integer }
+        status: { type: string, enum: [planned, in_progress, done, cancelled, cannot_be_done] }
+        refused: { type: object, nullable: true, properties: { code: { type: string }, message: { type: string } } }
+        checks: { type: object, additionalProperties: { $ref: "#/components/schemas/SurgeryCheck" } }
+        progress: { type: integer, description: Number of checklist items done }
+        checks_total: { type: integer }
+        scrub: { type: string, nullable: true }
+        circulating: { type: string, nullable: true }
+        started_at: { type: string, format: date-time, nullable: true }
+        done_at: { type: string, format: date-time, nullable: true }
+        note: { type: string, nullable: true }
     HomeMed:
       type: object
       properties:

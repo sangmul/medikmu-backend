@@ -37,6 +37,7 @@ type Handler struct {
 	verify httpx.TokenVerifier
 	adm    Admissions
 	dis    Discharging
+	sur    Surgeries
 	idem   idempotency.Store
 }
 
@@ -201,6 +202,8 @@ func writeError(w http.ResponseWriter, err error) {
 	var inc *domain.RoundIncompleteError
 	var dinc *domain.DischargeIncompleteError
 	var blocked *domain.DischargeBlockedError
+	var busy *domain.RoomBusyError
+	var chk *domain.ChecklistIncompleteError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -214,6 +217,20 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "discharge_incomplete", "Lengkapi ringkasan pulang sebelum menandatangani.", map[string]string{"field": dinc.Field})
 	case errors.As(err, &blocked):
 		httpx.ErrorDetails(w, http.StatusConflict, "discharge_blocked", "Pasien belum dapat pulang.", map[string]any{"blockers": blocked.Blockers})
+	case errors.As(err, &busy):
+		httpx.ErrorDetails(w, http.StatusConflict, "room_busy", "Kamar operasi sudah dipakai pada jam itu.", map[string]any{"room": busy.Room, "patient_name": busy.PatientName, "from": ts(busy.From), "to": ts(busy.To)})
+	case errors.As(err, &chk):
+		httpx.ErrorDetails(w, http.StatusConflict, "checklist_incomplete", "Daftar periksa pra-operasi belum lengkap.", map[string]int{"done": chk.Done, "total": chk.Total})
+	case errors.Is(err, domain.ErrSurgeryNotFound):
+		httpx.Error(w, 404, "surgery_not_found", "Jadwal operasi tidak ditemukan.")
+	case errors.Is(err, domain.ErrChecklistClosed):
+		httpx.Error(w, 409, "checklist_closed", "Daftar periksa sudah ditutup.")
+	case errors.Is(err, domain.ErrBadTransition):
+		httpx.Error(w, 409, "invalid_status_transition", "Status tidak dapat diubah dari kondisi saat ini.")
+	case errors.Is(err, domain.ErrAnaesthetistReq):
+		httpx.Error(w, 422, "anaesthetist_required", "Anestesi umum atau spinal membutuhkan dokter anestesi.")
+	case errors.Is(err, domain.ErrRoomInUse):
+		httpx.Error(w, 409, "room_in_use", "Kamar operasi masih dipakai operasi lain.")
 	case errors.Is(err, domain.ErrNoReadings):
 		httpx.Error(w, http.StatusUnprocessableEntity, "no_readings", "Isi minimal satu hasil pengukuran.")
 	case errors.Is(err, domain.ErrInvalidCursor):

@@ -98,6 +98,9 @@ import (
 	printinghttp "github.com/sangmul/medikmu-backend/internal/printing/http"
 	printingservice "github.com/sangmul/medikmu-backend/internal/printing/service"
 	privacyhttp "github.com/sangmul/medikmu-backend/internal/privacy/http"
+	radiologyhttp "github.com/sangmul/medikmu-backend/internal/radiology/http"
+	radiologyservice "github.com/sangmul/medikmu-backend/internal/radiology/service"
+	radiologystore "github.com/sangmul/medikmu-backend/internal/radiology/store"
 	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
 	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
@@ -275,7 +278,11 @@ func run() error {
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
 		inpatientservice.WithBilling(inpatientBilling{billingSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc)).Mount)
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc)).Mount)
+	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
+	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
+		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))
+	mounts = append(mounts, radiologyhttp.New(radiologySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
