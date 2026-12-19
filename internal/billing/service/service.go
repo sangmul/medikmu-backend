@@ -597,3 +597,27 @@ func (s *Service) ChargeVisit(ctx context.Context, facilityID, visitID string, l
 func (s *Service) PatientBills(ctx context.Context, facilityID, patientID string, limit int) ([]domain.Bill, error) {
 	return s.store.ForPatient(ctx, facilityID, patientID, limit)
 }
+
+// PaidBetween returns the bills paid in [from, to) for the accounting books. No authorization here: the accounting service has
+// checked the role, and nothing is written.
+func (s *Service) PaidBetween(ctx context.Context, facilityID string, from, to time.Time) ([]domain.Bill, error) {
+	return s.store.PaidBetween(ctx, facilityID, from, to)
+}
+
+// PaidByIDs returns the paid bills among ids (accounting claims).
+func (s *Service) PaidByIDs(ctx context.Context, facilityID string, ids []string) ([]domain.Bill, error) {
+	return s.store.PaidByIDs(ctx, facilityID, ids)
+}
+
+// OpenCount counts the unpaid bills of the facility.
+func (s *Service) OpenCount(ctx context.Context, facilityID string) (int, error) {
+	return s.store.OpenCount(ctx, facilityID)
+}
+
+// VisitDiagnoses returns the diagnoses of a bill's visit (accounting claims), primary first; empty when no records port is wired.
+func (s *Service) VisitDiagnoses(ctx context.Context, facilityID string, b domain.Bill) ([]domain.Diagnosis, error) {
+	if s.diagnoses == nil {
+		return nil, nil
+	}
+	return s.diagnoses.VisitDiagnoses(ctx, facilityID, b.PatientID, b.VisitID)
+}
