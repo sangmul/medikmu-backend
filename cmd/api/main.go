@@ -64,6 +64,9 @@ import (
 	filesstore "github.com/sangmul/medikmu-backend/internal/files/store"
 	growthhttp "github.com/sangmul/medikmu-backend/internal/growth/http"
 	immunizationhttp "github.com/sangmul/medikmu-backend/internal/immunization/http"
+	inpatienthttp "github.com/sangmul/medikmu-backend/internal/inpatient/http"
+	inpatientservice "github.com/sangmul/medikmu-backend/internal/inpatient/service"
+	inpatientstore "github.com/sangmul/medikmu-backend/internal/inpatient/store"
 	kiabookhttp "github.com/sangmul/medikmu-backend/internal/kiabook/http"
 	labshttp "github.com/sangmul/medikmu-backend/internal/labs/http"
 	linkshttp "github.com/sangmul/medikmu-backend/internal/links/http"
@@ -267,6 +270,9 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	// Inpatient (#64): wards, beds and the bed board.
+	inpatientSvc := inpatientservice.New(inpatientstore.New(pool), inpatientFacilities{facilitiesSvc}, auditor)
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
