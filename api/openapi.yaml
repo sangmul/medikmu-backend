@@ -9849,7 +9849,7 @@ components:
         scope: { type: string, nullable: true }
         given_by: { type: string }
         relation: { type: string, enum: [Patient, Parent, Guardian, Spouse, Other] }
-        statement: { type: string, description: The wording as it was read out, copied when the consent was given }
+        statement: { type: string, description: "The wording as it was read out, copied when the consent was given" }
         signature: { type: string }
         witness: { type: string }
         date: { type: string, format: date }
