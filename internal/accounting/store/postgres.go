@@ -43,7 +43,7 @@ func (s *Postgres) Timezone(ctx context.Context, facilityID string) (string, err
 	return tz, nil
 }
 
-const entryCols = `e.id::text, e.at, e.memo, e.ref, COALESCE(e.reverses, '')`
+const entryCols = `e.id::text, e.at, e.memo, e.ref, COALESCE(e.reverses, ''), e.source`
 
 func (s *Postgres) lines(ctx context.Context, facilityID string, entries []domain.Entry, ids []string) error {
 	if len(entries) == 0 {
@@ -76,11 +76,11 @@ func (s *Postgres) readEntries(ctx context.Context, facilityID string, rows pgx.
 	for rows.Next() {
 		var e domain.Entry
 		var id string
-		if err := rows.Scan(&id, &e.At, &e.Memo, &e.Ref, &e.Reverses); err != nil {
+		if err := rows.Scan(&id, &e.At, &e.Memo, &e.Ref, &e.Reverses, &e.Source); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan manual entry: %w", err)
 		}
-		e.ID, e.Source = "manual:"+id, domain.SourceManual
+		e.ID = "manual:" + id
 		out = append(out, e)
 		ids = append(ids, id)
 	}
@@ -132,9 +132,23 @@ func (s *Postgres) CreateEntry(ctx context.Context, facilityID, by string, e dom
 		return domain.Entry{}, fmt.Errorf("begin entry: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	out, err := insertEntry(ctx, tx, facilityID, by, e)
+	if err != nil {
+		return domain.Entry{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Entry{}, fmt.Errorf("commit entry: %w", err)
+	}
+	return out, nil
+}
+
+func insertEntry(ctx context.Context, tx pgx.Tx, facilityID, by string, e domain.Entry) (domain.Entry, error) {
+	if e.Source == "" {
+		e.Source = domain.SourceManual
+	}
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO journal_manual_entries (facility_id, at, memo, ref, reverses, created_by)
-		VALUES ($1::uuid, $2, $3, $4, NULLIF($5, ''), NULLIF($6, '')::uuid) RETURNING id::text`, facilityID, e.At, e.Memo, e.Ref, e.Reverses, by).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO journal_manual_entries (facility_id, at, memo, ref, reverses, created_by, source)
+		VALUES ($1::uuid, $2, $3, $4, NULLIF($5, ''), NULLIF($6, '')::uuid, $7) RETURNING id::text`, facilityID, e.At, e.Memo, e.Ref, e.Reverses, by, e.Source).Scan(&id)
 	if isUnique(err, "journal_manual_entries_reverses_uidx") {
 		return domain.Entry{}, domain.ErrAlreadyReversed
 	}
@@ -147,10 +161,7 @@ func (s *Postgres) CreateEntry(ctx context.Context, facilityID, by string, e dom
 			return domain.Entry{}, fmt.Errorf("insert entry line: %w", err)
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Entry{}, fmt.Errorf("commit entry: %w", err)
-	}
-	e.ID, e.Source, e.Auto = "manual:"+id, domain.SourceManual, false
+	e.ID, e.Auto = "manual:"+id, false
 	return e, nil
 }
 
