@@ -12862,6 +12862,88 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/reports/summary:
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacyReportSummary
+      summary: Takings, cost and profit of a period
+      description: >
+        Admin, pharmacist, finance. `period` is today (default), week (Monday to Sunday) or month, or give `from` and `to` (inclusive dates, Asia/Jakarta, at most 366 days else 422 `range_too_large`). A sale counts on the day it was rung up and a refund on the day it was paid back, so a refund of an earlier sale lowers today's `revenue`. `revenue` is `gross` minus `refunds`. `cogs` is the cost of the sold units minus the cost of the restocked returns; `cost_missing` is true when a sold batch had no cost. `gross_profit` is revenue plus the BPJS claim minus cogs and `margin` is its share of that base (null when the base is 0). `losses` is the cost of write-offs and negative adjustments (`losses_unknown` when a cost is missing). `by_method` leaves out BPJS, takes refunds off the method of the original sale, drops zero methods and sorts by amount. `top` is the 8 products with the highest amount after returns.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: period, in: query, schema: { type: string, enum: [today, week, month] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PharmacyReport" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/reports/sales.csv:
+    get:
+      tags: [pharmacy]
+      operationId: exportPharmacySalesCsv
+      summary: Sales as a CSV file
+      description: >
+        Admin, pharmacist, finance. `from` and `to` are required (inclusive dates, at most 366 days, else 422 `range_too_large`). RFC 4180 CSV, one row per sold line and one per fee (quantity 1), oldest first, at most 200000 rows. Header `Number,Date and time,Source,Prescription,Customer,Payment,Medicine,Strength,Quantity,Unit price,Line total,Returned,BPJS covered,Billing exception,Served by`. Text cells that start like a formula are prefixed with an apostrophe. Audited as `pharmacy.export.sales`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: The file
+          content:
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/reports/expiry-risk:
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacyExpiryRisk
+      summary: Batches that are expired or about to be
+      description: >
+        Admin and pharmacist. Batches with stock that are expired or expire within `within_days` (default 90), soonest first. `value` is quantity times selling price, `value_at_cost` is null when the batch has no cost. `totals` cover every matching batch, not only the page.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: within_days, in: query, schema: { type: integer, minimum: 1, maximum: 3650, default: 90 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExpiryRisk" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/reports/stock-valuation:
+    get:
+      tags: [pharmacy]
+      operationId: getPharmacyStockValuation
+      summary: What the sellable stock is worth
+      description: >
+        Admin, pharmacist, finance. Sellable batches only (not expired, not held). `at_cost.unknown` is true when a batch has no cost; those batches add 0 to the cost value.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StockValuation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -18401,3 +18483,67 @@ components:
             count: { type: integer }
             gross: { type: integer, format: int64 }
             refunds: { type: integer, format: int64 }
+    PharmacyReport:
+      type: object
+      properties:
+        range: { type: object, properties: { from: { type: string, format: date }, to: { type: string, format: date } } }
+        gross: { type: integer, format: int64 }
+        refunds: { type: integer, format: int64 }
+        revenue: { type: integer, format: int64 }
+        count: { type: integer }
+        average: { type: integer, format: int64 }
+        cogs: { type: integer, format: int64 }
+        cost_missing: { type: boolean }
+        gross_profit: { type: integer, format: int64 }
+        margin: { type: number, nullable: true }
+        losses: { type: integer, format: int64 }
+        losses_unknown: { type: boolean }
+        rx_revenue: { type: integer, format: int64 }
+        counter_revenue: { type: integer, format: int64 }
+        bpjs_claim: { type: integer, format: int64 }
+        units: { type: integer }
+        by_day:
+          type: array
+          items: { type: object, properties: { date: { type: string, format: date }, amount: { type: integer, format: int64 } } }
+        by_method:
+          type: array
+          items: { type: object, properties: { method: { type: string, enum: [cash, qris, debit_card] }, amount: { type: integer, format: int64 } } }
+        top:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              units: { type: integer }
+              amount: { type: integer, format: int64 }
+    ExpiryRisk:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              name: { type: string }
+              strength: { type: string, nullable: true }
+              batch_id: { type: string, format: uuid }
+              batch_no: { type: string }
+              expiry: { type: string, format: date }
+              days: { type: integer, description: "Negative once expired" }
+              qty: { type: integer }
+              value: { type: integer, format: int64 }
+              value_at_cost: { type: integer, format: int64, nullable: true }
+              expired: { type: boolean }
+        next_cursor: { type: string, nullable: true }
+        totals: { type: object, properties: { expired_value: { type: integer, format: int64 }, expiring_value: { type: integer, format: int64 } } }
+    StockValuation:
+      type: object
+      properties:
+        at_cost: { type: object, properties: { value: { type: integer, format: int64 }, unknown: { type: boolean } } }
+        at_price: { type: integer, format: int64 }
+        by_group:
+          type: array
+          items: { type: object, properties: { group: { type: string }, at_cost: { type: integer, format: int64 }, at_price: { type: integer, format: int64 } } }
