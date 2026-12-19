@@ -31,6 +31,7 @@ Each module: `domain/` → `service/` → `store/` → `http/`. Modules talk thr
 - A **facility** is a solo doctor, clinic or hospital. Staff belong to facilities through `memberships (user, facility, role)`.
 - A user may be a patient and staff at the same time; roles are per facility.
 - Every tenant-owned row has `facility_id`. The JWT carries the active facility; the service layer enforces it.
+- `medicines` (the drug formulary) is global reference data with no `facility_id`; it is the one deliberate exception to the rule above and holds no patient or facility data.
 - Patient-facing endpoints (`/me/...`) are scoped to the patient, not a facility.
 
 ## Auth

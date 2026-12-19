@@ -77,6 +77,9 @@ import (
 	notificationsstore "github.com/sangmul/medikmu-backend/internal/notifications/store"
 	patientshttp "github.com/sangmul/medikmu-backend/internal/patients/http"
 	patientviewhttp "github.com/sangmul/medikmu-backend/internal/patientview/http"
+	pharmacyhttp "github.com/sangmul/medikmu-backend/internal/pharmacy/http"
+	pharmacyservice "github.com/sangmul/medikmu-backend/internal/pharmacy/service"
+	pharmacystore "github.com/sangmul/medikmu-backend/internal/pharmacy/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/bpjs"
@@ -264,6 +267,8 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
+	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
