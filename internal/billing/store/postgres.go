@@ -452,6 +452,11 @@ func (s *Postgres) ForPatient(ctx context.Context, facilityID, patientID string,
 	if err != nil {
 		return nil, fmt.Errorf("patient bills: %w", err)
 	}
+	return s.collect(ctx, facilityID, rows)
+}
+
+// collect reads bill rows and attaches their lines and payments in two more queries, however many bills.
+func (s *Postgres) collect(ctx context.Context, facilityID string, rows pgx.Rows) ([]domain.Bill, error) {
 	var out []domain.Bill
 	index := map[string]int{}
 	var ids []string
@@ -506,4 +511,33 @@ func (s *Postgres) ForPatient(ctx context.Context, facilityID, patientID string,
 		out[i].LineCount = len(out[i].Lines)
 	}
 	return out, pr.Err()
+}
+
+// PaidBetween returns the bills paid in [from, to) with lines and payment, oldest payment first (the accounting feed).
+func (s *Postgres) PaidBetween(ctx context.Context, facilityID string, from, to time.Time) ([]domain.Bill, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+billCols+` FROM bills b JOIN bill_payments p ON p.bill_id = b.id
+		WHERE b.facility_id = $1::uuid AND p.facility_id = $1::uuid AND p.paid_at >= $2 AND p.paid_at < $3 ORDER BY p.paid_at, b.id`, facilityID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("paid bills: %w", err)
+	}
+	return s.collect(ctx, facilityID, rows)
+}
+
+// PaidByIDs returns the paid bills among ids with lines and payment.
+func (s *Postgres) PaidByIDs(ctx context.Context, facilityID string, ids []string) ([]domain.Bill, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+billCols+` FROM bills b JOIN bill_payments p ON p.bill_id = b.id
+		WHERE b.facility_id = $1::uuid AND p.facility_id = $1::uuid AND b.id::text = ANY($2) ORDER BY p.paid_at, b.id`, facilityID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("paid bills by id: %w", err)
+	}
+	return s.collect(ctx, facilityID, rows)
+}
+
+// OpenCount counts the facility's unpaid bills.
+func (s *Postgres) OpenCount(ctx context.Context, facilityID string) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM bills WHERE facility_id = $1::uuid AND status = 'open'`, facilityID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("open bills: %w", err)
+	}
+	return n, nil
 }

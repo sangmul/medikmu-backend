@@ -176,6 +176,12 @@ type Store interface {
 	Summary(ctx context.Context, facilityID, date string) (Summary, error)
 	// ForPatient returns the newest bills of one patient with lines and payment, at most limit. The caller has resolved the link.
 	ForPatient(ctx context.Context, facilityID, patientID string, limit int) ([]Bill, error)
+	// PaidBetween returns the bills whose payment falls in [from, to), with lines and payment (the accounting feed).
+	PaidBetween(ctx context.Context, facilityID string, from, to time.Time) ([]Bill, error)
+	// PaidByIDs returns the paid bills among ids, with lines and payment.
+	PaidByIDs(ctx context.Context, facilityID string, ids []string) ([]Bill, error)
+	// OpenCount counts the unpaid bills.
+	OpenCount(ctx context.Context, facilityID string) (int, error)
 	// BilledVisits returns which of the visit ids have a bill.
 	BilledVisits(ctx context.Context, facilityID string, visitIDs []string) (map[string]bool, error)
 	AddLine(ctx context.Context, facilityID, billID string, l Line) (Bill, error)

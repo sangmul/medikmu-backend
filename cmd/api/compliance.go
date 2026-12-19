@@ -6,9 +6,12 @@ import (
 
 	compliancedomain "github.com/sangmul/medikmu-backend/internal/compliance/domain"
 	complianceservice "github.com/sangmul/medikmu-backend/internal/compliance/service"
+	consentdomain "github.com/sangmul/medikmu-backend/internal/consent/domain"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
 	filesdomain "github.com/sangmul/medikmu-backend/internal/files/domain"
 	filesservice "github.com/sangmul/medikmu-backend/internal/files/service"
+	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
+	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
 	settingsservice "github.com/sangmul/medikmu-backend/internal/settings/service"
@@ -99,4 +102,23 @@ func (f complianceFiles) AttachToFacility(ctx context.Context, ownerUserID, faci
 		return complianceservice.ErrFileRejected
 	}
 	return err
+}
+
+// consentPatients gives the consent module the patient's name (to check who is giving the consent) and the facility scoping of
+// the patient id, asking the patients module as the caller.
+type consentPatients struct{ svc *patientsservice.Service }
+
+var _ consentdomain.Patients = consentPatients{}
+
+func (p consentPatients) Name(ctx context.Context, facilityID, role, userID, patientID string) (string, error) {
+	pt, err := p.svc.Get(ctx, authctx.Principal{UserID: userID, FacilityID: facilityID, Role: role}, patientID)
+	switch {
+	case errors.Is(err, patientsdomain.ErrNotFound):
+		return "", consentdomain.ErrPatientNotFound
+	case errors.Is(err, patientsdomain.ErrForbidden):
+		return "", consentdomain.ErrForbidden
+	case err != nil:
+		return "", err
+	}
+	return pt.FullName, nil
 }
