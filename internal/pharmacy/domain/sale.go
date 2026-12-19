@@ -80,12 +80,19 @@ type Sale struct {
 	Allocations                                  []SaleAllocation
 	VisitBillLineID                              string
 	ServedByID, ServedByName                     string
+	PatientID                                    string
+	// Derived from the returns.
+	State      string
+	Refunded   int64
+	Returns    []SaleReturn
+	Returnable []Returnable
 }
 
 // SaleInput is what the store writes in the hand-over's transaction. Lines are matched, priced products; the store
 // reads names and prices again from the catalogue under the same transaction, so the sale holds what was sold.
 type SaleInput struct {
 	Source, PrescriptionID, RxNumber, Customer, Method string
+	PatientID                                          string // a prescription sale: for the medical-read audit
 	Lines                                              []Line
 	Fees                                               []SaleFee
 	Paid                                               int64
@@ -107,6 +114,11 @@ type SaleStore interface {
 	// inside the transaction a context carries (a prescription hand-over) it joins that one. *ShortageError when stock is short.
 	CompleteSale(ctx context.Context, facilityID, userID string, in SaleInput) (Sale, bool, error)
 	GetSale(ctx context.Context, facilityID, id string) (Sale, error)
+	ListSales(ctx context.Context, facilityID string, q SaleQuery) ([]SaleRow, SaleTotals, error)
+	// CreateReturn books a return against a sale and, with restock, puts the units back on the batches they came from.
+	CreateReturn(ctx context.Context, facilityID, userID, saleID string, in ReturnInput) (SaleReturn, error)
+	// SellableProducts returns the active products of the facility by id (name, rx-only, controlled), for a counter cart.
+	CartProducts(ctx context.Context, facilityID string, ids []string) (map[string]CartProduct, error)
 	// ControlledIn says which of the products are controlled.
 	ControlledIn(ctx context.Context, facilityID string, productIDs []string) (map[string]bool, error)
 }

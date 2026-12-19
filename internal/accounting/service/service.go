@@ -159,6 +159,13 @@ func (s *Service) entries(ctx context.Context, facilityID string, from, to time.
 			out = append(out, e)
 		}
 	}
+	payouts, err := s.store.PayoutsTouching(ctx, facilityID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("payouts: %w", err)
+	}
+	for _, p := range payouts {
+		out = append(out, PayoutEntries(p)...)
+	}
 	manual, err := s.store.ManualBetween(ctx, facilityID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("manual entries: %w", err)

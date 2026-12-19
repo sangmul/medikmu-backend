@@ -23,9 +23,9 @@ func toPaidBills(in []billingdomain.Bill) []accountingdomain.PaidBill {
 		if b.Payment == nil {
 			continue
 		}
-		pb := accountingdomain.PaidBill{ID: b.ID, Number: b.Number, PatientName: b.PatientName, PatientID: b.PatientID, VisitID: b.VisitID, Date: b.Date, PaidAt: b.Payment.PaidAt, Method: b.Payment.Method}
+		pb := accountingdomain.PaidBill{ID: b.ID, Number: b.Number, PatientName: b.PatientName, PatientID: b.PatientID, VisitID: b.VisitID, Date: b.Date, DoctorID: b.DoctorID, PaidAt: b.Payment.PaidAt, Method: b.Payment.Method}
 		for _, l := range b.Lines {
-			pb.Lines = append(pb.Lines, accountingdomain.BillLine{Kind: l.Kind, Amount: l.Amount, Covered: l.Covered})
+			pb.Lines = append(pb.Lines, accountingdomain.BillLine{Kind: l.Kind, Label: l.Label, Amount: l.Amount, Covered: l.Covered})
 		}
 		out = append(out, pb)
 	}

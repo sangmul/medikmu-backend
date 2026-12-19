@@ -98,6 +98,9 @@ import (
 	printinghttp "github.com/sangmul/medikmu-backend/internal/printing/http"
 	printingservice "github.com/sangmul/medikmu-backend/internal/printing/service"
 	privacyhttp "github.com/sangmul/medikmu-backend/internal/privacy/http"
+	qualityhttp "github.com/sangmul/medikmu-backend/internal/quality/http"
+	qualityservice "github.com/sangmul/medikmu-backend/internal/quality/service"
+	qualitystore "github.com/sangmul/medikmu-backend/internal/quality/store"
 	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
 	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
@@ -283,9 +286,12 @@ func run() error {
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
+	// Quality (#52): incident reports, hand hygiene rounds and the medical waste log. The compliance summary counts from it.
+	qualitySvc := qualityservice.New(qualitystore.New(pool), qualityPatients{patientsSvc}, auditor)
+	mounts = append(mounts, qualityhttp.New(qualitySvc, authSvc.VerifyAccessToken).Mount)
 	// Compliance (#50): the clinic's standards profile, papers and the team's practice permits.
 	complianceSvc := complianceservice.New(compliancestore.New(pool), complianceFacilities{facilitiesSvc}, complianceTeam{facilitiesSvc}, complianceCredentials{settingsSvc}, auditor,
-		complianceservice.WithFiles(complianceFiles{filesSvc}))
+		complianceservice.WithFiles(complianceFiles{filesSvc}), complianceservice.WithIncidents(qualitySvc))
 	mounts = append(mounts, compliancehttp.New(complianceSvc, authSvc.VerifyAccessToken).Mount)
 	// Consent (#51): immutable patient consents; other modules ask consentSvc.HasActive.
 	consentSvc := consentservice.New(consentstore.New(pool), consentPatients{patientsSvc}, auditor)

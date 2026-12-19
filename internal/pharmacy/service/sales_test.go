@@ -61,7 +61,7 @@ func TestCompleteSale(t *testing.T) {
 
 	// failures leave nothing: a shortage, cash short after the deduction, the visit bill hook failing
 	before := qty(para.ID)
-	if _, _, err := st.CompleteSale(ctx, f.env.FacA, f.ph.UserID, in(func(s *domain.SaleInput) { s.Lines[0].Qty = 4 })); !errors.Is(err, domain.ErrInsufficientStock) {
+	if _, _, err := st.CompleteSale(ctx, f.env.FacA, f.ph.UserID, in(func(s *domain.SaleInput) { s.Lines[0].Qty = 4; s.Paid = 500000 })); !errors.Is(err, domain.ErrInsufficientStock) {
 		t.Errorf("shortage: %v", err)
 	}
 	if _, _, err := st.CompleteSale(ctx, f.env.FacA, f.ph.UserID, in(func(s *domain.SaleInput) { s.Paid = 10 })); !errors.Is(err, domain.ErrCashLessThanTotal) {
@@ -113,7 +113,7 @@ func TestCompleteSale(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wit int
-	_ = f.env.Pool.QueryRow(ctx, `SELECT count(*) FROM stock_movements WHERE product_id = $1::uuid AND type = 'dispense' AND witness_user_id = $2::uuid`, cod2.ID, f.env.Users["nurse"]).Scan(&wit)
+	_ = f.env.Pool.QueryRow(ctx, `SELECT count(*) FROM stock_movements WHERE product_id = $1::uuid AND type = 'sale' AND witness_user_id = $2::uuid`, cod2.ID, f.env.Users["nurse"]).Scan(&wit)
 	if wit != 1 || qty(cod2.ID) != 7 {
 		t.Errorf("witness rows %d stock %d", wit, qty(cod2.ID))
 	}

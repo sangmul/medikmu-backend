@@ -73,6 +73,10 @@ type Pharmacy interface {
 	Dispense(ctx context.Context, who authctx.Principal, rxID string, in service.DispenseInput) (service.DispenseResult, error)
 	DispensePreview(ctx context.Context, who authctx.Principal, rxID string) (service.Preview, error)
 	SaleReceipt(ctx context.Context, who authctx.Principal, id string) (service.Receipt, error)
+	CreateCounterSale(ctx context.Context, who authctx.Principal, in service.CounterInput) (domain.Sale, error)
+	ListSales(ctx context.Context, who authctx.Principal, in service.SaleList) (service.SalePage, error)
+	GetSale(ctx context.Context, who authctx.Principal, id string) (domain.Sale, error)
+	CreateReturn(ctx context.Context, who authctx.Principal, saleID string, in service.ReturnIn) (service.ReturnResult, error)
 }
 
 // Handler serves the endpoints.
@@ -160,6 +164,10 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("POST /api/v1/pharmacy/prescriptions/{id}/dispense", idem(h.dispense))
 	route("GET /api/v1/pharmacy/prescriptions/{id}/dispense-preview", h.dispensePreview)
 	route("GET /api/v1/pharmacy/sales/{id}/receipt", h.saleReceipt)
+	route("POST /api/v1/pharmacy/sales", idem(h.createSale))
+	route("GET /api/v1/pharmacy/sales", h.listSales)
+	route("GET /api/v1/pharmacy/sales/{id}", h.getSale)
+	route("POST /api/v1/pharmacy/sales/{id}/returns", idem(h.createReturn))
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -212,6 +220,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var locked *domain.PinLockedError
 	var fu *domain.FormsUnsignedError
 	var du *domain.DifferenceUnexplainedError
+	var rxr *domain.RxRequiredError
+	var exr *domain.ExceedsReturnableError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -335,6 +345,20 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "controlled_forms_unsigned", "Tanda tangani semua formulir pesanan sebelum mengirim.", map[string]any{"unsigned_forms": fu.Unsigned})
 	case errors.As(err, &du):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "difference_unexplained", "Selisih hitungan harus diberi alasan.", map[string]any{"product_id": du.ProductID})
+	case errors.Is(err, domain.ErrCartEmpty):
+		httpx.Error(w, http.StatusUnprocessableEntity, "cart_empty", "Keranjang masih kosong.")
+	case errors.As(err, &rxr):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "rx_required_product", "Obat ini hanya dengan resep dan tidak dapat dijual di konter.", map[string]any{"product_ids": rxr.ProductIDs})
+	case errors.Is(err, domain.ErrNothingToReturn):
+		httpx.Error(w, http.StatusUnprocessableEntity, "nothing_to_return", "Tidak ada jumlah yang dikembalikan.")
+	case errors.Is(err, domain.ErrItemNotOnSale):
+		httpx.Error(w, http.StatusUnprocessableEntity, "item_not_on_sale", "Produk tidak ada pada penjualan ini.")
+	case errors.As(err, &exr):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "exceeds_returnable", "Jumlah melebihi yang masih bisa dikembalikan.", map[string]any{"product_id": exr.ProductID, "max": exr.Max})
+	case errors.Is(err, domain.ErrNoBatchRecord):
+		httpx.Error(w, http.StatusUnprocessableEntity, "no_batch_record", "Tidak ada catatan batch untuk jumlah ini. Kembalikan tanpa menaruhnya di rak.")
+	case errors.Is(err, domain.ErrVisitBillSaleReturn):
+		httpx.Error(w, http.StatusConflict, "visit_bill_sale_not_returnable", "Obat ini ditagihkan ke kunjungan. Koreksi tagihan di kasir klinik.")
 	case errors.Is(err, domain.ErrRxNotFound):
 		httpx.Error(w, http.StatusNotFound, "prescription_not_found", "Resep tidak ditemukan.")
 	case errors.Is(err, domain.ErrSaleNotFound):

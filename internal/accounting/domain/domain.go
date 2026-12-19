@@ -24,6 +24,12 @@ var (
 	ErrSamePerson         = errors.New("same person prepared and locks")
 	ErrAlreadyPosted      = errors.New("stock movement already posted")
 	ErrNoPharmacy         = errors.New("pharmacy not enabled")
+	ErrUserNotFound       = errors.New("user not found")
+	ErrPayoutNotFound     = errors.New("payout not found")
+	ErrAlreadyPaid        = errors.New("payout already paid")
+	ErrAlreadySetAside    = errors.New("month already set aside")
+	ErrMonthNotEnded      = errors.New("month not ended")
+	ErrNothingEarned      = errors.New("nothing earned")
 )
 
 // ValidationError lists invalid fields. Code overrides the API code (default invalid_request); Status is 0 for 422.
@@ -162,6 +168,7 @@ func (e Entry) Sums() (debit, credit int64) {
 // BillLine is the part of a bill line the books need.
 type BillLine struct {
 	Kind    string
+	Label   string
 	Amount  int64
 	Covered bool
 }
@@ -169,6 +176,7 @@ type BillLine struct {
 // PaidBill is a paid bill as the books see it.
 type PaidBill struct {
 	ID, Number, PatientName, PatientID, VisitID, Date string
+	DoctorID                                          string
 	PaidAt                                            time.Time
 	Method                                            string
 	Lines                                             []BillLine
@@ -272,6 +280,22 @@ type Store interface {
 	PostStock(ctx context.Context, facilityID, by string, movementIDs []string, e Entry) (Entry, error)
 	// PostedStock returns which of the movement ids are already posted.
 	PostedStock(ctx context.Context, facilityID string, ids []string) (map[string]bool, error)
+	// PayRules returns the saved rules; ok is false when none was saved (the caller applies defaults).
+	PayRules(ctx context.Context, facilityID string) (rules PayRules, ok bool, err error)
+	SavePayRules(ctx context.Context, facilityID, by string, r PayRules) (PayRules, error)
+	// Doctors lists the facility's doctors; DoctorName returns one's name or ErrUserNotFound.
+	Doctors(ctx context.Context, facilityID string) ([]Doctor, error)
+	DoctorName(ctx context.Context, facilityID, userID string) (string, error)
+	// CreatePayout stores the set-aside month; ErrAlreadySetAside when the doctor's month has one.
+	CreatePayout(ctx context.Context, facilityID, by string, p Payout) (Payout, error)
+	Payout(ctx context.Context, facilityID, id string) (Payout, error)
+	// PayoutFor returns the doctor's payout for the month, nil when none.
+	PayoutFor(ctx context.Context, facilityID, doctorID, month string) (*Payout, error)
+	ListPayouts(ctx context.Context, facilityID string, f PayoutFilter) ([]Payout, error)
+	// Pay records the payment once (ErrAlreadyPaid afterwards) after check approves the row read under its lock.
+	Pay(ctx context.Context, facilityID, id, by string, at time.Time, check func(Payout) error) (Payout, error)
+	// PayoutsTouching lists payouts accrued or paid in [from, to).
+	PayoutsTouching(ctx context.Context, facilityID string, from, to time.Time) ([]Payout, error)
 	// CreateEntry stores an entry (without id) and returns it with its id; ErrAlreadyReversed when e.Reverses is already reversed.
 	CreateEntry(ctx context.Context, facilityID, by string, e Entry) (Entry, error)
 	// ManualEntry returns one stored entry by its uuid part.
@@ -364,3 +388,49 @@ type Inventory interface {
 	// ControlledSigned reports whether the controlled-drugs book of the month is signed, with a detail line.
 	ControlledSigned(ctx context.Context, facilityID, month string) (bool, string, error)
 }
+
+// PayRules are the clinic-wide doctor pay rules. Shares and the tax rate are in basis points (7000 = 70.00 %).
+type PayRules struct {
+	ConsultBP, ProcedureBP, TaxBP int
+	PayoutDay                     int
+	Bank                          map[string]string
+	UpdatedAt                     *time.Time
+}
+
+// DefaultPayRules apply until the admin saves rules: 70 % of consultations, 100 % of procedures, 2.5 % tax estimate, paid on the 5th.
+func DefaultPayRules() PayRules {
+	return PayRules{ConsultBP: 7000, ProcedureBP: 10000, TaxBP: 250, PayoutDay: 5, Bank: map[string]string{}}
+}
+
+// Doctor is a doctor of the facility.
+type Doctor struct{ ID, Name string }
+
+// Payout is a doctor's month set aside, with its payment once made.
+type Payout struct {
+	ID, DoctorID, DoctorName, Month string
+	Earned, Tax, Net                int64
+	AccruedAt                       time.Time
+	AccruedByID, AccruedBy          string
+	PaidAt                          *time.Time
+	PaidByID, PaidBy                string
+}
+
+// PayoutFilter selects payouts of one facility, newest first.
+type PayoutFilter struct {
+	Month, DoctorID, Status, Cursor string
+	Limit                           int
+}
+
+// Payout statuses.
+const (
+	PayoutSetAside = "set_aside"
+	PayoutPaid     = "paid"
+)
+
+// RoleDoctor is the doctor role.
+const RoleDoctor = "doctor"
+
+// MonthNotEndedError is returned when something is attempted before the month's last day has passed.
+type MonthNotEndedError struct{ Ends, From string }
+
+func (e *MonthNotEndedError) Error() string { return "month not ended" }
