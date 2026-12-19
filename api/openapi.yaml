@@ -17,6 +17,7 @@ security:
   - bearerAuth: []
 tags:
   - name: auth
+  - name: inpatient
   - name: bookings
   - name: links
   - name: privacy
@@ -9445,6 +9446,161 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /inpatient/settings:
+    get:
+      tags: [inpatient]
+      operationId: getInpatientSettings
+      summary: Inpatient capacity settings
+      description: |
+        Roles admin, doctor, nurse, staff. `max_beds` (30) and `max_stay_days` (7) are the Klinik Utama rules and are read-only. A facility that is not a clinic or hospital answers 404 `inpatient_not_available`. `major_surgery_enabled` is stored but not editable here yet (the clinic standards page owns it). A facility that never saved settings reads the defaults (disabled, no beds). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/InpatientSettings" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [inpatient]
+      operationId: updateInpatientSettings
+      summary: Switch inpatient care on or off and set the bed count
+      description: |
+        Admin. `bed_count` is an integer 0-30. Beds are named `A-01..A-10`, `B-01..B-10`, `C-01..C-10` in that order: raising the count adds the next names, lowering it removes the highest-numbered beds and only when they are all `available` (otherwise 409 `beds_in_use` with `details.min`, the lowest count that keeps every busy bed). Audited as `inpatient.settings_update`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inpatient_enabled, on_duty_doctor_confirmed, bed_count]
+              properties:
+                inpatient_enabled: { type: boolean }
+                on_duty_doctor_confirmed: { type: boolean }
+                bed_count: { type: integer, minimum: 0, maximum: 30 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/InpatientSettings" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/wards:
+    get:
+      tags: [inpatient]
+      operationId: listInpatientWards
+      summary: Wards A, B and C with their bed counts
+      description: Roles admin, doctor, nurse, staff. Wards are fixed (`A`, `B`, `C`, ten beds each); the endpoint exists so custom wards can come later without a client change.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, example: A }
+                        label: { type: string, example: Ward A }
+                        bed_count: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /inpatient/beds:
+    get:
+      tags: [inpatient]
+      operationId: listBeds
+      summary: Beds with their occupant
+      description: |
+        Roles admin, doctor, nurse, staff. Ordered by bed name. An occupied bed embeds the admission (patient names are medical data, so each read writes one `inpatient.beds_list` audit row, fail closed). `stay_day` counts the admission day as day 1 in the facility time zone; `over_stay` is `stay_day > 7`, `near_limit` is `stay_day == 7`. `admission` is null on every bed until admissions exist.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: ward, in: query, schema: { type: string, enum: [A, B, C] } }
+        - { name: status, in: query, schema: { type: string, enum: [available, occupied, cleaning, out_of_service] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Bed" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/bed-board/summary:
+    get:
+      tags: [inpatient]
+      operationId: getBedBoardSummary
+      summary: Bed board counters
+      description: Roles admin, doctor, nurse, staff. `free` is the available beds. `due_today` is the stays at exactly the limit day, `admitted_today` the admissions since local midnight.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/BedBoardSummary" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /inpatient/beds/{id}/cleaned:
+    post:
+      tags: [inpatient]
+      operationId: markBedCleaned
+      summary: A cleaned bed becomes available
+      description: Roles nurse, admin, staff. 404 `bed_not_found`; 409 `bed_not_cleaning` when the bed is not in `cleaning`. Audited as `inpatient.bed_cleaned`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Bed" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /inpatient/beds/{id}/out-of-service:
+    put:
+      tags: [inpatient]
+      operationId: setBedOutOfService
+      summary: Take a bed out of service or bring it back
+      description: |
+        Admin. `out_of_service: true` needs a `reason` (max 200 characters) and is refused for an occupied bed (409 `bed_occupied`); `false` returns a bed that is out of service to `available` (409 `bed_not_out_of_service` otherwise). Audited as `inpatient.bed_out_of_service`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [out_of_service]
+              properties:
+                out_of_service: { type: boolean }
+                reason: { type: string, maxLength: 200 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Bed" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -9489,6 +9645,51 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    InpatientSettings:
+      type: object
+      properties:
+        facility_id: { type: string, format: uuid }
+        inpatient_enabled: { type: boolean }
+        on_duty_doctor_confirmed: { type: boolean }
+        bed_count: { type: integer }
+        max_beds: { type: integer, example: 30 }
+        max_stay_days: { type: integer, example: 7 }
+        major_surgery_enabled: { type: boolean }
+        updated_at: { type: string, format: date-time, nullable: true }
+    BedStay:
+      type: object
+      description: The occupant of a bed (an active admission).
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: RI-26-001 }
+        patient_name: { type: string }
+        age: { type: string, example: 4 years }
+        sex: { type: string, enum: [M, F] }
+        diagnosis: { type: string }
+        doctor_name: { type: string }
+        stay_day: { type: integer }
+        near_limit: { type: boolean }
+        over_stay: { type: boolean }
+    Bed:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: A-01 }
+        ward: { type: string, example: A }
+        status: { type: string, enum: [available, occupied, cleaning, out_of_service] }
+        reason: { type: string, nullable: true, description: Why the bed is out of service }
+        admission: { allOf: [{ $ref: "#/components/schemas/BedStay" }], nullable: true }
+    BedBoardSummary:
+      type: object
+      properties:
+        total: { type: integer }
+        occupied: { type: integer }
+        free: { type: integer }
+        cleaning: { type: integer }
+        out_of_service: { type: integer }
+        over_stay: { type: integer }
+        due_today: { type: integer }
+        admitted_today: { type: integer }
     MyInvoice:
       type: object
       properties:
