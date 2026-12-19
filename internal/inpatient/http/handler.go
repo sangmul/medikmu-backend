@@ -38,6 +38,7 @@ type Handler struct {
 	adm    Admissions
 	dis    Discharging
 	sur    Surgeries
+	ref    Referrals
 	idem   idempotency.Store
 }
 
@@ -221,6 +222,12 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "room_busy", "Kamar operasi sudah dipakai pada jam itu.", map[string]any{"room": busy.Room, "patient_name": busy.PatientName, "from": ts(busy.From), "to": ts(busy.To)})
 	case errors.As(err, &chk):
 		httpx.ErrorDetails(w, http.StatusConflict, "checklist_incomplete", "Daftar periksa pra-operasi belum lengkap.", map[string]int{"done": chk.Done, "total": chk.Total})
+	case errors.Is(err, domain.ErrReferralNotFound):
+		httpx.Error(w, 404, "referral_not_found", "Rujukan tidak ditemukan.")
+	case errors.Is(err, domain.ErrReferralOpen):
+		httpx.Error(w, 409, "referral_open", "Rawat inap ini sudah punya rujukan keluar yang berjalan.")
+	case errors.Is(err, domain.ErrChecksNotConfirmed):
+		httpx.Error(w, 409, "checks_not_confirmed", "Pastikan tempat tidur siap dan dokter setuju.")
 	case errors.Is(err, domain.ErrSurgeryNotFound):
 		httpx.Error(w, 404, "surgery_not_found", "Jadwal operasi tidak ditemukan.")
 	case errors.Is(err, domain.ErrChecklistClosed):

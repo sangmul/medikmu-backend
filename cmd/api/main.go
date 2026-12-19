@@ -104,6 +104,9 @@ import (
 	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
 	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
+	rosterhttp "github.com/sangmul/medikmu-backend/internal/roster/http"
+	rosterservice "github.com/sangmul/medikmu-backend/internal/roster/service"
+	rosterstore "github.com/sangmul/medikmu-backend/internal/roster/store"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
@@ -274,11 +277,13 @@ func run() error {
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Inpatient (#64): wards, beds and the bed board.
+	rosterSvc := rosterservice.New(rosterstore.New(pool), rosterStaff{facilitiesSvc}, auditor)
+	mounts = append(mounts, rosterhttp.New(rosterSvc, authSvc.VerifyAccessToken).Mount)
 	inpatientStore := inpatientstore.New(pool)
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
-		inpatientservice.WithBilling(inpatientBilling{billingSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc)).Mount)
+		inpatientservice.WithBilling(inpatientBilling{billingSvc}), inpatientservice.WithDuty(inpatientDuty{rosterSvc}))
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc), inpatienthttp.WithReferrals(inpatientSvc)).Mount)
 	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
 	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
 		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))

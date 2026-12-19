@@ -430,6 +430,11 @@ type Staff interface {
 	Member(ctx context.Context, facilityID, userID string) (StaffMember, bool, error)
 }
 
+// Duty answers whether a doctor is on duty by the duty roster (adapter over the roster module).
+type Duty interface {
+	OnDuty(ctx context.Context, facilityID string, at time.Time) (bool, error)
+}
+
 // Patients reads a registered patient of the facility (adapter over patients; it records the patient read).
 type Patients interface {
 	Snapshot(ctx context.Context, facilityID, userID, role, patientID string) (Snapshot, error)
@@ -440,6 +445,7 @@ type Patients interface {
 type AdmissionStore interface {
 	DischargeStore
 	SurgeryStore
+	ReferralStore
 	Admit(ctx context.Context, facilityID string, r AdmitRecord) (Admission, error)
 	Get(ctx context.Context, facilityID, id string) (Admission, error)
 	List(ctx context.Context, facilityID string, f ListFilter) ([]Admission, string, error)
