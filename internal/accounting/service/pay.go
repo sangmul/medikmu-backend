@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -90,7 +91,7 @@ func (s *Service) UpdatePayRules(ctx context.Context, a authctx.Principal, in Pa
 			fields[key] = "Do not type a full account number. Write the bank and the last 4 digits."
 		default:
 			if _, err := s.store.DoctorName(ctx, a.FacilityID, id); err != nil {
-				if err == domain.ErrUserNotFound {
+				if errors.Is(err, domain.ErrUserNotFound) {
 					fields[key] = "not a doctor of this facility"
 					continue
 				}
@@ -173,7 +174,7 @@ func (s *Service) earningsOf(ctx context.Context, facilityID, month string, loc 
 	}
 	if p != nil { // set aside: the payout is the record
 		out.Payout = p
-		out.Earned.Earned, out.Earned.Tax, out.Earned.Net = p.Earned, p.Tax, p.Net
+		out.Earned.Earned, out.Tax, out.Net = p.Earned, p.Tax, p.Net
 	}
 	out.PayoutDate = end.AddDate(0, 0, rules.PayoutDay-1).Format(domain.DateLayout)
 	return out, nil
