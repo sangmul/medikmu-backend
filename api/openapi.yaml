@@ -36,6 +36,7 @@ tags:
   - name: compliance
   - name: consent
   - name: quality
+  - name: reporting
   - name: dashboard
   - name: accounting
   - name: subscription
@@ -10311,6 +10312,141 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/readiness:
+    get:
+      tags: [reporting]
+      operationId: getSatusehatReadiness
+      summary: How many patients have a NIK
+      description: |
+        Admin and doctor. Counts the facility's active patients and those with a 16-digit NIK. A baby under 12 months without a NIK is counted in `babies_without_nik`, not as missing (the registration form does not ask for it). `missing` lists the others by name (sorted by name), `missing_count` is their total. The NIK itself is never returned. Reading patient names is audited as `satusehat.readiness.read` (counts only). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  with_nik: { type: integer }
+                  babies_without_nik: { type: integer }
+                  missing_count: { type: integer }
+                  missing:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        patient_id: { type: string, format: uuid }
+                        name: { type: string }
+                        age_years: { type: integer }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/fhir-bundle:
+    get:
+      tags: [reporting]
+      operationId: getSatusehatFhirBundle
+      summary: A FHIR collection bundle of finished visits
+      description: |
+        Admin only. `from` and `to` are required Asia/Jakarta dates (the facility's time zone), at most 93 days inclusive, and at most 5,000 visits. The bundle holds a Patient, an Encounter (`finished`, ambulatory) per finished visit and a Condition (ICD-10) per coded, not removed diagnosis of the visit, linked to its Encounter; a visit without a coded diagnosis gives an Encounter only. Patients without a 16-digit NIK are left out with their visits; `X-Skipped-Patients` tells how many (a count only). References use this system's ids: before a real upload the SATUSEHAT patient id must be looked up from the NIK, which needs facility credentials and is not built here. The bundle contains medical data and the NIK: audited as `satusehat.export` (range and counts), never logged, `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Skipped-Patients: { schema: { type: integer }, description: Patients left out for lack of a NIK }
+          content:
+            application/fhir+json:
+              schema:
+                type: object
+                properties:
+                  resourceType: { type: string, enum: [Bundle] }
+                  type: { type: string, enum: [collection] }
+                  entry: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/reports/visits:
+    get:
+      tags: [reporting]
+      operationId: getVisitReport
+      summary: Completed visits of a month by doctor and payer
+      description: |
+        Admin and doctor. `month` (YYYY-MM, the facility's time zone) is required. `payer` is `BPJS` (the patient has a BPJS number or the BPJS payment type), `Private`, or `Unknown` (a visit without a registered patient). `format=csv` has the header `Month,Doctor,Payer,Visits` and a final `Total` row (cells that start with a formula character are neutralised). Audited as `report.visits.read` (month and counts).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: string, example: "2026-11" } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  month: { type: string }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        doctor_id: { type: string, format: uuid }
+                        doctor: { type: string }
+                        payer: { type: string, enum: [BPJS, Private, Unknown] }
+                        visits: { type: integer }
+                  total: { type: integer }
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/reports/evidence:
+    get:
+      tags: [reporting]
+      operationId: getComplianceEvidence
+      summary: Counts shown beside the manual ticks of the standards page
+      description: Admin only. All-time counts for the facility; the web builds the sentences. `family_planning_records` is 0 until a family planning record exists in this system. Audited as `report.evidence.read`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  programs:
+                    type: object
+                    properties:
+                      vaccine_doses: { type: integer }
+                      family_planning_records: { type: integer }
+                      pregnancy_records: { type: integer }
+                  quality:
+                    type: object
+                    properties:
+                      incidents: { type: integer }
+                      open_incidents: { type: integer }
+                      hand_hygiene_audits: { type: integer }
+                  rme:
+                    type: object
+                    properties:
+                      patients_with_nik: { type: integer }
+                      patients: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /compliance/profile:
     get:
       tags: [compliance]
