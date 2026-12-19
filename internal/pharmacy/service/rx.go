@@ -72,7 +72,7 @@ func (s *Service) PlanRx(ctx context.Context, facilityID string, items []domain.
 	for _, id := range order {
 		p := prodOf[id]
 		lines = append(lines, domain.Line{ProductID: id, Name: p.Name, Qty: need[id]})
-		plan.Lines = append(plan.Lines, domain.RxPlanLine{ProductID: id, Name: p.Name, Strength: p.Strength, Unit: p.Unit, Qty: need[id], UnitPrice: p.Price})
+		plan.Lines = append(plan.Lines, domain.RxPlanLine{ProductID: id, Name: p.Name, Strength: p.Strength, Unit: p.Unit, Qty: need[id], UnitPrice: p.Price, Controlled: p.Controlled})
 		plan.Value += int64(need[id]) * p.Price
 		if p.SellableQty-need[id] < p.MinStock && p.SellableQty >= need[id] {
 			plan.Lows = append(plan.Lows, domain.RxLow{Name: p.Name, Sellable: p.SellableQty, Min: p.MinStock, Qty: need[id]})

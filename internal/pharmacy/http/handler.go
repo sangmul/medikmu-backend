@@ -70,6 +70,9 @@ type Pharmacy interface {
 	FormPrint(ctx context.Context, who authctx.Principal, formID string) (domain.FormPrint, error)
 	SipnapReport(ctx context.Context, who authctx.Principal, month string) (service.Sipnap, error)
 	CSV(r service.Sipnap) []byte
+	Dispense(ctx context.Context, who authctx.Principal, rxID string, in service.DispenseInput) (service.DispenseResult, error)
+	DispensePreview(ctx context.Context, who authctx.Principal, rxID string) (service.Preview, error)
+	SaleReceipt(ctx context.Context, who authctx.Principal, id string) (service.Receipt, error)
 }
 
 // Handler serves the endpoints.
@@ -154,6 +157,9 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/pharmacy/controlled/purchase-orders/{po_id}/stage", h.orderStage)
 	route("GET /api/v1/pharmacy/controlled/forms/{form_id}/print", h.formPrint)
 	route("GET /api/v1/pharmacy/controlled/reports/sipnap", h.sipnap)
+	route("POST /api/v1/pharmacy/prescriptions/{id}/dispense", idem(h.dispense))
+	route("GET /api/v1/pharmacy/prescriptions/{id}/dispense-preview", h.dispensePreview)
+	route("GET /api/v1/pharmacy/sales/{id}/receipt", h.saleReceipt)
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -329,6 +335,22 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "controlled_forms_unsigned", "Tanda tangani semua formulir pesanan sebelum mengirim.", map[string]any{"unsigned_forms": fu.Unsigned})
 	case errors.As(err, &du):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "difference_unexplained", "Selisih hitungan harus diberi alasan.", map[string]any{"product_id": du.ProductID})
+	case errors.Is(err, domain.ErrRxNotFound):
+		httpx.Error(w, http.StatusNotFound, "prescription_not_found", "Resep tidak ditemukan.")
+	case errors.Is(err, domain.ErrSaleNotFound):
+		httpx.Error(w, http.StatusNotFound, "sale_not_found", "Penjualan tidak ditemukan.")
+	case errors.Is(err, domain.ErrCollectorIDUnchecked):
+		httpx.Error(w, http.StatusUnprocessableEntity, "collector_id_unchecked", "Periksa identitas pengambil obat terlebih dahulu.")
+	case errors.Is(err, service.ErrCollectorNoteRequired):
+		httpx.Error(w, http.StatusUnprocessableEntity, "collector_note_required", "Tulis siapa yang mengambil obat dan catatan dari orang tua atau wali.")
+	case errors.Is(err, domain.ErrCashLessThanTotal):
+		httpx.Error(w, http.StatusUnprocessableEntity, "cash_less_than_total", "Uang tunai kurang dari total.")
+	case errors.Is(err, domain.ErrVisitNotFound):
+		httpx.Error(w, http.StatusConflict, "visit_not_found", "Kunjungan atau tagihan pasien tidak ditemukan.")
+	case errors.Is(err, domain.ErrVisitBillPaid):
+		httpx.Error(w, http.StatusConflict, "visit_bill_paid", "Obat dibebankan ke tagihan yang sudah dibayar. Bayar di apotek saja.")
+	case errors.Is(err, service.ErrDeskDown):
+		httpx.Error(w, http.StatusServiceUnavailable, "unavailable", "Layanan serah terima belum tersedia.")
 	case errors.Is(err, domain.ErrPharmacistRequired):
 		httpx.Error(w, http.StatusForbidden, "pharmacist_required", "Hanya apoteker yang dapat melakukan ini.")
 	case errors.Is(err, domain.ErrWitnessInvalid):

@@ -138,6 +138,7 @@ type Allocation struct {
 	ProductID string
 	BatchID   string
 	BatchNo   string
+	Expiry    string
 	Qty       int
 	UnitCost  *int64
 }
@@ -202,6 +203,7 @@ type BatchStock struct {
 type Pick struct {
 	BatchID string
 	BatchNo string
+	Expiry  string
 	Qty     int
 	Cost    *int64
 }
@@ -231,7 +233,7 @@ func PlanFEFO(batches []BatchStock, need int, today string) (picks []Pick, short
 			break
 		}
 		take := min(b.Qty, need)
-		picks = append(picks, Pick{BatchID: b.ID, BatchNo: b.BatchNo, Qty: take, Cost: b.UnitCost})
+		picks = append(picks, Pick{BatchID: b.ID, BatchNo: b.BatchNo, Expiry: b.Expiry, Qty: take, Cost: b.UnitCost})
 		need -= take
 	}
 	return picks, need

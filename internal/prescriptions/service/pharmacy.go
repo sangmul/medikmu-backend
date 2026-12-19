@@ -242,6 +242,17 @@ var actionAudit = map[string]string{
 }
 
 func (s *Service) act(ctx context.Context, who authctx.Principal, id, to string, req ActionRequest) (domain.PharmacyRx, error) {
+	return s.actHook(ctx, who, id, to, req, nil)
+}
+
+// CollectWith hands the prescription over like Collect and runs hook first, under the prescription's row lock and inside its
+// transaction (the context carries it, see platform/db.TxFrom). The pharmacy module books the sale and the stock there, so
+// they commit or roll back together with the status. An error from the hook aborts the hand-over.
+func (s *Service) CollectWith(ctx context.Context, who authctx.Principal, id string, req ActionRequest, hook func(ctx context.Context, p domain.PharmacyRx) error) (domain.PharmacyRx, error) {
+	return s.actHook(ctx, who, id, domain.StatusCollected, req, hook)
+}
+
+func (s *Service) actHook(ctx context.Context, who authctx.Principal, id, to string, req ActionRequest, hook func(ctx context.Context, p domain.PharmacyRx) error) (domain.PharmacyRx, error) {
 	if err := s.pharmacyActor(ctx, who); err != nil {
 		return domain.PharmacyRx{}, err
 	}
@@ -295,10 +306,15 @@ func (s *Service) act(ctx context.Context, who authctx.Principal, id, to string,
 	case domain.StatusReadyForPickup:
 		in.Guard = s.readyGuard(who)
 	}
-	if to == domain.StatusCollected && s.dispenser != nil {
+	if to == domain.StatusCollected && (s.dispenser != nil || hook != nil) {
 		in.Dispense = func(ctx context.Context, p domain.PharmacyRx) error {
-			if err := s.dispenser.Dispense(ctx, p); err != nil {
-				return fmt.Errorf("dispense: %w", err)
+			if s.dispenser != nil {
+				if err := s.dispenser.Dispense(ctx, p); err != nil {
+					return fmt.Errorf("dispense: %w", err)
+				}
+			}
+			if hook != nil {
+				return hook(ctx, p)
 			}
 			return nil
 		}

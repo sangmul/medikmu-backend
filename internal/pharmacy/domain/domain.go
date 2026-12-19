@@ -92,4 +92,5 @@ type Store interface {
 	ReceivingStore
 	ControlledStore
 	RxStore
+	SaleStore
 }

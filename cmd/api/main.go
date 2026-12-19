@@ -271,13 +271,12 @@ func run() error {
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Inpatient (#64): wards, beds and the bed board.
-	inpatientStore := inpatientstore.New(pool)
-	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
-		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore)).Mount)
-	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor)
+	inpatientSvc := inpatientservice.New(inpatientstore.New(pool), inpatientFacilities{facilitiesSvc}, auditor)
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken).Mount)
+	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor, pharmacyservice.WithDesk(&pharmacyDesk{rx: stack.rx}),
+		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
-	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken).Mount)
+	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken, pharmacyhttp.WithIdempotency(idemStore)).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor)
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))

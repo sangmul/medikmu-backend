@@ -493,7 +493,7 @@ func plan(stock map[string][]domain.BatchStock, lines []domain.Line, today strin
 			continue
 		}
 		for _, p := range picks {
-			allocs = append(allocs, domain.Allocation{Line: i, ProductID: l.ProductID, BatchID: p.BatchID, BatchNo: p.BatchNo, Qty: p.Qty, UnitCost: p.Cost})
+			allocs = append(allocs, domain.Allocation{Line: i, ProductID: l.ProductID, BatchID: p.BatchID, BatchNo: p.BatchNo, Expiry: p.Expiry, Qty: p.Qty, UnitCost: p.Cost})
 			for j := range stock[l.ProductID] {
 				if stock[l.ProductID][j].ID == p.BatchID {
 					stock[l.ProductID][j].Qty -= p.Qty
@@ -555,30 +555,38 @@ func (s *Postgres) Deduct(ctx context.Context, facilityID, userID string, in dom
 	}
 	var allocs []domain.Allocation
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		stock, err := loadForPlan(ctx, tx, facilityID, productIDs(in.Lines), true)
-		if err != nil {
-			return err
-		}
-		var short []domain.Shortage
-		if allocs, short = plan(stock, in.Lines, in.Today); len(short) > 0 {
-			return &domain.ShortageError{Items: short}
-		}
-		for _, a := range allocs {
-			tag, err := tx.Exec(ctx, `UPDATE batches SET qty = qty - $3, updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid AND qty >= $3`, facilityID, a.BatchID, a.Qty)
-			if err != nil {
-				return fmt.Errorf("deduct batch: %w", err)
-			}
-			if tag.RowsAffected() != 1 {
-				return &domain.ShortageError{Items: []domain.Shortage{{ProductID: a.ProductID}}}
-			}
-			if _, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: a.ProductID, batchID: a.BatchID, batchNo: a.BatchNo, typ: in.Type, qty: -a.Qty, ref: in.Ref, cost: a.UnitCost}); err != nil {
-				return err
-			}
-		}
-		return nil
+		var err error
+		allocs, err = deductTx(ctx, tx, facilityID, userID, in, nil)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return allocs, nil
+}
+
+// deductTx is the FEFO deduction inside a transaction. witness maps a product to the witness booked on its movements
+// (controlled products only).
+func deductTx(ctx context.Context, tx pgx.Tx, facilityID, userID string, in domain.DeductInput, witness map[string]string) ([]domain.Allocation, error) {
+	stock, err := loadForPlan(ctx, tx, facilityID, productIDs(in.Lines), true)
+	if err != nil {
+		return nil, err
+	}
+	allocs, short := plan(stock, in.Lines, in.Today)
+	if len(short) > 0 {
+		return nil, &domain.ShortageError{Items: short}
+	}
+	for _, a := range allocs {
+		tag, err := tx.Exec(ctx, `UPDATE batches SET qty = qty - $3, updated_at = now() WHERE facility_id = $1::uuid AND id = $2::uuid AND qty >= $3`, facilityID, a.BatchID, a.Qty)
+		if err != nil {
+			return nil, fmt.Errorf("deduct batch: %w", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return nil, &domain.ShortageError{Items: []domain.Shortage{{ProductID: a.ProductID}}}
+		}
+		if _, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: a.ProductID, batchID: a.BatchID, batchNo: a.BatchNo, typ: in.Type, qty: -a.Qty, ref: in.Ref, cost: a.UnitCost, witnessID: witness[a.ProductID]}); err != nil {
+			return nil, err
+		}
 	}
 	return allocs, nil
 }
