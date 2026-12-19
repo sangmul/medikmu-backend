@@ -27,6 +27,10 @@ type Views interface {
 	Prescriptions(ctx context.Context, who authctx.Principal, q service.RxQuery) (service.RxPage, error)
 	Prescription(ctx context.Context, who authctx.Principal, id string) (service.RxView, error)
 	PrescriptionPDF(ctx context.Context, who authctx.Principal, id string) (pdf.File, error)
+	Invoices(ctx context.Context, who authctx.Principal, q service.InvoiceQuery) (service.InvoicePage, error)
+	Invoice(ctx context.Context, who authctx.Principal, id string) (service.InvoiceView, error)
+	Receipt(ctx context.Context, who authctx.Principal, id string) (pdf.File, error)
+	PayInvoice(ctx context.Context, who authctx.Principal, id string) error
 	RequestRefill(ctx context.Context, who authctx.Principal, id string, in service.RefillInput) (domain.Refill, error)
 	Medications(ctx context.Context, who authctx.Principal, q service.MedicationsQuery) (service.MedicationsView, error)
 	SetDoseTaken(ctx context.Context, who authctx.Principal, doseID string, in service.DoseInput) (service.Dose, error)
@@ -69,6 +73,10 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/me/prescriptions/{id}", h.prescription)
 	route("GET /api/v1/me/prescriptions/{id}/pdf", h.prescriptionPDF)
 	route("POST /api/v1/me/prescriptions/{id}/refill-requests", h.refill)
+	route("GET /api/v1/me/invoices", h.invoices)
+	route("GET /api/v1/me/invoices/{id}", h.invoice)
+	route("GET /api/v1/me/invoices/{id}/receipt", h.receipt)
+	route("POST /api/v1/me/invoices/{id}/payments", h.payInvoice)
 	route("GET /api/v1/me/medications", h.medications)
 	route("PUT /api/v1/me/medications/doses/{doseId}/taken", h.doseTaken)
 	route("PUT /api/v1/me/medications/reminders", h.reminders)
@@ -295,6 +303,12 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusConflict, "lab_result_not_released", "Hasil ini belum ditinjau dokter.")
 	case errors.Is(err, domain.ErrPrescriptionNotFound):
 		httpx.Error(w, http.StatusNotFound, "prescription_not_found", "Resep tidak ditemukan.")
+	case errors.Is(err, domain.ErrInvoiceNotFound):
+		httpx.Error(w, http.StatusNotFound, "invoice_not_found", "Tagihan tidak ditemukan.")
+	case errors.Is(err, domain.ErrInvoiceNotPaid):
+		httpx.Error(w, http.StatusConflict, "invoice_not_paid", "Tagihan ini belum dibayar.")
+	case errors.Is(err, domain.ErrNotImplemented):
+		httpx.Error(w, http.StatusNotImplemented, "not_implemented", "Pembayaran lewat aplikasi belum tersedia.")
 	case errors.Is(err, domain.ErrRefillNotAllowed):
 		httpx.Error(w, http.StatusConflict, "refill_not_allowed", "Resep ini tidak dapat diminta ulang dari aplikasi.")
 	case errors.Is(err, domain.ErrRefillPending):
@@ -532,4 +546,72 @@ func missing(memberID string, absent bool, name string) map[string]string {
 		return nil
 	}
 	return f
+}
+
+// --- invoices (#38) ---
+
+func invoiceBody(v service.InvoiceView) map[string]any {
+	lines := make([]map[string]any, len(v.Lines))
+	for i, l := range v.Lines {
+		lines[i] = map[string]any{"description": l.Description, "amount": l.Amount, "covered": l.Covered}
+	}
+	return map[string]any{"id": v.ID, "number": v.Number, "family_member_id": v.FamilyMemberID, "facility": map[string]any{"id": v.FacilityID, "name": v.FacilityName},
+		"issued_on": v.IssuedOn, "status": v.Status, "currency": "IDR", "total": v.Total, "paid": v.Paid, "payer": v.Payer, "lines": lines}
+}
+
+func (h *Handler) invoices(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	id, ok := member(w, r)
+	if !ok {
+		return
+	}
+	n, ok := limit(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	page, err := h.svc.Invoices(r.Context(), who, service.InvoiceQuery{FamilyMemberID: id, Status: q.Get("status"), Limit: n, Cursor: q.Get("cursor")})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	data := make([]map[string]any, len(page.Rows))
+	for i, v := range page.Rows {
+		data[i] = invoiceBody(v)
+	}
+	respond(w, map[string]any{"data": data, "next_cursor": nullable(page.Next)})
+}
+
+func (h *Handler) invoice(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	v, err := h.svc.Invoice(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	m := invoiceBody(v)
+	pays := []map[string]any{}
+	if v.Payment != nil {
+		pays = append(pays, map[string]any{"id": v.Payment.ID, "method": v.Payment.Method, "amount": v.Payment.Amount, "paid_at": iso(v.Payment.PaidAt)})
+	}
+	m["payments"] = pays
+	respond(w, m)
+}
+
+func (h *Handler) receipt(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	f, err := h.svc.Receipt(r.Context(), who, r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	pdf.Serve(w, f, r.URL.Query().Get("download") == "1")
+}
+
+func (h *Handler) payInvoice(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	if err := h.svc.PayInvoice(r.Context(), who, r.PathValue("id")); err != nil {
+		writeError(w, err)
+	}
 }

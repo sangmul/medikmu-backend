@@ -87,6 +87,7 @@ type Line struct {
 
 // Payment is what the cashier took.
 type Payment struct {
+	ID         string
 	Method     string
 	Due        int64
 	Received   int64
@@ -173,6 +174,8 @@ type Store interface {
 	ByVisit(ctx context.Context, facilityID, visitID string) (Bill, error)
 	List(ctx context.Context, facilityID string, f ListFilter) ([]Bill, string, error)
 	Summary(ctx context.Context, facilityID, date string) (Summary, error)
+	// ForPatient returns the newest bills of one patient with lines and payment, at most limit. The caller has resolved the link.
+	ForPatient(ctx context.Context, facilityID, patientID string, limit int) ([]Bill, error)
 	// BilledVisits returns which of the visit ids have a bill.
 	BilledVisits(ctx context.Context, facilityID string, visitIDs []string) (map[string]bool, error)
 	AddLine(ctx context.Context, facilityID, billID string, l Line) (Bill, error)

@@ -7,12 +7,14 @@ import (
 	appointmentsdomain "github.com/sangmul/medikmu-backend/internal/appointments/domain"
 	appointmentsservice "github.com/sangmul/medikmu-backend/internal/appointments/service"
 	billingdomain "github.com/sangmul/medikmu-backend/internal/billing/domain"
+	billingservice "github.com/sangmul/medikmu-backend/internal/billing/service"
 	doctorsdomain "github.com/sangmul/medikmu-backend/internal/doctors/domain"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
+	patientviewdomain "github.com/sangmul/medikmu-backend/internal/patientview/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
@@ -167,4 +169,27 @@ func (f subscriptionFacilities) Facts(ctx context.Context, facilityID string) (s
 		return subscriptiondomain.Facts{}, err
 	}
 	return subscriptiondomain.Facts{Kind: fac.Kind, ClinicClass: fac.ClinicClass, CreatedAt: fac.CreatedAt}, nil
+}
+
+// viewInvoices is the patient app's port to billing (#38): the bills of one linked patient, as invoices in integer rupiah.
+type viewInvoices struct{ svc *billingservice.Service }
+
+func (v viewInvoices) Invoices(ctx context.Context, facilityID, patientID string, limit int) ([]patientviewdomain.Invoice, error) {
+	bills, err := v.svc.PatientBills(ctx, facilityID, patientID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]patientviewdomain.Invoice, 0, len(bills))
+	for _, b := range bills {
+		in := patientviewdomain.Invoice{ID: b.ID, Number: b.Number, IssuedOn: b.Date, Paid: b.Status == billingdomain.StatusPaid, BPJS: b.BPJS, Lines: []patientviewdomain.InvoiceLine{}}
+		for _, l := range b.Lines {
+			in.Lines = append(in.Lines, patientviewdomain.InvoiceLine{Description: l.Label, Amount: l.Amount, Covered: l.Covered})
+		}
+		in.Total = b.Totals().Payable
+		if b.Payment != nil {
+			in.Payment = &patientviewdomain.InvoicePayment{ID: b.Payment.ID, Method: b.Payment.Method, Amount: b.Payment.Due, PaidAt: b.Payment.PaidAt}
+		}
+		out = append(out, in)
+	}
+	return out, nil
 }

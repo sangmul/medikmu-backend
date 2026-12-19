@@ -6698,6 +6698,106 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /me/invoices:
+    get:
+      tags: [patient-records]
+      operationId: listMyInvoices
+      summary: Bills of a family member
+      description: |
+        Patient context. The member must be the caller's (404 `family_member_not_found` otherwise). Bills of every facility the member is linked to, newest first; an unlinked member has none. `total` is the patient's share in integer rupiah (lines that BPJS or another payer covers are not counted, so a BPJS visit shows 0); `paid` is `total` once paid, else 0. `status` is `unpaid` (the facility's bill is still open) or `paid`. `lines` show every line with `covered`. Offset cursor over at most 100 bills per facility. Audited per facility as `invoice.list`. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: family_member_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [unpaid, paid, all], default: all } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/MyInvoice" }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/invoices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyInvoice
+      summary: One bill with its payment
+      description: Patient context. 404 `invoice_not_found` for another account's bill and for another patient's bill at the same facility. Audited as `invoice.view`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/MyInvoice" }
+                  - type: object
+                    properties:
+                      payments:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string, format: uuid }
+                            method: { type: string, enum: [cash, qris, debit_card, bpjs] }
+                            amount: { type: integer, format: int64 }
+                            paid_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /me/invoices/{id}/receipt:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [patient-records]
+      operationId: getMyInvoiceReceipt
+      summary: The receipt of a paid bill as a PDF
+      description: |
+        Patient context, paid bills only (409 `invoice_not_paid`). Streamed (`application/pdf`, `Cache-Control: no-store`, `?download=1` for an attachment) instead of a signed URL, like the other patient PDFs: it is rendered per request and never stored. Audited as `invoice.receipt`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+      responses:
+        "200":
+          description: The PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /me/invoices/{id}/payments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [patient-records]
+      operationId: payMyInvoice
+      summary: Pay a bill from the app (reserved)
+      description: Reserved until a payment provider is chosen. The owner of the bill gets 501 `not_implemented`; anyone else 404 `invoice_not_found`. Nothing is created.
+      security:
+        - bearerAuth: []
+      responses:
+        "501": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /me/prescriptions/{id}/refill-requests:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -9389,6 +9489,31 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
   schemas:
+    MyInvoice:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, example: INV-26-001204 }
+        family_member_id: { type: string, format: uuid }
+        facility:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        issued_on: { type: string, format: date }
+        status: { type: string, enum: [unpaid, paid] }
+        currency: { type: string, enum: [IDR] }
+        total: { type: integer, format: int64, description: The patient's share in rupiah }
+        paid: { type: integer, format: int64 }
+        payer: { type: string, enum: [private, bpjs] }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              description: { type: string }
+              amount: { type: integer, format: int64 }
+              covered: { type: boolean }
     DashboardBase:
       type: object
       required: [view, date, timezone, generated_at]
