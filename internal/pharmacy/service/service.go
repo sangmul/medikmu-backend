@@ -32,6 +32,7 @@ type Service struct {
 	store domain.Store
 	audit audit.Recorder
 	now   func() time.Time
+	zone  *time.Location
 }
 
 // Option customises a Service.
@@ -42,7 +43,11 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 
 // New builds a Service.
 func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {
-	s := &Service{store: store, audit: rec, now: time.Now}
+	zone, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		zone = time.FixedZone("WIB", 7*3600)
+	}
+	s := &Service{store: store, audit: rec, now: time.Now, zone: zone}
 	for _, o := range opts {
 		o(s)
 	}
@@ -116,3 +121,6 @@ func (s *Service) RequirePharmacist(ctx context.Context, who authctx.Principal) 
 	}
 	return nil
 }
+
+// today is the facility's calendar date (Asia/Jakarta), what "expired" is measured against.
+func (s *Service) today() string { return s.now().In(s.zone).Format("2006-01-02") }
