@@ -38,6 +38,8 @@ func TestLoad_Errors(t *testing.T) {
 		{"missing db", map[string]string{"JWT_SECRET": goodSecret}, "DATABASE_URL"},
 		{"short secret", map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": "short"}, "JWT_SECRET"},
 		{"bad ttl", map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "ACCESS_TOKEN_TTL": "soon"}, "ACCESS_TOKEN_TTL"},
+		{"bpjs partly set", map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "BPJS_CONS_ID": "1"}, "BPJS_VCLAIM_URL"},
+		{"bpjs http in production", map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "APP_ENV": "production", "BPJS_VCLAIM_URL": "http://x", "BPJS_CONS_ID": "1", "BPJS_SECRET_KEY": "2", "BPJS_USER_KEY": "3"}, "https"},
 		{"bad log level", map[string]string{"DATABASE_URL": "postgres://x", "JWT_SECRET": goodSecret, "LOG_LEVEL": "loud"}, "LOG_LEVEL"},
 	}
 	for _, tt := range tests {

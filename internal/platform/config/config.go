@@ -49,6 +49,10 @@ type Config struct {
 	PaymentGateway       string
 	PaymentWebhookSecret string
 
+	// BPJS is the VClaim partnership, used to check whether a family member's BPJS card is active. All four are set or none:
+	// without them card status stays unknown (active: null) and a forced check answers 502.
+	BPJSVClaimURL, BPJSConsID, BPJSSecretKey, BPJSUserKey string
+
 	// WebBaseURL is where invite links point ({WebBaseURL}/join?token=...).
 	WebBaseURL string
 	// Mail: MailDriver is "log" (default; development) or "smtp".
@@ -105,6 +109,14 @@ func Load() (Config, error) {
 	}
 	if cfg.PaymentGateway == "fake" && cfg.Env == "production" {
 		return Config{}, fmt.Errorf("PAYMENT_GATEWAY=fake is not allowed in production")
+	}
+
+	cfg.BPJSVClaimURL, cfg.BPJSConsID, cfg.BPJSSecretKey, cfg.BPJSUserKey = get("BPJS_VCLAIM_URL", ""), get("BPJS_CONS_ID", ""), get("BPJS_SECRET_KEY", ""), get("BPJS_USER_KEY", "")
+	if set := countSet(cfg.BPJSVClaimURL, cfg.BPJSConsID, cfg.BPJSSecretKey, cfg.BPJSUserKey); set != 0 && set != 4 {
+		return Config{}, fmt.Errorf("BPJS_VCLAIM_URL, BPJS_CONS_ID, BPJS_SECRET_KEY and BPJS_USER_KEY must be set together")
+	}
+	if cfg.BPJSVClaimURL != "" && cfg.Env == "production" && !strings.HasPrefix(cfg.BPJSVClaimURL, "https://") {
+		return Config{}, fmt.Errorf("BPJS_VCLAIM_URL must be https in production")
 	}
 
 	cfg.StorageDriver = get("STORAGE_DRIVER", "local")
@@ -192,4 +204,14 @@ func duration(key, fallback string) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid %s: must be a positive duration like 15m or 720h", key)
 	}
 	return d, nil
+}
+
+func countSet(vs ...string) int {
+	n := 0
+	for _, v := range vs {
+		if v != "" {
+			n++
+		}
+	}
+	return n
 }

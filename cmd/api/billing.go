@@ -11,11 +11,13 @@ import (
 	doctorsdomain "github.com/sangmul/medikmu-backend/internal/doctors/domain"
 	doctorsservice "github.com/sangmul/medikmu-backend/internal/doctors/service"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
+	familydomain "github.com/sangmul/medikmu-backend/internal/family/domain"
 	labsservice "github.com/sangmul/medikmu-backend/internal/labs/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	patientviewdomain "github.com/sangmul/medikmu-backend/internal/patientview/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/bpjs"
 	recordsdomain "github.com/sangmul/medikmu-backend/internal/records/domain"
 	recordsservice "github.com/sangmul/medikmu-backend/internal/records/service"
 	subscriptiondomain "github.com/sangmul/medikmu-backend/internal/subscription/domain"
@@ -192,4 +194,15 @@ func (v viewInvoices) Invoices(ctx context.Context, facilityID, patientID string
 		out = append(out, in)
 	}
 	return out, nil
+}
+
+// bpjsChecker adapts the platform VClaim client to the family module's port: a number BPJS does not know is an inactive card.
+type bpjsChecker struct{ c *bpjs.Client }
+
+func (b bpjsChecker) Check(ctx context.Context, number string) (familydomain.BPJSResult, error) {
+	r, err := b.c.Check(ctx, number)
+	if err != nil {
+		return familydomain.BPJSResult{}, err
+	}
+	return familydomain.BPJSResult{Active: r.Active, Text: r.Text}, nil
 }
