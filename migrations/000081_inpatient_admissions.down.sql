@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS round_addenda;
+DROP TABLE IF EXISTS admission_rounds;
+DROP TABLE IF EXISTS admission_orders;
+DROP TRIGGER IF EXISTS admission_events_no_change ON admission_events;
+DROP TABLE IF EXISTS admission_events;
+DROP FUNCTION IF EXISTS admission_events_append_only();
+DROP TABLE IF EXISTS admission_vitals;
+DROP TABLE IF EXISTS admission_moves;
+DROP TABLE IF EXISTS admissions;
+DROP TABLE IF EXISTS admission_counters;

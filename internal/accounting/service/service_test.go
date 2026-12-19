@@ -22,6 +22,8 @@ type fakeStore struct {
 	claimed  map[string]bool
 	n        int
 	facility string
+	months   map[string]*domain.MonthClose
+	posted   map[string]bool
 }
 
 func newFake(fac string) *fakeStore {
@@ -153,6 +155,75 @@ func (f *fakeStore) ClaimsPaidBetween(_ context.Context, _ string, from, to time
 		}
 	}
 	return out, nil
+}
+
+func monthOf(t time.Time) string { return t.In(time.FixedZone("WIB", 7*3600)).Format("2006-01") }
+
+func (f *fakeStore) Locked(_ context.Context, _ string, at time.Time) (bool, error) {
+	m, ok := f.months[monthOf(at)]
+	return ok && m.LockedAt != nil, nil
+}
+func (f *fakeStore) month(m string) *domain.MonthClose {
+	if f.months == nil {
+		f.months = map[string]*domain.MonthClose{}
+	}
+	if f.months[m] == nil {
+		f.months[m] = &domain.MonthClose{Month: m, Confirmed: map[string]bool{}}
+	}
+	return f.months[m]
+}
+func (f *fakeStore) MonthClose(_ context.Context, _, m string) (domain.MonthClose, error) {
+	return *f.month(m), nil
+}
+func (f *fakeStore) SetConfirmation(_ context.Context, _, m, check string, on bool) (domain.MonthClose, error) {
+	c := f.month(m)
+	if c.LockedAt != nil {
+		return domain.MonthClose{}, domain.ErrMonthLocked
+	}
+	c.Confirmed[check], c.PreparedAt, c.PreparedByID = on, nil, ""
+	return *c, nil
+}
+func (f *fakeStore) Prepare(_ context.Context, _, m, by string, at time.Time) (domain.MonthClose, error) {
+	c := f.month(m)
+	if c.LockedAt != nil {
+		return domain.MonthClose{}, domain.ErrMonthLocked
+	}
+	c.PreparedByID, c.PreparedAt = by, &at
+	return *c, nil
+}
+func (f *fakeStore) Lock(_ context.Context, _, m, by string, at time.Time, check func(domain.MonthClose) error) (domain.MonthClose, error) {
+	c := f.month(m)
+	if c.LockedAt != nil {
+		return domain.MonthClose{}, domain.ErrMonthLocked
+	}
+	if err := check(*c); err != nil {
+		return domain.MonthClose{}, err
+	}
+	c.LockedByID, c.LockedAt = by, &at
+	return *c, nil
+}
+func (f *fakeStore) PostStock(_ context.Context, _, _ string, ids []string, e domain.Entry) (domain.Entry, error) {
+	for _, id := range ids {
+		if f.posted[id] {
+			return domain.Entry{}, domain.ErrAlreadyPosted
+		}
+	}
+	if f.posted == nil {
+		f.posted = map[string]bool{}
+	}
+	for _, id := range ids {
+		f.posted[id] = true
+	}
+	f.n++
+	e.ID = fmt.Sprintf("manual:%d", f.n)
+	f.entries = append(f.entries, e)
+	return e, nil
+}
+func (f *fakeStore) PostedStock(context.Context, string, []string) (map[string]bool, error) {
+	if f.posted == nil {
+		return map[string]bool{}, nil
+	}
+	return f.posted, nil
 }
 
 type fakeBills struct {
