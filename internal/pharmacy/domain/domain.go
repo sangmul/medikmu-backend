@@ -86,4 +86,9 @@ type SupplierStore interface {
 type Store interface {
 	SettingsStore
 	SupplierStore
+	ProductStore
+	StockStore
+	ProcurementStore
+	ReceivingStore
+	ControlledStore
 }
