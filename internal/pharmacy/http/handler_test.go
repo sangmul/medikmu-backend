@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/service"
@@ -65,5 +66,28 @@ func TestCreateSupplierBody(t *testing.T) {
 	}
 	if rec := serve(t, stub{}, "DELETE", "/api/v1/pharmacy/suppliers/abc", ""); rec.Code != 204 {
 		t.Errorf("delete: %d", rec.Code)
+	}
+}
+
+func (s stub) ConfirmRepOrder(context.Context, authctx.Principal, string, string) (domain.PurchaseOrder, error) {
+	return domain.PurchaseOrder{}, s.err
+}
+
+func TestPinAndTransitionErrors(t *testing.T) {
+	rec := serve(t, stub{err: &domain.PinLockedError{RetryAfter: 14*time.Minute + 30*time.Second}}, "POST", "/api/v1/pharmacy/rep-orders/x/confirm", `{"pin":"1"}`)
+	if rec.Code != 429 || rec.Header().Get("Retry-After") != "870" || !strings.Contains(rec.Body.String(), `"pin_locked"`) {
+		t.Errorf("locked: %d %q %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+	rec = serve(t, stub{err: &domain.PinInvalidError{TriesLeft: 3}}, "POST", "/api/v1/pharmacy/rep-orders/x/confirm", `{"pin":"1"}`)
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), `"tries_left":3`) || strings.Contains(rec.Body.String(), `"pin":"1"`) {
+		t.Errorf("invalid: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(t, stub{err: &domain.InvalidTransitionError{From: "closed", To: "sent"}}, "POST", "/api/v1/pharmacy/rep-orders/x/confirm", `{"pin":"1"}`)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"from":"closed"`) || !strings.Contains(rec.Body.String(), `"invalid_status_transition"`) {
+		t.Errorf("transition: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = serve(t, stub{err: domain.ErrPinNotSet}, "POST", "/api/v1/pharmacy/rep-orders/x/confirm", `{"pin":"1"}`)
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), `"pin_not_set"`) {
+		t.Errorf("not set: %d %s", rec.Code, rec.Body.String())
 	}
 }

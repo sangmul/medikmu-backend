@@ -80,8 +80,8 @@ func (s *Postgres) SaveSettings(ctx context.Context, facilityID, userID, billing
 	return at, nil
 }
 
-// supplierCols: outstanding is the sum of unpaid supplier invoices (the invoices arrive with the goods-receipt issue; 0 until then).
-const supplierCols = `s.id::text, s.name, COALESCE(s.whatsapp, ''), COALESCE(s.contact, ''), s.credit_limit, s.verified, s.discount_pct::float8, s.discount_above, 0::bigint, s.created_at`
+// supplierCols: outstanding is the sum of unpaid supplier invoices.
+const supplierCols = `s.id::text, s.name, COALESCE(s.whatsapp, ''), COALESCE(s.contact, ''), s.credit_limit, s.verified, s.discount_pct::float8, s.discount_above, COALESCE((SELECT sum(i.amount) FROM supplier_invoices i WHERE i.facility_id = s.facility_id AND i.supplier_id = s.id AND i.status = 'unpaid'), 0)::bigint, s.created_at`
 
 func scanSupplier(r pgx.Row) (domain.Supplier, error) {
 	var v domain.Supplier

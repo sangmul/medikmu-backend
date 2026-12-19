@@ -29,9 +29,15 @@ var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 
 // Service holds the use cases.
 type Service struct {
-	store domain.Store
-	audit audit.Recorder
-	now   func() time.Time
+	store    domain.Store
+	audit    audit.Recorder
+	now      func() time.Time
+	zone     *time.Location
+	desk     domain.RxDesk
+	billing  domain.VisitBilling
+	identity domain.Identity
+	// onInvoicePaid is the hook accounting uses to post a supplier payment.
+	onInvoicePaid func(ctx context.Context, who authctx.Principal, inv domain.Invoice, method, reference string)
 }
 
 // Option customises a Service.
@@ -40,9 +46,18 @@ type Option func(*Service)
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 
+// WithInvoicePaid sets the hook called after a supplier invoice is paid (accounting posts the payment there).
+func WithInvoicePaid(fn func(ctx context.Context, who authctx.Principal, inv domain.Invoice, method, reference string)) Option {
+	return func(s *Service) { s.onInvoicePaid = fn }
+}
+
 // New builds a Service.
 func New(store domain.Store, rec audit.Recorder, opts ...Option) *Service {
-	s := &Service{store: store, audit: rec, now: time.Now}
+	zone, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		zone = time.FixedZone("WIB", 7*3600)
+	}
+	s := &Service{store: store, audit: rec, now: time.Now, zone: zone}
 	for _, o := range opts {
 		o(s)
 	}
@@ -116,3 +131,6 @@ func (s *Service) RequirePharmacist(ctx context.Context, who authctx.Principal) 
 	}
 	return nil
 }
+
+// today is the facility's calendar date (Asia/Jakarta), what "expired" is measured against.
+func (s *Service) today() string { return s.now().In(s.zone).Format("2006-01-02") }

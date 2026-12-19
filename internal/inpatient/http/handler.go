@@ -12,6 +12,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/inpatient/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
+	"github.com/sangmul/medikmu-backend/internal/platform/idempotency"
 )
 
 // Inpatient is the subset of the service the HTTP layer needs.
@@ -25,15 +26,26 @@ type Inpatient interface {
 	SetOutOfService(ctx context.Context, a authctx.Principal, id string, out bool, reason string) (service.BedView, error)
 }
 
+type ctx = context.Context
+
+// Option customises a Handler.
+type Option func(*Handler)
+
 // Handler serves the endpoints.
 type Handler struct {
 	svc    Inpatient
 	verify httpx.TokenVerifier
+	adm    Admissions
+	idem   idempotency.Store
 }
 
 // New returns a Handler.
-func New(svc Inpatient, verify httpx.TokenVerifier) *Handler {
-	return &Handler{svc: svc, verify: verify}
+func New(svc Inpatient, verify httpx.TokenVerifier, opts ...Option) *Handler {
+	h := &Handler{svc: svc, verify: verify}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
 }
 
 // Mount registers the routes.
@@ -46,6 +58,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/inpatient/bed-board/summary", auth(http.HandlerFunc(h.summary)))
 	mux.Handle("POST /api/v1/inpatient/beds/{id}/cleaned", auth(http.HandlerFunc(h.cleaned)))
 	mux.Handle("PUT /api/v1/inpatient/beds/{id}/out-of-service", auth(http.HandlerFunc(h.outOfService)))
+	h.mountAdmissions(mux, auth)
 }
 
 func noStore(w http.ResponseWriter) { w.Header().Set("Cache-Control", "no-store") }
@@ -183,11 +196,21 @@ func (h *Handler) outOfService(w http.ResponseWriter, r *http.Request) {
 func writeError(w http.ResponseWriter, err error) {
 	var ve *domain.ValidationError
 	var biu *domain.BedsInUseError
+	var occ *domain.BedOccupiedError
+	var inc *domain.RoundIncompleteError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
 	case errors.As(err, &biu):
 		httpx.ErrorDetails(w, http.StatusConflict, "beds_in_use", "Tempat tidur masih dipakai, jumlah tidak bisa dikurangi.", map[string]int{"min": biu.Min})
+	case errors.As(err, &occ):
+		httpx.ErrorDetails(w, http.StatusConflict, "bed_occupied", "Tempat tidur sedang dipakai pasien.", map[string]string{"admission": occ.Admission})
+	case errors.As(err, &inc):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "round_incomplete", "Lengkapi S, O, A dan P sebelum menandatangani.", map[string]string{"field": inc.Field})
+	case errors.Is(err, domain.ErrNoReadings):
+		httpx.Error(w, http.StatusUnprocessableEntity, "no_readings", "Isi minimal satu hasil pengukuran.")
+	case errors.Is(err, domain.ErrInvalidCursor):
+		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", map[string]string{"cursor": "tidak valid"})
 	case errors.Is(err, domain.ErrForbidden):
 		httpx.Error(w, http.StatusForbidden, "forbidden", "Anda tidak memiliki akses.")
 	case errors.Is(err, domain.ErrNotAvailable):
@@ -200,6 +223,38 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusConflict, "bed_occupied", "Tempat tidur sedang dipakai pasien.")
 	case errors.Is(err, domain.ErrBedNotOutOfSvc):
 		httpx.Error(w, http.StatusConflict, "bed_not_out_of_service", "Tempat tidur tidak sedang di luar layanan.")
+	case errors.Is(err, domain.ErrAdmissionNotFound):
+		httpx.Error(w, 404, "admission_not_found", "Rawat inap tidak ditemukan.")
+	case errors.Is(err, domain.ErrPatientNotFound):
+		httpx.Error(w, 404, "patient_not_found", "Pasien tidak ditemukan.")
+	case errors.Is(err, domain.ErrOrderNotFound):
+		httpx.Error(w, 404, "order_not_found", "Instruksi tidak ditemukan.")
+	case errors.Is(err, domain.ErrRoundNotFound):
+		httpx.Error(w, 404, "round_not_found", "Visite tidak ditemukan.")
+	case errors.Is(err, domain.ErrNotAdmitted):
+		httpx.Error(w, 409, "not_admitted", "Pasien tidak sedang dirawat.")
+	case errors.Is(err, domain.ErrNotEnabled):
+		httpx.Error(w, 409, "inpatient_not_enabled", "Rawat inap belum diaktifkan.")
+	case errors.Is(err, domain.ErrNoBeds):
+		httpx.Error(w, 409, "no_beds_configured", "Belum ada tempat tidur yang diatur.")
+	case errors.Is(err, domain.ErrNoDutyDoctor):
+		httpx.Error(w, 409, "no_duty_doctor", "Dokter jaga belum dikonfirmasi.")
+	case errors.Is(err, domain.ErrBedCleaning):
+		httpx.Error(w, 409, "bed_cleaning", "Tempat tidur sedang dibersihkan.")
+	case errors.Is(err, domain.ErrBedOutOfService):
+		httpx.Error(w, 409, "bed_out_of_service", "Tempat tidur sedang di luar layanan.")
+	case errors.Is(err, domain.ErrAllBedsInUse):
+		httpx.Error(w, 409, "all_beds_in_use", "Semua tempat tidur sedang dipakai.")
+	case errors.Is(err, domain.ErrAlreadyAdmitted):
+		httpx.Error(w, 409, "already_admitted", "Pasien sudah dirawat inap.")
+	case errors.Is(err, domain.ErrSameBed):
+		httpx.Error(w, 409, "same_bed", "Pasien sudah berada di tempat tidur itu.")
+	case errors.Is(err, domain.ErrOrderClosed):
+		httpx.Error(w, 409, "order_closed", "Instruksi sudah selesai atau dihentikan.")
+	case errors.Is(err, domain.ErrRoundSigned):
+		httpx.Error(w, 409, "round_signed", "Visite hari ini sudah ditandatangani. Tambahkan addendum.")
+	case errors.Is(err, domain.ErrRoundNotSigned):
+		httpx.Error(w, 409, "round_not_signed", "Addendum hanya untuk visite yang sudah ditandatangani.")
 	default:
 		slog.Error("inpatient request failed", "error", err)
 		httpx.Error(w, http.StatusInternalServerError, "internal", "Terjadi kesalahan pada server.")
