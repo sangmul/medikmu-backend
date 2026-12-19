@@ -75,7 +75,7 @@ func tsp(t *time.Time) any {
 	return ts(*t)
 }
 
-func messageBody(m domain.Message, viewer string) map[string]any {
+func MessageBody(m domain.Message, viewer string) map[string]any {
 	body := map[string]any{
 		"id": m.ID, "conversation_id": m.ConversationID, "type": m.Type, "text": m.Text,
 		"sender": map[string]any{"role": m.SenderRole, "name": m.SenderName}, "mine": m.SenderRole == viewer,
@@ -234,7 +234,7 @@ func (h *Handler) messages(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, len(page.Messages))
 	for i, m := range page.Messages {
-		items[i] = messageBody(m, page.Viewer)
+		items[i] = MessageBody(m, page.Viewer)
 	}
 	var next any
 	if page.Next != "" {
@@ -286,7 +286,7 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request) {
 	if isPatient(a) {
 		viewer = domain.SenderPatient
 	}
-	respond(w, status, messageBody(out.Message, viewer))
+	respond(w, status, MessageBody(out.Message, viewer))
 }
 
 func (h *Handler) read(w http.ResponseWriter, r *http.Request) {

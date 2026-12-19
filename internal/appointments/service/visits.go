@@ -214,6 +214,7 @@ func (s *Service) CheckIn(ctx context.Context, who authctx.Principal, id, patien
 	if err := s.record(ctx, who.FacilityID, who.UserID, who.Role, "visit.check_in", done, meta); err != nil {
 		return domain.Appointment{}, err
 	}
+	s.changed(done)
 	done.Date, done.Time = localDate(done.StartsAt, loc)
 	return done, nil
 }
@@ -258,6 +259,7 @@ func (s *Service) Call(ctx context.Context, who authctx.Principal, id string) (C
 	if err := s.record(ctx, who.FacilityID, who.UserID, who.Role, "visit.call", done, meta); err != nil {
 		return CallResult{}, err
 	}
+	s.changed(done)
 	done.Date, done.Time = localDate(done.StartsAt, loc)
 	return CallResult{Appointment: done, Announcement: announce(settings, done, patientName(done))}, nil
 }
@@ -349,6 +351,7 @@ func (s *Service) move(ctx context.Context, who authctx.Principal, a domain.Appo
 	if err := s.record(ctx, who.FacilityID, who.UserID, who.Role, action, done, meta); err != nil {
 		return domain.Appointment{}, err
 	}
+	s.changed(done)
 	done.Date, done.Time = localDate(done.StartsAt, loc)
 	return done, nil
 }

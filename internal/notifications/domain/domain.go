@@ -187,3 +187,9 @@ type Store interface {
 	// RecipientEmail returns the user's e-mail ("" when unknown).
 	RecipientEmail(ctx context.Context, userID string) (string, error)
 }
+
+// Events lets the realtime gateway (#37) tell an online user that a notification arrived. It carries the id, the kind and the
+// generic title only: never the data of the notification.
+type Events interface {
+	Created(userID, id, kind, title string)
+}

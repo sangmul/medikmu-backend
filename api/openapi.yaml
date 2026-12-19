@@ -26,6 +26,7 @@ tags:
   - name: maternal
   - name: kia-book
   - name: chat
+  - name: realtime
   - name: me
   - name: patients
   - name: facilities
@@ -8107,6 +8108,47 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /ws/tickets:
+    post:
+      tags: [realtime]
+      operationId: createWsTicket
+      summary: A single-use ticket to open the WebSocket
+      description: |
+        Any signed-in user. Returns a ticket valid for 30 seconds and usable once, and the `wss` URL to connect to, so browsers never put the access token in a URL. Native clients may instead send `Authorization: Bearer` on the upgrade. 429 `rate_limited`. `Cache-Control: no-store`.
+        The socket, its frames, close codes and reconnect rules are described in `docs/realtime.md`.
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { type: string, example: wst_9f2c1b0d7a4e5c6b8a3d }
+                  url: { type: string, example: "wss://api.medikmu.example/api/v1/ws?ticket=wst_9f2c1b0d7a4e5c6b8a3d" }
+                  expires_in: { type: integer, example: 30 }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /ws:
+    get:
+      tags: [realtime]
+      operationId: connectWs
+      summary: WebSocket upgrade for realtime events
+      description: |
+        Upgrades to a WebSocket (101). Authenticate with `?ticket=` from `POST /ws/tickets` or with a Bearer token. A browser `Origin` must be one of the configured web origins (403 `origin_not_allowed`). 401 `unauthorized`; 429 `rate_limited` when the user already has 5 sockets open. A used, expired or unknown ticket upgrades and is then closed with code 4401.
+        Frames, events, limits and close codes: `docs/realtime.md`.
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - { name: ticket, in: query, schema: { type: string } }
+      responses:
+        "101": { description: Switching protocols }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /kia/share:
     get:
       tags: [kia-book]

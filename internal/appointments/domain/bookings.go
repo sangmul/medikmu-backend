@@ -157,3 +157,8 @@ type FamilyMember struct {
 type Family interface {
 	Member(ctx context.Context, userID, memberID string) (FamilyMember, error)
 }
+
+// BookingEvents tells the patient app (over the realtime gateway) that a booking changed. Ids and the patient status enum only.
+type BookingEvents interface {
+	BookingUpdated(userID, bookingID, status string)
+}

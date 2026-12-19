@@ -76,6 +76,8 @@ type clinicalStack struct {
 	// them (a stack built without them reads pharmacist_required as off and sends no notifications).
 	rxSettings *rxSettings
 	rxNotices  *rxNotices
+	// bookingEvents tells the patient app about booking changes (#37); main sets its hub (a stack without it publishes nothing).
+	bookingEvents *bookingEvents
 }
 
 // newClinicalStack builds the modules on pool and connects them. main and the wiring tests both use it, so a test
@@ -83,7 +85,8 @@ type clinicalStack struct {
 // unavailable (503 files_unavailable). appointmentOpts lets tests inject a clock.
 func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservice.Service, appointmentOpts ...appointmentsservice.Option) clinicalStack {
 	extras := &visitExtras{}
-	sch := newScheduling(pool, rec, nil, append([]appointmentsservice.Option{appointmentsservice.WithVisitExtras(extras)}, appointmentOpts...))
+	events := &bookingEvents{}
+	sch := newScheduling(pool, rec, nil, append([]appointmentsservice.Option{appointmentsservice.WithVisitExtras(extras), appointmentsservice.WithBookingEvents(events)}, appointmentOpts...))
 	linkStatus := &patientLinkStatus{}
 	patients := patientsservice.New(patientsstore.New(pool), rec, patientsservice.WithVisits(patientVisits{sch.appointments}), patientsservice.WithLinks(linkStatus))
 	links := linksservice.New(linksstore.New(pool), rec, linksservice.WithPatients(linkPatients{patients}), linksservice.WithAppointments(linkAppointments{sch.appointments}))
@@ -147,7 +150,7 @@ func newClinicalStack(pool *pgxpool.Pool, rec audit.Recorder, files *filesservic
 	immunization := immservice.New(immstore.New(pool), immunizationPatients{patients}, rec, immservice.WithMembers(immunizationMembers{links, familySvc}))
 	maternal := matservice.New(matstore.New(pool), maternalPatients{patients}, rec, matservice.WithMembers(maternalMembers{links, familySvc}))
 	kia := kiaservice.New(kiastore.New(pool), kiaMembers{links, familySvc}, kiaPregnancies{maternal}, kiaGrants{privacy}, kiaBook{maternal, immunization, growth}, rec)
-	return clinicalStack{kia: kia, maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices}
+	return clinicalStack{kia: kia, maternal: maternal, immunization: immunization, growth: growth, view: view, scheduling: sch, patients: patients, links: links, privacy: privacy, records: records, labs: labs, rx: prescriptions, rxSigner: signer, rxSettings: settings, rxNotices: notices, bookingEvents: events}
 }
 
 // recordsVisits adapts the appointments service to the records module's Visits port.
