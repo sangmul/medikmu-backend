@@ -54,10 +54,14 @@ type Service struct {
 	now      func() time.Time
 	backoff  []time.Duration
 	jobs     chan domain.Notification
+	events   domain.Events
 }
 
 // Option customises a Service.
 type Option func(*Service)
+
+// WithEvents tells online users about new notifications over the realtime gateway.
+func WithEvents(e domain.Events) Option { return func(s *Service) { s.events = e } }
 
 // WithPush sets the push sender (default: no-op).
 func WithPush(p push.Sender) Option { return func(s *Service) { s.push = p } }
@@ -122,6 +126,13 @@ func (s *Service) Notify(ctx context.Context, e domain.Event) error {
 		DedupeKey: e.DedupeKey, FamilyMemberID: e.FamilyMemberID, TargetType: e.TargetType, TargetID: e.TargetID})
 	if err != nil {
 		return err
+	}
+	if s.events != nil {
+		title := patientTitles[n.Kind]
+		if n.FacilityID != "" {
+			title = staffTitles[n.Kind]
+		}
+		s.events.Created(n.UserID, n.ID, n.Kind, title)
 	}
 	select {
 	case s.jobs <- n:

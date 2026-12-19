@@ -359,3 +359,32 @@ func (s *Postgres) MessageConversation(ctx context.Context, messageID string) (s
 	}
 	return id, nil
 }
+
+// Counterparts lists the users on the other side of the filter's conversations: a patient's doctors, a doctor's (or a facility's) parents.
+func (s *Postgres) Counterparts(ctx context.Context, f domain.ListFilter) ([]string, error) {
+	var rows pgx.Rows
+	var err error
+	switch {
+	case f.PatientUserID != "":
+		rows, err = s.pool.Query(ctx, `SELECT DISTINCT doctor_user_id::text FROM conversations WHERE patient_user_id = $1::uuid`, f.PatientUserID)
+	case f.FacilityID != "" && f.DoctorUserID != "":
+		rows, err = s.pool.Query(ctx, `SELECT DISTINCT patient_user_id::text FROM conversations WHERE facility_id = $1::uuid AND doctor_user_id = $2::uuid`, f.FacilityID, f.DoctorUserID)
+	case f.FacilityID != "":
+		rows, err = s.pool.Query(ctx, `SELECT DISTINCT patient_user_id::text FROM conversations WHERE facility_id = $1::uuid`, f.FacilityID)
+	default:
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("counterparts: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan counterpart: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

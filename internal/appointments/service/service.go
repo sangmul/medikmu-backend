@@ -44,6 +44,8 @@ type Service struct {
 	dir    domain.Directory
 	family domain.Family
 	now    func() time.Time
+	// events is nil: no realtime updates.
+	events domain.BookingEvents
 }
 
 // Option customises a Service.
@@ -57,6 +59,9 @@ func WithDirectory(d domain.Directory) Option { return func(s *Service) { s.dir 
 
 // WithFamily connects the family module (the family member must belong to the booking account).
 func WithFamily(f domain.Family) Option { return func(s *Service) { s.family = f } }
+
+// WithBookingEvents tells the booking account's app when a booking changes (#37).
+func WithBookingEvents(e domain.BookingEvents) Option { return func(s *Service) { s.events = e } }
 
 // WithClock overrides the clock (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -743,8 +748,12 @@ func (s *Service) CancelAppointment(ctx context.Context, in CancelInput) error {
 	if err != nil {
 		return err
 	}
-	return s.record(ctx, in.FacilityID, in.ActorID, in.ActorRole, "appointment.cancel", done,
-		map[string]any{"from_status": a.Status, "doctor_id": a.Doctor.ID})
+	if err := s.record(ctx, in.FacilityID, in.ActorID, in.ActorRole, "appointment.cancel", done,
+		map[string]any{"from_status": a.Status, "doctor_id": a.Doctor.ID}); err != nil {
+		return err
+	}
+	s.changed(done)
+	return nil
 }
 
 // --- ports for other modules (the adapters live in cmd/api/main.go) ---
@@ -824,4 +833,11 @@ func (s *Service) record(ctx context.Context, facilityID, actorID, role, action 
 		return fmt.Errorf("audit %s: %w", action, err)
 	}
 	return nil
+}
+
+// changed tells the account that booked the appointment (patient app) about its new status.
+func (s *Service) changed(a domain.Appointment) {
+	if s.events != nil && a.BookedByUserID != "" {
+		s.events.BookingUpdated(a.BookedByUserID, a.ID, domain.BookingStatus(a.Status))
+	}
 }

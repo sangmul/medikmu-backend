@@ -36,6 +36,7 @@ type Service struct {
 	files    domain.Files
 	labs     domain.Labs
 	notifier domain.Notifier
+	events   domain.Events
 	audit    audit.Recorder
 	now      func() time.Time
 }
@@ -51,6 +52,9 @@ func WithLabs(l domain.Labs) Option { return func(s *Service) { s.labs = l } }
 
 // WithNotifier tells the other side about a new message (ids only).
 func WithNotifier(n domain.Notifier) Option { return func(s *Service) { s.notifier = n } }
+
+// WithEvents delivers realtime events to the participants (#37).
+func WithEvents(e domain.Events) Option { return func(s *Service) { s.events = e } }
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -434,6 +438,7 @@ func (s *Service) Send(ctx context.Context, a authctx.Principal, id string, in S
 		}
 	}
 	s.notify(ctx, a, c)
+	s.publishNew(ctx, a, c, out)
 	return Sent{Message: out, Created: true}, nil
 }
 
@@ -513,6 +518,15 @@ func (s *Service) MarkRead(ctx context.Context, a authctx.Principal, id, upTo st
 	if err != nil {
 		return ReadResult{}, err
 	}
+	if n > 0 && s.events != nil {
+		upToID := ""
+		if uuidRe.MatchString(upTo) {
+			upToID = upTo
+		} else if c.LastMessage != nil {
+			upToID = c.LastMessage.ID
+		}
+		s.events.MessageRead(s.otherUser(a, c), c.ID, a.UserID, upToID, s.now().UTC())
+	}
 	return ReadResult{Read: n, Unread: left}, nil
 }
 
@@ -554,4 +568,56 @@ func Preview(m domain.Message) string {
 		return string(r[:domain.PreviewRunes]) + "…"
 	}
 	return string(r)
+}
+
+// otherUser is the participant on the other side of the caller.
+func (s *Service) otherUser(a authctx.Principal, c domain.Conversation) string {
+	if isPatient(a) {
+		return c.DoctorUserID
+	}
+	return c.PatientUserID
+}
+
+// publishNew tells both sides of a conversation (the sender's other devices too) about a message.
+func (s *Service) publishNew(ctx context.Context, a authctx.Principal, c domain.Conversation, m domain.Message) {
+	if s.events == nil {
+		return
+	}
+	other := side(a)
+	rcv := domain.SenderDoctor
+	if other == domain.SenderDoctor {
+		rcv = domain.SenderPatient
+	}
+	if n, err := s.store.Unread(ctx, c.ID, rcv); err == nil {
+		s.events.MessageNew(s.otherUser(a, c), m, rcv, n)
+	}
+	if n, err := s.store.Unread(ctx, c.ID, other); err == nil {
+		s.events.MessageNew(a.UserID, m, other, n)
+	}
+}
+
+// Counterpart is the other participant of a conversation the caller takes part in (typing, read frames).
+func (s *Service) Counterpart(ctx context.Context, a authctx.Principal, id string) (string, error) {
+	c, err := s.access(ctx, a, id)
+	if err != nil {
+		return "", err
+	}
+	return s.otherUser(a, c), nil
+}
+
+// Counterparts are the users the caller shares a conversation with (presence).
+func (s *Service) Counterparts(ctx context.Context, a authctx.Principal) ([]string, error) {
+	if !isPatient(a) && !isChatStaff(a) {
+		return nil, nil
+	}
+	f := domain.ListFilter{}
+	if isPatient(a) {
+		f.PatientUserID = a.UserID
+	} else {
+		f.FacilityID = a.FacilityID
+		if a.Role == domain.RoleDoctor {
+			f.DoctorUserID = a.UserID
+		}
+	}
+	return s.store.Counterparts(ctx, f)
 }

@@ -437,6 +437,7 @@ func (s *Service) CheckInBooking(ctx context.Context, who authctx.Principal, id,
 	if err := s.record(ctx, a.FacilityID, who.UserID, "patient", "visit.check_in", done, map[string]any{"doctor_id": done.Doctor.ID, "method": method, "patient_linked": false}); err != nil {
 		return BookingView{}, err
 	}
+	s.changed(done)
 	return s.bookingView(ctx, done, nil, true)
 }
 

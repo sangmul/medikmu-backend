@@ -147,6 +147,8 @@ type Store interface {
 	// MarkRead sets read_at on the other side's unread messages up to uptoSeq (0 = all) and returns how many.
 	MarkRead(ctx context.Context, conversationID, viewer string, uptoSeq int64, at time.Time) (int, error)
 	Unread(ctx context.Context, conversationID, viewer string) (int, error)
+	// Counterparts lists the users the filter's side shares a conversation with (presence).
+	Counterparts(ctx context.Context, f ListFilter) ([]string, error)
 	// MessageConversation returns the conversation id of a message, for file access.
 	MessageConversation(ctx context.Context, messageID string) (string, error)
 }
@@ -207,4 +209,13 @@ type Notice struct {
 // Notifier tells the other side about a new message. It never carries message text.
 type Notifier interface {
 	NewMessage(ctx context.Context, n Notice) error
+}
+
+// Events delivers realtime events (#37) to participants. The chat service has decided who the participants are; the other side
+// is a gateway that only delivers. Nothing here is required: without it REST still works.
+type Events interface {
+	// MessageNew tells a participant about a stored message; viewer is that participant's side and unread their unread count.
+	MessageNew(toUserID string, m Message, viewer string, unread int)
+	// MessageRead tells the sender that the other side read messages up to a message.
+	MessageRead(toUserID, conversationID, readerUserID, upToMessageID string, at time.Time)
 }

@@ -71,6 +71,8 @@ import (
 	printinghttp "github.com/sangmul/medikmu-backend/internal/printing/http"
 	printingservice "github.com/sangmul/medikmu-backend/internal/printing/service"
 	privacyhttp "github.com/sangmul/medikmu-backend/internal/privacy/http"
+	realtimehttp "github.com/sangmul/medikmu-backend/internal/realtime/http"
+	realtimeservice "github.com/sangmul/medikmu-backend/internal/realtime/service"
 	recordshttp "github.com/sangmul/medikmu-backend/internal/records/http"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
@@ -128,8 +130,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Realtime gateway (#37): one in-process hub; chat, bookings and notifications publish to it through small ports.
+	hub := realtimeservice.NewHub()
+	defer hub.Shutdown()
 	notifSvc := notificationsservice.New(notificationsstore.New(pool), notificationsservice.WithPush(pusher), notificationsservice.WithMailer(mail),
-		notificationsservice.WithFamily(familyMembers{familySvc}), notificationsservice.WithResolver(familyMembers{familySvc}))
+		notificationsservice.WithEvents(notificationEvents{hub}), notificationsservice.WithFamily(familyMembers{familySvc}), notificationsservice.WithResolver(familyMembers{familySvc}))
 	go notifSvc.Run(ctx, 2)
 	totpKey, err := totpEncKey(cfg)
 	if err != nil {
@@ -164,7 +169,8 @@ func run() error {
 	sched, patientsSvc, recordsSvc, labsSvc := stack.scheduling, stack.patients, stack.records, stack.labs
 	stack.rxSigner.auth = authSvc               // the signing PIN and signing tokens of the doctor
 	stack.rxSettings.facilities = facilitiesSvc // pharmacist_required of the pharmacy
-	stack.rxNotices.svc = notifSvc              // a prescription the pharmacy returned tells its doctor
+	stack.bookingEvents.hub = hub
+	stack.rxNotices.svc = notifSvc // a prescription the pharmacy returned tells its doctor
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
@@ -203,10 +209,12 @@ func run() error {
 	sched.bookingFamily.svc = familySvc
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
-		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}))
+		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))
 	filesSvc.RegisterAuthorizer(chatMessageAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
 		return chatSvc.CanReadFile(ctx, who, f.AttachedToID)
 	})
+	mounts = append(mounts, realtimehttp.New(hub, realtimeservice.NewTickets(nil, 0), realtimeChat{chatSvc}, authSvc.VerifyAccessToken,
+		realtimehttp.WithOrigins(cfg.CORSAllowedOrigins), realtimehttp.WithPublicBaseURL(cfg.PublicBaseURL), realtimehttp.WithTicketLimiter(httpx.NewLimiter(10, 5))).Mount)
 	mounts = append(mounts, chathttp.New(chatSvc, authSvc.VerifyAccessToken, chathttp.WithSendLimiter(httpx.NewLimiter(30, 10))).Mount)
 	mounts = append(mounts, appointmentshttp.NewBookings(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithBookingIdempotency(idemStore)).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)
