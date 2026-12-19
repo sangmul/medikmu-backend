@@ -21,6 +21,7 @@ tags:
       Pharmacy (Phase 5). Money is integer rupiah. Enums are snake_case. "Who did it" comes from the token. Human numbers come from per-facility
       counters in the writing transaction. Stock never goes negative and every stock change writes an append-only movement. A foreign id is 404.
   - name: auth
+  - name: emergency
   - name: radiology
   - name: inpatient
   - name: bookings
@@ -11839,6 +11840,307 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases:
+    get:
+      tags: [emergency]
+      operationId: listErCases
+      summary: Emergency cases
+      description: >-
+        Doctor, nurse, admin, staff (staff see no complaint). `status` is a comma list, default the active ones (`waiting,in_treatment,observation`); `status=waiting` is in queue order. `over_target` means waiting longer than the triage target. 422 `validation_failed` for a bad filter. Audited as `emergency.list`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: triage, in: query, schema: { type: integer, minimum: 1, maximum: 5 } }
+        - { name: q, in: query, schema: { type: string } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/ErCaseRow" } }, next_cursor: { type: string, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [emergency]
+      operationId: registerErArrival
+      summary: Register an arrival
+      description: >-
+        Nurse, doctor, admin, staff. `number` is `ER-<yy>-<seq>` per facility and year. An unidentified patient has no `patient_id` (use Unknown male or Unknown female as the name). 422 `name_required`, `complaint_required`, `validation_failed`, `triage_too_low` (the chosen level is more than one level below the hint from the reading; `details` has `hint_level` and `why`); 404 `patient_not_found`. Audited as `emergency.arrival`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [arrival, complaint, triage], properties: { patient_id: { type: string, format: uuid, nullable: true }, name: { type: string, nullable: true }, age: { type: string, nullable: true }, sex: { type: string, enum: [F, M, unknown] }, arrival: { type: string, enum: [walk_in, ambulance, referred_by_another_facility, brought_by_police] }, complaint: { type: string }, triage: { type: integer, minimum: 1, maximum: 5 }, reading: { $ref: "#/components/schemas/ErReadingInput" } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/queue:
+    get:
+      tags: [emergency]
+      operationId: getErQueue
+      summary: The waiting queue
+      description: >-
+        Doctor, nurse, admin. Waiting cases, most urgent first and within a level the longest waiting.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/ErCaseRow" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /emergency/beds:
+    get:
+      tags: [emergency]
+      operationId: listErBeds
+      summary: Observation beds
+      description: >-
+        Doctor, nurse, admin. A facility starts with OBS-1 to OBS-4.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { type: object, properties: { name: { type: string }, case_id: { type: string, format: uuid, nullable: true } } } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [emergency]
+      operationId: getErCase
+      summary: A case with its readings and notes
+      description: >-
+        Doctor, nurse, admin. Audited as `emergency.read`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/patient:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [emergency]
+      operationId: linkErPatient
+      summary: Identify the patient
+      description: >-
+        Nurse, doctor, admin, staff. Name, age and sex come from the patient record and the old name stays in a note. 404 `patient_not_found`; 409 `case_already_linked`. Audited as `emergency.identify`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [patient_id], properties: { patient_id: { type: string, format: uuid } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/start-treatment:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: startErTreatment
+      summary: Take the patient in
+      description: >-
+        Doctor, nurse. Only from `waiting` (409 `invalid_status_transition`). `urgent_ahead` lists still-waiting cases of a more urgent level; it warns and never blocks. Audited as `emergency.start`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/readings:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: addErReading
+      summary: Record a set of readings
+      description: >-
+        Nurse, doctor. 409 `case_closed`; 422 `no_readings`, `blood_pressure_incomplete`, `validation_failed`. `triage_hint` is set when the readings call for a more urgent level than the case has; it never changes the case. Audited as `emergency.reading`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ErReadingInput" }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { type: object, properties: { reading: { $ref: "#/components/schemas/ErReading" }, triage_hint: { $ref: "#/components/schemas/TriageHint" } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/notes:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: addErNote
+      summary: Add a note
+      description: >-
+        Nurse, doctor. Allowed after closing too (late documentation). 422 `validation_failed` under 2 characters. Audited as `emergency.note`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { type: object, properties: { at: { type: string, format: date-time }, by: { type: string }, text: { type: string } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/triage:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: changeErTriage
+      summary: Change the triage level
+      description: >-
+        Nurse, doctor. 409 `same_level`, `case_closed`; 422 `validation_failed` (reason of 3 characters). Audited as `emergency.triage`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [level, reason], properties: { level: { type: integer, minimum: 1, maximum: 5 }, reason: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/observation:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: startErObservation
+      summary: Move to an observation bed
+      description: >-
+        Doctor, nurse. Only from `in_treatment`. 404 `bed_not_found`; 409 `bed_occupied`, `invalid_status_transition`; 422 `validation_failed` (`review_in_minutes` 10 to 480). Audited as `emergency.observation`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [bed, review_in_minutes], properties: { bed: { type: string }, review_in_minutes: { type: integer, minimum: 10, maximum: 480 } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/review:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [emergency]
+      operationId: scheduleErReview
+      summary: Schedule the next review
+      description: >-
+        Doctor, nurse. Only `observation` (409 `invalid_status_transition`); `in_minutes` 10 to 480. Audited as `emergency.review`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [in_minutes], properties: { in_minutes: { type: integer, minimum: 10, maximum: 480 } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/close:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: closeErCase
+      summary: Discharge or refer
+      description: >-
+        Doctor only. 409 `case_closed`, `not_seen_yet`, `readings_worrying` (a discharge while the last readings still call for a more urgent level; `details.why`); 422 `text_required`, `destination_required` and `transport_required` (referral), `no_readings` (discharge needs a set of readings). Frees the observation bed. Audited as `emergency.close`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [kind, text], properties: { kind: { type: string, enum: [discharged, referred] }, text: { type: string }, destination: { type: string, nullable: true }, transport: { type: string, nullable: true } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErCase" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/summary:
+    get:
+      tags: [emergency]
+      operationId: getErSummary
+      summary: The day's summary
+      description: >-
+        Doctor, nurse, admin. `arrived`, `by_level` and `avg_wait_minutes` are for cases that arrived on `date` (default today, Asia/Jakarta); `waiting`, `in_treatment` and `observing` are the current counts. `closed` counts cases of that day that are discharged or referred and `referred` those referred.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErSummary" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/register.csv:
+    get:
+      tags: [emergency]
+      operationId: exportErRegister
+      summary: The emergency register as CSV
+      description: >-
+        Doctor, admin. Arrival dates `from` to `to`, at most 366 days. Medical-data export, audited as `emergency.export.register`. Cells that start with a formula character are prefixed with an apostrophe.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /inpatient/beds:
     get:
       tags: [inpatient]
@@ -14018,6 +14320,91 @@ components:
         started_at: { type: string, format: date-time, nullable: true }
         done_at: { type: string, format: date-time, nullable: true }
         note: { type: string, nullable: true }
+    ErReadingInput:
+      type: object
+      properties:
+        temp: { type: number, nullable: true }
+        hr: { type: integer, nullable: true }
+        rr: { type: integer, nullable: true }
+        spo2: { type: integer, nullable: true, minimum: 30, maximum: 100 }
+        bp_sys: { type: integer, nullable: true }
+        bp_dia: { type: integer, nullable: true }
+        gcs: { type: integer, nullable: true, minimum: 3, maximum: 15 }
+        note: { type: string, nullable: true }
+    ErReading:
+      type: object
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string }
+        temp: { type: number, nullable: true }
+        hr: { type: integer, nullable: true }
+        rr: { type: integer, nullable: true }
+        spo2: { type: integer, nullable: true, minimum: 30, maximum: 100 }
+        bp_sys: { type: integer, nullable: true }
+        bp_dia: { type: integer, nullable: true }
+        gcs: { type: integer, nullable: true, minimum: 3, maximum: 15 }
+        note: { type: string, nullable: true }
+    TriageHint:
+      type: object
+      nullable: true
+      properties:
+        level: { type: integer }
+        why: { type: string }
+    ErCaseRow:
+      type: object
+      required: [id, number, name, age, triage, status, arrived_at, waited_minutes, over_target]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        name: { type: string }
+        age: { type: string }
+        triage: { type: integer }
+        triage_label: { type: string }
+        status: { type: string, enum: [waiting, in_treatment, observation, discharged, referred] }
+        arrived_at: { type: string, format: date-time }
+        waited_minutes: { type: integer }
+        over_target: { type: boolean }
+        complaint: { type: string, nullable: true }
+    ErCase:
+      type: object
+      required: [id, number, name, age, sex, arrived_at, arrival, triage, triage_label, status, waited_minutes, over_target, readings, notes]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        patient_id: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        age: { type: string }
+        sex: { type: string, enum: [F, M, unknown] }
+        arrived_at: { type: string, format: date-time }
+        arrival: { type: string }
+        complaint: { type: string }
+        triage: { type: integer }
+        triage_label: { type: string }
+        status: { type: string, enum: [waiting, in_treatment, observation, discharged, referred] }
+        seen_at: { type: string, format: date-time, nullable: true }
+        waited_minutes: { type: integer }
+        over_target: { type: boolean }
+        readings: { type: array, items: { $ref: "#/components/schemas/ErReading" } }
+        notes: { type: array, items: { type: object, properties: { at: { type: string, format: date-time }, by: { type: string }, text: { type: string } } } }
+        bed: { type: string, nullable: true }
+        obs_started_at: { type: string, format: date-time, nullable: true }
+        review_at: { type: string, format: date-time, nullable: true }
+        review_overdue: { type: boolean }
+        closed_at: { type: string, format: date-time, nullable: true }
+        outcome: { type: object, nullable: true, properties: { kind: { type: string }, text: { type: string }, destination: { type: string, nullable: true }, transport: { type: string, nullable: true } } }
+        attended_by: { type: string, nullable: true }
+        urgent_ahead: { type: array, items: { type: object, properties: { id: { type: string, format: uuid }, number: { type: string }, triage: { type: integer } } } }
+    ErSummary:
+      type: object
+      properties:
+        arrived: { type: integer }
+        waiting: { type: integer }
+        in_treatment: { type: integer }
+        observing: { type: integer }
+        closed: { type: integer }
+        referred: { type: integer }
+        avg_wait_minutes: { type: integer, nullable: true }
+        by_level: { type: object, additionalProperties: { type: integer } }
     Admission:
       type: object
       properties:
