@@ -20,6 +20,9 @@ type Service struct {
 	facilities domain.Facilities
 	occupants  domain.Occupants
 	audit      audit.Recorder
+	adm        domain.AdmissionStore
+	staff      domain.Staff
+	patients   domain.Patients
 	now        func() time.Time
 	loc        *time.Location
 }
