@@ -9572,6 +9572,145 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /accounting/pay-rules:
+    get:
+      tags: [accounting]
+      operationId: getPayRules
+      summary: The doctor pay rules
+      description: |
+        Roles `admin`, `finance`. One rule set per facility. Until the admin saves one, the defaults are `consult_share` 70, `procedure_share` 100, `tax_rate` 2.5 and
+        `payout_day` 5 (`updated_at` is null). Changes apply to months not yet set aside; set-aside payouts keep their amounts.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Rules, content: { application/json: { schema: { $ref: "#/components/schemas/PayRules" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [accounting]
+      operationId: updatePayRules
+      summary: Save the doctor pay rules
+      description: |
+        Role `admin`. `consult_share` and `procedure_share` are percentages 0 to 100, `tax_rate` 0 to 50 (at most 2 decimals), `payout_day` 1 to 28 (the day of the next month).
+        `bank` maps a doctor's user id to free text of at most 60 characters; a run of 9 or more digits is refused (write the bank and the last 4 digits, never a full account
+        number). Audited as `accounting.payrules.update` (the rates; never the bank text).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PayRulesInput" }
+      responses:
+        "200": { description: Rules, content: { application/json: { schema: { $ref: "#/components/schemas/PayRules" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/doctor-earnings:
+    get:
+      tags: [accounting]
+      operationId: getDoctorEarnings
+      summary: What the clinic owes a doctor for a month
+      description: |
+        Roles `admin`, `finance` (any doctor, or all doctors when `doctor_id` is absent) and `doctor` (only themselves: `doctor_id` is `me` or their own id, 403 `forbidden` otherwise).
+        Computed live from paid bills whose payment falls in the month (facility time zone) and whose doctor is this one; BPJS-covered lines are skipped; `consultation` lines pay
+        `consult_share` percent and `other` lines whose label matches `injection|inject|vaccin|immuni|procedure|suture|dressing|nebuli|infus` (case-insensitive) pay `procedure_share`,
+        each rounded half up to the rupiah; `tax` is round(earned x tax_rate / 100) and only an estimate held back. Once the month is set aside, `earned`, `tax` and `net` come from the
+        payout (frozen) and `payout` is filled. The label pattern is a stop-gap until a bill line carries an explicit procedure flag. Without `doctor_id` the answer is the
+        all-doctors summary `{month, data}`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: string, example: "2026-10" } }
+        - { name: doctor_id, in: query, schema: { type: string }, description: "A doctor's user id, or `me`" }
+      responses:
+        "200":
+          description: One doctor, or the summary
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: "#/components/schemas/DoctorEarnings" }
+                  - { $ref: "#/components/schemas/DoctorEarningsSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/doctor-earnings/statement:
+    get:
+      tags: [accounting]
+      operationId: getDoctorStatement
+      summary: A doctor's monthly statement as CSV
+      description: |
+        Roles `admin`, `finance`, `doctor` (own). `text/csv` with a byte-order mark: the doctor, the month, the shares, one row per visit (date, bill, patient, what, consultation
+        share, procedure share, share) and the totals `Earned`, `Tax held back (estimate)` (negative) and `To be paid`. Cells starting with `=`, `+`, `-` or `@` are prefixed with an
+        apostrophe. It names patients, so every export is audited as `accounting.statement.export`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, required: true, schema: { type: string } }
+        - { name: doctor_id, in: query, required: true, schema: { type: string } }
+        - { name: format, in: query, schema: { type: string, enum: [csv], default: csv } }
+      responses:
+        "200": { description: The statement, content: { text/csv: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/payouts:
+    get:
+      tags: [accounting]
+      operationId: listPayouts
+      summary: Doctor payouts
+      description: Roles `admin`, `finance` (all) and `doctor` (own only; another `doctor_id` is 403). Newest first.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: month, in: query, schema: { type: string } }
+        - { name: doctor_id, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [set_aside, paid] } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: Payouts, content: { application/json: { schema: { type: object, required: [data, next_cursor], properties: { data: { type: array, items: { $ref: "#/components/schemas/Payout" } }, next_cursor: { type: string, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [accounting]
+      operationId: createPayout
+      summary: Set a doctor's month aside
+      description: |
+        Role `admin`. The server recomputes the earnings; the client sends no amount. Only after the month has ended (409 `month_not_ended`), once per doctor and month
+        (409 `already_set_aside`), and not when nothing was earned (422 `nothing_earned`). Posts Dr 5400 Doctor fees, Cr 2200 Doctor fees payable for `earned`, dated now
+        (409 `month_locked` when that month is locked). Audited as `accounting.payout.accrue`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [doctor_id, month], properties: { doctor_id: { type: string, format: uuid }, month: { type: string } } }
+      responses:
+        "201": { description: Set aside, content: { application/json: { schema: { $ref: "#/components/schemas/Payout" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounting/payouts/{id}/pay:
+    post:
+      tags: [accounting]
+      operationId: payPayout
+      summary: Mark a payout paid
+      description: |
+        Role `admin`. Optional `paid_on` (a date, not in the future and not before the day it was set aside; default now). Posts Dr 2200 for `earned`, Cr 2300 for `tax` held back and Cr 1120
+        Bank for `net`. 409 `already_paid`, 409 `month_locked` (the payment date). Audited as `accounting.payout.pay`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { paid_on: { type: string, format: date } } } } } }
+      responses:
+        "200": { description: Paid, content: { application/json: { schema: { $ref: "#/components/schemas/Payout" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /dashboard/stats:
     get:
       tags: [dashboard]
@@ -13103,6 +13242,94 @@ components:
             difference: { type: integer, format: int64 }
             explained: { type: array, items: { type: object, required: [label, amount], properties: { label: { type: string }, amount: { type: integer, format: int64 } } } }
             unexplained: { type: integer, format: int64 }
+    PayRulesInput:
+      type: object
+      required: [consult_share, procedure_share, tax_rate, payout_day]
+      properties:
+        consult_share: { type: number, example: 70 }
+        procedure_share: { type: number, example: 100 }
+        tax_rate: { type: number, example: 2.5 }
+        payout_day: { type: integer, minimum: 1, maximum: 28 }
+        bank: { type: object, additionalProperties: { type: string, maxLength: 60 }, description: "Doctor user id to free text (bank and last 4 digits)" }
+    PayRules:
+      allOf:
+        - { $ref: "#/components/schemas/PayRulesInput" }
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at: { type: string, format: date-time, nullable: true }
+    EarningsVisit:
+      type: object
+      required: [bill_id, number, patient, date, what, consult, procedure, share]
+      properties:
+        bill_id: { type: string, format: uuid }
+        number: { type: string }
+        patient: { type: string }
+        date: { type: string, format: date }
+        what: { type: string }
+        consult: { type: integer, format: int64, description: "The doctor's consultation share" }
+        procedure: { type: integer, format: int64, description: "The doctor's procedure share" }
+        share: { type: integer, format: int64 }
+    DoctorEarnings:
+      type: object
+      required: [doctor_id, doctor_name, month, rules, visits, consult_count, consult_paid, consult_share, procedure_count, procedure_paid, procedure_share, earned, tax, net, payout, payout_date]
+      properties:
+        doctor_id: { type: string, format: uuid }
+        doctor_name: { type: string }
+        month: { type: string }
+        rules: { type: object, properties: { consult_share: { type: number }, procedure_share: { type: number }, tax_rate: { type: number }, payout_day: { type: integer } } }
+        visits: { type: array, items: { $ref: "#/components/schemas/EarningsVisit" } }
+        consult_count: { type: integer }
+        consult_paid: { type: integer, format: int64 }
+        consult_share: { type: integer, format: int64 }
+        procedure_count: { type: integer }
+        procedure_paid: { type: integer, format: int64 }
+        procedure_share: { type: integer, format: int64 }
+        earned: { type: integer, format: int64 }
+        tax: { type: integer, format: int64 }
+        net: { type: integer, format: int64 }
+        payout:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            accrued_at: { type: string, format: date-time }
+            accrued_by: { type: string }
+            paid_at: { type: string, format: date-time, nullable: true }
+            paid_by: { type: string, nullable: true }
+        payout_date: { type: string, format: date, description: "The agreed payout day in the next month" }
+    DoctorEarningsSummary:
+      type: object
+      required: [month, data]
+      properties:
+        month: { type: string }
+        data:
+          type: array
+          items:
+            type: object
+            required: [doctor_id, doctor_name, earned, tax, net, payout_status]
+            properties:
+              doctor_id: { type: string, format: uuid }
+              doctor_name: { type: string }
+              earned: { type: integer, format: int64 }
+              tax: { type: integer, format: int64 }
+              net: { type: integer, format: int64 }
+              payout_status: { type: string, enum: [none, set_aside, paid] }
+    Payout:
+      type: object
+      required: [id, doctor_id, doctor_name, month, earned, tax, net, accrued_at, accrued_by, paid_at, paid_by]
+      properties:
+        id: { type: string, format: uuid }
+        doctor_id: { type: string, format: uuid }
+        doctor_name: { type: string }
+        month: { type: string }
+        earned: { type: integer, format: int64 }
+        tax: { type: integer, format: int64 }
+        net: { type: integer, format: int64 }
+        accrued_at: { type: string, format: date-time }
+        accrued_by: { type: string }
+        paid_at: { type: string, format: date-time, nullable: true }
+        paid_by: { type: string, nullable: true }
     DoctorDashboard:
       allOf:
         - { $ref: "#/components/schemas/DashboardBase" }
