@@ -199,7 +199,7 @@ func (h *Handler) sipnap(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="sipnap-`+rep.Month+`.csv"`)
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(h.svc.CSV(rep))
+		_, _ = w.Write(h.svc.CSV(rep)) // #nosec G705 -- text/csv download, cells are formula-escaped, not HTML
 		return
 	}
 	rows := make([]map[string]any, len(rep.Rows))

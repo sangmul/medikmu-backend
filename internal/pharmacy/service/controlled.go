@@ -120,10 +120,10 @@ func (s *Service) CreateCount(ctx context.Context, who authctx.Principal, in Cou
 	if err := s.access(ctx, who, PH); err != nil {
 		return domain.Count{}, err
 	}
-	switch {
-	case in.WitnessID == "":
+	switch in.WitnessID {
+	case "":
 		return domain.Count{}, domain.ErrCountWitnessRequired
-	case in.WitnessID == who.UserID:
+	case who.UserID:
 		return domain.Count{}, domain.ErrWitnessSame
 	}
 	if err := s.checkWitness(ctx, who, in.WitnessID); err != nil {
