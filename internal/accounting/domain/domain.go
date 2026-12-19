@@ -20,6 +20,10 @@ var (
 	ErrItemAlreadyClaimed = errors.New("item already claimed")
 	ErrInvalidTransition  = errors.New("invalid transition")
 	ErrInvalidCursor      = errors.New("invalid cursor")
+	ErrNotPrepared        = errors.New("month not prepared")
+	ErrSamePerson         = errors.New("same person prepared and locks")
+	ErrAlreadyPosted      = errors.New("stock movement already posted")
+	ErrNoPharmacy         = errors.New("pharmacy not enabled")
 )
 
 // ValidationError lists invalid fields. Code overrides the API code (default invalid_request); Status is 0 for 422.
@@ -254,6 +258,20 @@ type Store interface {
 	Timezone(ctx context.Context, facilityID string) (string, error)
 	// ManualBetween returns stored entries (manual and reversals) with at in [from, to).
 	ManualBetween(ctx context.Context, facilityID string, from, to time.Time) ([]Entry, error)
+	// Locked reports whether the facility has locked the month that contains at.
+	Locked(ctx context.Context, facilityID string, at time.Time) (bool, error)
+	// MonthClose returns the month's close state (zero value with Month set when nothing was recorded yet).
+	MonthClose(ctx context.Context, facilityID, month string) (MonthClose, error)
+	// SetConfirmation ticks or unticks a manual check and clears the prepared state; ErrMonthLocked once locked.
+	SetConfirmation(ctx context.Context, facilityID, month, check string, on bool) (MonthClose, error)
+	// Prepare records the preparer; ErrMonthLocked once locked.
+	Prepare(ctx context.Context, facilityID, month, by string, at time.Time) (MonthClose, error)
+	// Lock locks the month if check approves the state read under the row lock; ErrMonthLocked when it already is.
+	Lock(ctx context.Context, facilityID, month, by string, at time.Time, check func(MonthClose) error) (MonthClose, error)
+	// PostStock stores e and marks the movements posted in one transaction; ErrAlreadyPosted when one was.
+	PostStock(ctx context.Context, facilityID, by string, movementIDs []string, e Entry) (Entry, error)
+	// PostedStock returns which of the movement ids are already posted.
+	PostedStock(ctx context.Context, facilityID string, ids []string) (map[string]bool, error)
 	// CreateEntry stores an entry (without id) and returns it with its id; ErrAlreadyReversed when e.Reverses is already reversed.
 	CreateEntry(ctx context.Context, facilityID, by string, e Entry) (Entry, error)
 	// ManualEntry returns one stored entry by its uuid part.
@@ -285,3 +303,64 @@ const (
 	RoleAdmin   = "admin"
 	RoleFinance = "finance"
 )
+
+// MonthClose is the close state of one month.
+type MonthClose struct {
+	Month                    string
+	Confirmed                map[string]bool
+	PreparedByID, PreparedBy string
+	PreparedAt               *time.Time
+	LockedByID, LockedBy     string
+	LockedAt                 *time.Time
+}
+
+// Month checks.
+const (
+	CheckDays       = "days"
+	CheckBank       = "bank"
+	CheckPayouts    = "payouts"
+	CheckSuppliers  = "suppliers"
+	CheckStock      = "stock"
+	CheckControlled = "controlled"
+	CheckCosts      = "costs"
+	CheckPPN        = "ppn"
+)
+
+// Movement is a stock count difference from the pharmacy module. UnitCost is nil when the batch has no cost.
+type Movement struct {
+	ID, Date, Product, Batch string
+	Qty                      int
+	UnitCost                 *int64
+}
+
+// Value is qty times unit cost (negative for a loss); 0 when unvalued.
+func (m Movement) Value() int64 {
+	if m.UnitCost == nil {
+		return 0
+	}
+	return int64(m.Qty) * *m.UnitCost
+}
+
+// GroupValue is stock at cost of one product group.
+type GroupValue struct {
+	Group  string
+	Amount int64
+}
+
+// StockValue is the shelf valuation from the pharmacy module.
+type StockValue struct {
+	Total                          int64
+	Products, Batches, WithoutCost int
+	ByGroup                        []GroupValue
+	ExpiringAmount                 int64
+	ExpiringProducts, Within30     int
+}
+
+// Inventory is the consumer-side port to the pharmacy module's inventory. A nil Inventory means the facility has none.
+type Inventory interface {
+	Value(ctx context.Context, facilityID string, asOf time.Time) (StockValue, error)
+	// CountDifferences lists the stock count movements dated in [from, to) (posted or not; accounting filters).
+	CountDifferences(ctx context.Context, facilityID string, from, to time.Time) ([]Movement, error)
+	// ControlledSigned reports whether the controlled-drugs book of the month is signed, with a detail line.
+	ControlledSigned(ctx context.Context, facilityID, month string) (bool, string, error)
+}

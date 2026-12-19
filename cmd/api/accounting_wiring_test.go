@@ -320,3 +320,156 @@ func TestAccountingEndToEnd(t *testing.T) {
 		t.Errorf("audit rows %d %v", n2, err)
 	}
 }
+
+func TestAccountingMonthLockEndToEnd(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	au := audit.NewPostgres(pool)
+	billSvc := billingservice.New(billingstore.New(pool), nil, nil, nil, au)
+	svc := accountingservice.New(accountingstore.New(pool), accountingBills{billSvc}, au)
+	principals := map[string]authctx.Principal{}
+	verify := func(token string) (authctx.Principal, error) {
+		if p, ok := principals[token]; ok {
+			return p, nil
+		}
+		return authctx.Principal{}, fmt.Errorf("unknown token")
+	}
+	srv := httpx.NewRouter(config.Config{}, accountingMount(svc, verify))
+	one := func(q string, args ...any) string {
+		var s string
+		if err := pool.QueryRow(ctx, q, args...).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return s
+	}
+	fac := one(`INSERT INTO facilities (name, kind, address, city, timezone, phone) VALUES ('Klinik Sehat', 'clinic', 'Jl. A 1', 'Jakarta', 'Asia/Jakarta', '+62217000001') RETURNING id::text`)
+	fac2 := one(`INSERT INTO facilities (name, kind, address, city, timezone, phone) VALUES ('Klinik Lain', 'clinic', 'Jl. B 1', 'Jakarta', 'Asia/Jakarta', '+62217000002') RETURNING id::text`)
+	n := 0
+	person := func(token, f, role string) {
+		n++
+		id := one(`INSERT INTO users (email, password_hash, full_name) VALUES ($1, 'x', $2) RETURNING id::text`, fmt.Sprintf("m%d@x.test", n), "Pegawai "+token)
+		if _, err := pool.Exec(ctx, `INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, $3)`, id, f, role); err != nil {
+			t.Fatal(err)
+		}
+		principals[token] = authctx.Principal{UserID: id, FacilityID: f, Role: role}
+	}
+	person("admin", fac, "admin")
+	person("admin-b", fac, "admin")
+	person("finance", fac, "finance")
+	person("other", fac2, "admin")
+	do := func(method, path, token string, body any) (int, map[string]any) {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		var m map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &m)
+		return rec.Code, m
+	}
+	errCode := func(m map[string]any) string {
+		e, _ := m["error"].(map[string]any)
+		c, _ := e["code"].(string)
+		return c
+	}
+	prev := one(`SELECT to_char(date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '1 month', 'YYYY-MM')`)
+	cur := one(`SELECT to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM')`)
+	base := "/api/v1/accounting/months/" + prev
+
+	if code, m := do("GET", base, "finance", nil); code != 200 || m["status"].(map[string]any)["ended"] != true || len(m["checks"].([]any)) != 8 {
+		t.Fatalf("month: %d %v", code, m)
+	}
+	if code, _ := do("GET", base, "other", nil); code != 200 {
+		t.Errorf("another facility has its own month: %d", code)
+	}
+	if code, m := do("POST", base+"/lock", "admin", nil); code != 409 || errCode(m) != "not_prepared" {
+		t.Errorf("lock unprepared: %d %v", code, m)
+	}
+	if code, m := do("POST", base+"/prepare", "finance", nil); code != 422 || errCode(m) != "checks_not_ready" {
+		t.Errorf("prepare with open checks: %d %v", code, m)
+	}
+	if code, m := do("POST", "/api/v1/accounting/months/"+cur+"/prepare", "finance", nil); code != 422 || errCode(m) != "month_not_ended" {
+		t.Errorf("prepare the running month: %d %v", code, m)
+	}
+	if code, m := do("PUT", base+"/confirmations/days", "admin", map[string]any{"confirmed": true}); code != 422 || errCode(m) != "not_manual_check" {
+		t.Errorf("tick days: %d %v", code, m)
+	}
+	if code, _ := do("PUT", base+"/confirmations/bank", "finance", map[string]any{"confirmed": true}); code != 403 {
+		t.Errorf("finance ticks: %d", code)
+	}
+	for _, id := range []string{"bank", "payouts", "suppliers", "costs", "ppn"} {
+		if code, m := do("PUT", base+"/confirmations/"+id, "admin", map[string]any{"confirmed": true}); code != 200 {
+			t.Fatalf("tick %s: %d %v", id, code, m)
+		}
+	}
+	code, pm := do("POST", base+"/prepare", "finance", nil)
+	if code != 200 || pm["prepared_by"] == nil || pm["status"].(map[string]any)["can_prepare"] != true {
+		t.Fatalf("prepare: %d %v", code, pm)
+	}
+	if code, m := do("POST", base+"/lock", "finance", nil); code != 403 {
+		t.Errorf("finance locks: %d %v", code, m)
+	}
+	// A tick change clears the prepare.
+	if code, m := do("PUT", base+"/confirmations/ppn", "admin", map[string]any{"confirmed": false}); code != 200 || m["prepared_by"] != nil {
+		t.Errorf("untick: %d %v", code, m)
+	}
+	do("PUT", base+"/confirmations/ppn", "admin", map[string]any{"confirmed": true})
+	if code, _ := do("POST", base+"/prepare", "admin", nil); code != 200 {
+		t.Fatalf("prepare by admin: %d", code)
+	}
+	if code, m := do("POST", base+"/lock", "admin", nil); code != 403 || errCode(m) != "same_person" {
+		t.Errorf("same person: %d %v", code, m)
+	}
+	if code, m := do("POST", "/api/v1/accounting/months/"+prev+"/lock", "other", nil); code != 409 || errCode(m) != "not_prepared" {
+		t.Errorf("another facility cannot lock this facility's month: %d %v", code, m)
+	}
+	code, lm := do("POST", base+"/lock", "admin-b", nil)
+	if code != 200 || lm["lock"] == nil || lm["lock"].(map[string]any)["by"].(map[string]any)["name"] != "Pegawai admin-b" {
+		t.Fatalf("lock: %d %v", code, lm)
+	}
+	if code, m := do("POST", base+"/lock", "admin-b", nil); code != 409 || errCode(m) != "month_locked" {
+		t.Errorf("lock twice: %d %v", code, m)
+	}
+
+	// The lock blocks writers dated in the month, in this facility only.
+	inPrev := one(`SELECT to_char(date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - interval '1 month' + interval '10 days 10 hours', 'YYYY-MM-DD"T"HH24:MI:SS"+07:00"')`)
+	entry := map[string]any{"at": inPrev, "memo": "Late invoice", "lines": []map[string]any{{"account": "5300", "debit": 10, "credit": 0}, {"account": "1120", "debit": 0, "credit": 10}}}
+	if code, m := do("POST", "/api/v1/accounting/journal/entries", "admin", entry); code != 409 || errCode(m) != "month_locked" {
+		t.Errorf("entry in a locked month: %d %v", code, m)
+	}
+	if code, m := do("POST", "/api/v1/accounting/journal/entries", "other", entry); code != 201 {
+		t.Errorf("another facility is not locked: %d %v", code, m)
+	}
+	day := inPrev[:10]
+	if code, m := do("POST", "/api/v1/accounting/day-close/"+day, "admin", map[string]any{"counted_cash": 0}); code != 409 || errCode(m) != "month_locked" {
+		t.Errorf("day close in a locked month: %d %v", code, m)
+	}
+	if code, m := do("PUT", base+"/confirmations/bank", "admin", map[string]any{"confirmed": false}); code != 409 || errCode(m) != "month_locked" {
+		t.Errorf("untick after the lock: %d %v", code, m)
+	}
+	// The open month still takes entries, and the database refuses the rest even around the service.
+	if code, m := do("POST", "/api/v1/accounting/journal/entries", "admin", map[string]any{"memo": "This month", "lines": entry["lines"]}); code != 201 {
+		t.Errorf("open month: %d %v", code, m)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO journal_manual_entries (facility_id, at, memo) VALUES ($1, $2::timestamptz, 'sneaky')`, fac, inPrev); err == nil {
+		t.Error("the database must refuse an entry in a locked month")
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO day_closes (facility_id, close_date, expected_cash, counted_cash, difference, fees, needs_review) VALUES ($1, $2::date, 0, 0, 0, 0, false)`, fac, day); err == nil {
+		t.Error("the database must refuse a day close in a locked month")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE month_closes SET locked_at = NULL WHERE facility_id = $1`, fac); err == nil {
+		t.Error("a lock cannot be undone")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM month_closes WHERE facility_id = $1`, fac); err == nil {
+		t.Error("a locked month cannot be deleted")
+	}
+	// Stock endpoints need a pharmacy inventory, which this facility does not have.
+	for _, p := range []string{"/accounting/inventory-value", "/accounting/stock-adjustments/unposted"} {
+		if code, m := do("GET", "/api/v1"+p, "finance", nil); code != 404 || errCode(m) != "pharmacy_not_enabled" {
+			t.Errorf("%s: %d %v", p, code, m)
+		}
+	}
+	if code, m := do("POST", "/api/v1/accounting/stock-adjustments/post", "admin", map[string]any{"movement_ids": []string{"x"}}); code != 404 {
+		t.Errorf("post without pharmacy: %d %v", code, m)
+	}
+}
