@@ -93,4 +93,5 @@ type Store interface {
 	ControlledStore
 	RxStore
 	SaleStore
+	ReportStore
 }

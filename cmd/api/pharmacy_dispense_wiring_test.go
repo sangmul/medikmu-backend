@@ -308,4 +308,32 @@ func TestPharmacyDispenseEndToEnd(t *testing.T) {
 	if code, lst := do("GET", "/api/v1/pharmacy/sales?source=counter", apt, ""); code != 200 || lst["totals"].(map[string]any)["count"] != float64(1) || lst["totals"].(map[string]any)["refunds"] != float64(28000) {
 		t.Fatalf("list: %d %v", code, lst)
 	}
+
+	// reports: the HTTP shapes, the roles and the audited export
+	today := time.Now().In(time.FixedZone("WIB", 7*3600)).Format("2006-01-02")
+	if code, rep := do("GET", "/api/v1/pharmacy/reports/summary?period=today", apt, ""); code != 200 || rep["count"].(float64) < 1 || rep["by_day"] == nil || rep["top"] == nil {
+		t.Fatalf("summary: %d %v", code, rep)
+	}
+	if code, m := do("GET", "/api/v1/pharmacy/reports/summary?from=2020-01-01&to=2026-12-31", apt, ""); code != 422 || errCode(m) != "range_too_large" {
+		t.Fatalf("range: %d %v", code, m)
+	}
+	if code, _ := do("GET", "/api/v1/pharmacy/reports/summary", aptStaff, ""); code != 403 {
+		t.Fatalf("staff summary: %d", code)
+	}
+	if code, ev := do("GET", "/api/v1/pharmacy/reports/expiry-risk?within_days=3650", apt, ""); code != 200 || ev["totals"] == nil {
+		t.Fatalf("expiry: %d %v", code, ev)
+	}
+	if code, v := do("GET", "/api/v1/pharmacy/reports/stock-valuation", apt, ""); code != 200 || v["at_cost"] == nil || v["by_group"] == nil {
+		t.Fatalf("valuation: %d %v", code, v)
+	}
+	csvReq := httptest.NewRequest("GET", "/api/v1/pharmacy/reports/sales.csv?from="+today+"&to="+today, nil)
+	csvReq.Header.Set("Authorization", "Bearer "+apt)
+	csvRec := httptest.NewRecorder()
+	srv.ServeHTTP(csvRec, csvReq)
+	if csvRec.Code != 200 || !strings.HasPrefix(csvRec.Header().Get("Content-Type"), "text/csv") || !strings.HasPrefix(csvRec.Body.String(), "Number,Date and time,Source,Prescription,Customer,Payment,Medicine") {
+		t.Fatalf("csv: %d %s %q", csvRec.Code, csvRec.Header().Get("Content-Type"), csvRec.Body.String())
+	}
+	if n := count(`SELECT count(*) FROM audit_logs WHERE action = 'pharmacy.export.sales'`); n != 1 {
+		t.Errorf("export audit rows: %d", n)
+	}
 }

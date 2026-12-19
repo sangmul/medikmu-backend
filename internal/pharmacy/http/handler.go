@@ -4,6 +4,7 @@ package pharmacyhttp
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -77,6 +78,10 @@ type Pharmacy interface {
 	ListSales(ctx context.Context, who authctx.Principal, in service.SaleList) (service.SalePage, error)
 	GetSale(ctx context.Context, who authctx.Principal, id string) (domain.Sale, error)
 	CreateReturn(ctx context.Context, who authctx.Principal, saleID string, in service.ReturnIn) (service.ReturnResult, error)
+	Report(ctx context.Context, who authctx.Principal, in service.ReportRange) (domain.Report, error)
+	ExportSalesCSV(ctx context.Context, who authctx.Principal, from, to string, begin func() io.Writer) error
+	ExpiryRisk(ctx context.Context, who authctx.Principal, within, limit int, cursor string) (service.ExpiryPage, error)
+	StockValuation(ctx context.Context, who authctx.Principal) (domain.Valuation, error)
 }
 
 // Handler serves the endpoints.
@@ -165,6 +170,10 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/pharmacy/prescriptions/{id}/dispense-preview", h.dispensePreview)
 	route("GET /api/v1/pharmacy/sales/{id}/receipt", h.saleReceipt)
 	route("POST /api/v1/pharmacy/sales", idem(h.createSale))
+	route("GET /api/v1/pharmacy/reports/summary", h.reportSummary)
+	route("GET /api/v1/pharmacy/reports/sales.csv", h.salesCSV)
+	route("GET /api/v1/pharmacy/reports/expiry-risk", h.expiryRisk)
+	route("GET /api/v1/pharmacy/reports/stock-valuation", h.stockValuation)
 	route("GET /api/v1/pharmacy/sales", h.listSales)
 	route("GET /api/v1/pharmacy/sales/{id}", h.getSale)
 	route("POST /api/v1/pharmacy/sales/{id}/returns", idem(h.createReturn))
@@ -345,6 +354,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "controlled_forms_unsigned", "Tanda tangani semua formulir pesanan sebelum mengirim.", map[string]any{"unsigned_forms": fu.Unsigned})
 	case errors.As(err, &du):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "difference_unexplained", "Selisih hitungan harus diberi alasan.", map[string]any{"product_id": du.ProductID})
+	case errors.Is(err, domain.ErrRangeTooLarge):
+		httpx.Error(w, http.StatusUnprocessableEntity, "range_too_large", "Rentang tanggal maksimal 366 hari.")
 	case errors.Is(err, domain.ErrCartEmpty):
 		httpx.Error(w, http.StatusUnprocessableEntity, "cart_empty", "Keranjang masih kosong.")
 	case errors.As(err, &rxr):
