@@ -434,3 +434,13 @@ func payerOf(bpjs bool) string {
 	}
 	return "private"
 }
+
+// Collected is the money taken in the window: the amount due of the payments recorded in it.
+func (s *Postgres) Collected(ctx context.Context, facilityID string, from, to time.Time) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(due), 0)::bigint FROM bill_payments WHERE facility_id = $1 AND paid_at >= $2 AND paid_at < $3`, facilityID, from, to).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("collected: %w", err)
+	}
+	return n, nil
+}
