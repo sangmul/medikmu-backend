@@ -10,9 +10,11 @@ import (
 	"regexp"
 	"sync"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
 )
 
 // Entry is one audit record.
@@ -89,7 +91,13 @@ func (p *Postgres) Record(ctx context.Context, e Entry) error {
 	if v := authctx.ClientIP(ctx); v != "" {
 		ip = &v
 	}
-	_, err := p.pool.Exec(ctx,
+	var exec interface {
+		Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	} = p.pool
+	if tx, ok := db.TxFrom(ctx); ok {
+		exec = tx // a module that owns a transaction carries it in ctx: the audit row commits or rolls back with the change
+	}
+	_, err := exec.Exec(ctx,
 		`INSERT INTO audit_logs (facility_id, actor_id, action, resource, resource_id, actor_role, patient_id, metadata, ip)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		facility, actor, e.Action, e.Resource, resourceID, role, patient, meta, ip)
