@@ -63,6 +63,7 @@ func (h *Handler) mountAdmissions(mux *http.ServeMux, auth func(http.Handler) ht
 	mux.Handle("POST /api/v1/inpatient/admissions/{id}/rounds/{round_id}/addenda", f(h.addAddendum))
 	mux.Handle("PUT /api/v1/inpatient/admissions/{id}/eating-walking", f(h.eatingWalking))
 	h.mountDischarge(mux, auth, idem)
+	h.mountMedication(mux, auth, idem)
 	h.mountSurgery(mux, auth)
 	h.mountReferrals(mux, auth)
 }

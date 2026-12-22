@@ -25,6 +25,9 @@ type Service struct {
 	patients   domain.Patients
 	billing    domain.Billing
 	duty       domain.Duty
+	med        domain.MedStore
+	pharm      domain.Pharmacy
+	doseBill   domain.DoseBilling
 	now        func() time.Time
 	loc        *time.Location
 }

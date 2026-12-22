@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sangmul/medikmu-backend/internal/billing/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
 )
 
 // Postgres implements domain.Store.
@@ -197,40 +198,57 @@ func lock(ctx context.Context, tx pgx.Tx, facilityID, id string) (domain.Bill, e
 	return b, nil
 }
 
-// AddLine adds a line to an open bill. A line from a module (source set) is added once: a repeat returns the bill unchanged.
+// AddLine adds a line to an open bill. A line from a module (source set) is added once: a repeat returns the bill unchanged. When the
+// context carries a transaction (platform/db.WithTx) the line joins it and the owner commits (a ward dose books stock, the dose and its
+// charge together); otherwise the call is its own transaction.
 func (s *Postgres) AddLine(ctx context.Context, facilityID, billID string, l domain.Line) (domain.Bill, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return domain.Bill{}, fmt.Errorf("add line: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	b, err := lock(ctx, tx, facilityID, billID)
-	if err != nil {
-		return domain.Bill{}, err
-	}
-	if b.Status == domain.StatusPaid {
-		return domain.Bill{}, domain.ErrAlreadyPaid
-	}
-	if l.SourceModule != "" {
-		var dup bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bill_lines WHERE bill_id = $1::uuid AND source_module = $2 AND source_id = $3)`, billID, l.SourceModule, l.SourceID).Scan(&dup); err != nil {
-			return domain.Bill{}, fmt.Errorf("add line: %w", err)
+	var out domain.Bill
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		b, err := lock(ctx, tx, facilityID, billID)
+		if err != nil {
+			return err
 		}
-		if dup {
-			return full(ctx, tx, facilityID, b)
+		if b.Status == domain.StatusPaid {
+			return domain.ErrAlreadyPaid
 		}
-	}
-	if err := insertLine(ctx, tx, facilityID, billID, l); err != nil {
-		return domain.Bill{}, err
-	}
-	out, err := full(ctx, tx, facilityID, b)
+		if l.SourceModule != "" {
+			var dup bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bill_lines WHERE bill_id = $1::uuid AND source_module = $2 AND source_id = $3)`, billID, l.SourceModule, l.SourceID).Scan(&dup); err != nil {
+				return fmt.Errorf("add line: %w", err)
+			}
+			if dup {
+				out, err = full(ctx, tx, facilityID, b)
+				return err
+			}
+		}
+		if err := insertLine(ctx, tx, facilityID, billID, l); err != nil {
+			return err
+		}
+		out, err = full(ctx, tx, facilityID, b)
+		return err
+	})
 	if err != nil {
 		return domain.Bill{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Bill{}, fmt.Errorf("add line: %w", err)
 	}
 	return out, nil
+}
+
+func (s *Postgres) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if outer, ok := db.TxFrom(ctx); ok {
+		return fn(outer)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
 }
 
 // RemoveLine removes a line of an open bill if removable allows its kind.
