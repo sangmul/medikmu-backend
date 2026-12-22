@@ -225,7 +225,9 @@ func lock(ctx context.Context, tx pgx.Tx, facilityID, id string) (domain.Bill, e
 	return b, nil
 }
 
-// AddLine adds a line to an open bill. A line from a module (source set) is added once: a repeat returns the bill unchanged.
+// AddLine adds a line to an open bill. A line from a module (source set) is added once: a repeat returns the bill unchanged. When the
+// context carries a transaction (platform/db.WithTx) the line joins it and the owner commits (a ward dose books stock, the dose and its
+// charge together); otherwise the call is its own transaction.
 func (s *Postgres) AddLine(ctx context.Context, facilityID, billID string, l domain.Line) (domain.Bill, error) {
 	var out domain.Bill
 	err := s.inTx(ctx, func(tx pgx.Tx) error {

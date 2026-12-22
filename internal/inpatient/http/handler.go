@@ -38,6 +38,7 @@ type Handler struct {
 	adm    Admissions
 	dis    Discharging
 	sur    Surgeries
+	med    Medication
 	idem   idempotency.Store
 }
 
@@ -204,6 +205,9 @@ func writeError(w http.ResponseWriter, err error) {
 	var blocked *domain.DischargeBlockedError
 	var busy *domain.RoomBusyError
 	var chk *domain.ChecklistIncompleteError
+	var allergy *domain.AllergyConflictError
+	var held *domain.OrderHeldError
+	var stock *domain.InsufficientStockError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "validation_failed", "Data tidak valid.", ve.Fields)
@@ -221,6 +225,40 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusConflict, "room_busy", "Kamar operasi sudah dipakai pada jam itu.", map[string]any{"room": busy.Room, "patient_name": busy.PatientName, "from": ts(busy.From), "to": ts(busy.To)})
 	case errors.As(err, &chk):
 		httpx.ErrorDetails(w, http.StatusConflict, "checklist_incomplete", "Daftar periksa pra-operasi belum lengkap.", map[string]int{"done": chk.Done, "total": chk.Total})
+	case errors.As(err, &allergy):
+		httpx.ErrorDetails(w, http.StatusConflict, "allergy_conflict", "Obat cocok dengan alergi pasien. Jangan diberikan.", map[string]string{"allergy": allergy.Allergy})
+	case errors.As(err, &held):
+		httpx.ErrorDetails(w, http.StatusConflict, "order_held", "Obat ini sedang ditahan dokter.", map[string]string{"reason": held.Reason})
+	case errors.As(err, &stock):
+		httpx.ErrorDetails(w, http.StatusConflict, "insufficient_stock", "Stok tidak cukup. Hubungi farmasi.", map[string]any{"have": stock.Have, "unit": stock.Unit})
+	case errors.Is(err, domain.ErrMedProductNotFound):
+		httpx.Error(w, 422, "product_not_found", "Pilih obat dari stok.")
+	case errors.Is(err, domain.ErrDuplicateOrder):
+		httpx.Error(w, 409, "duplicate_order", "Obat ini sudah diresepkan. Hentikan instruksi lama dulu.")
+	case errors.Is(err, domain.ErrOrderAlreadyStop):
+		httpx.Error(w, 409, "order_already_stopped", "Instruksi obat sudah dihentikan.")
+	case errors.Is(err, domain.ErrOrderStopped):
+		httpx.Error(w, 409, "order_stopped", "Instruksi obat sudah dihentikan.")
+	case errors.Is(err, domain.ErrCourseFinished):
+		httpx.Error(w, 409, "course_finished", "Lama terapi sudah selesai.")
+	case errors.Is(err, domain.ErrSlotRequired):
+		httpx.Error(w, 422, "slot_required", "Pilih jam pemberian obat.")
+	case errors.Is(err, domain.ErrSlotNotPlanned):
+		httpx.Error(w, 422, "slot_not_planned", "Jam pemberian tidak ada dalam jadwal obat ini.")
+	case errors.Is(err, domain.ErrDoseRecorded):
+		httpx.Error(w, 409, "dose_already_recorded", "Dosis pada jam ini sudah dicatat.")
+	case errors.Is(err, domain.ErrIDCheckRequired):
+		httpx.Error(w, 422, "id_check_required", "Periksa gelang pasien dulu: nama dan tanggal lahir.")
+	case errors.Is(err, domain.ErrAllergyCheckReq):
+		httpx.Error(w, 422, "allergy_check_required", "Periksa alergi pasien dulu.")
+	case errors.Is(err, domain.ErrProductUnavailable):
+		httpx.Error(w, 422, "product_unavailable", "Obat tidak lagi ada di katalog farmasi.")
+	case errors.Is(err, domain.ErrSecondCheckReq):
+		httpx.Error(w, 422, "second_check_required", "Obat ini perlu pemeriksa kedua.")
+	case errors.Is(err, domain.ErrCheckerSame):
+		httpx.Error(w, 422, "checker_same_as_giver", "Pemeriksa kedua harus orang lain.")
+	case errors.Is(err, domain.ErrWitnessInvalid):
+		httpx.Error(w, 422, "witness_invalid", "Pemeriksa kedua harus perawat atau dokter di fasilitas ini.")
 	case errors.Is(err, domain.ErrSurgeryNotFound):
 		httpx.Error(w, 404, "surgery_not_found", "Jadwal operasi tidak ditemukan.")
 	case errors.Is(err, domain.ErrChecklistClosed):

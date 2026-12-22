@@ -12,6 +12,8 @@ import (
 	inpatientdomain "github.com/sangmul/medikmu-backend/internal/inpatient/domain"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
+	pharmacydomain "github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
+	pharmacyservice "github.com/sangmul/medikmu-backend/internal/pharmacy/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 )
 
@@ -133,4 +135,76 @@ func jakarta() *time.Location {
 		return loc
 	}
 	return time.FixedZone("WIB", 7*3600)
+}
+
+// inpatientPharmacy is the ward's port to the clinic pharmacy: the catalogue and the FEFO stock of the same facility (#66).
+type inpatientPharmacy struct{ svc *pharmacyservice.Service }
+
+var _ inpatientdomain.Pharmacy = inpatientPharmacy{}
+
+func (p inpatientPharmacy) Product(ctx context.Context, facilityID, id string) (inpatientdomain.MedProduct, bool, error) {
+	pr, err := p.svc.WardProduct(ctx, facilityID, id)
+	if errors.Is(err, pharmacydomain.ErrProductNotFound) {
+		return inpatientdomain.MedProduct{}, false, nil
+	}
+	if err != nil {
+		return inpatientdomain.MedProduct{}, false, err
+	}
+	return inpatientdomain.MedProduct{ID: pr.ID, Name: pr.Name, Strength: pr.Strength, Group: pr.Group, Unit: pr.Unit, Price: pr.Price, Controlled: pr.Controlled, Active: pr.Active}, true, nil
+}
+
+func (p inpatientPharmacy) Deduct(ctx context.Context, a inpatientdomain.Actor, d inpatientdomain.WardDeduct) ([]inpatientdomain.DoseAlloc, error) {
+	allocs, err := p.svc.WardDeduct(ctx, a.FacilityID, a.UserID, d.ProductID, d.Name, d.Qty, d.Ref, d.Reason, d.WitnessID)
+	var short *pharmacydomain.ShortageError
+	if errors.As(err, &short) {
+		have := 0
+		if len(short.Items) > 0 {
+			have = short.Items[0].Have
+		}
+		return nil, &inpatientdomain.InsufficientStockError{Have: have}
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]inpatientdomain.DoseAlloc, len(allocs))
+	for i, al := range allocs {
+		out[i] = inpatientdomain.DoseAlloc{BatchID: al.BatchID, BatchNo: al.BatchNo, Expiry: al.Expiry, Qty: al.Qty, UnitCost: al.UnitCost}
+	}
+	return out, nil
+}
+
+// inpatientDoseBilling books ward doses on the stay's bill. The bill is opened before the dose transaction starts; the line then joins that
+// transaction (billing.Service.ChargeRefJoined) so the dose, the stock and the charge commit together.
+type inpatientDoseBilling struct{ svc *billingservice.Service }
+
+var _ inpatientdomain.DoseBilling = inpatientDoseBilling{}
+
+func (b inpatientDoseBilling) Open(ctx context.Context, a inpatientdomain.Actor, adm inpatientdomain.Admission) (inpatientdomain.BillRef, error) {
+	who := authctx.Principal{UserID: a.UserID, FacilityID: a.FacilityID, Role: a.Role}
+	bill, err := b.svc.ByRef(ctx, a.FacilityID, adm.ID)
+	if errors.Is(err, billingdomain.ErrBillNotFound) {
+		doctor := adm.DoctorID
+		if doctor == "" {
+			doctor = adm.AdmittedByID
+		}
+		bill, err = b.svc.OpenRef(ctx, who, billingservice.RefBill{RefType: billingdomain.RefAdmission, RefID: adm.ID, PatientID: adm.PatientID, PatientName: adm.Name,
+			AgeLabel: adm.Age, DoctorID: doctor, DoctorName: adm.DoctorName, Date: adm.AdmittedAt.In(jakarta()).Format("2006-01-02"), BPJS: adm.BPJS})
+	}
+	if err != nil {
+		return inpatientdomain.BillRef{}, err
+	}
+	if bill.Status == billingdomain.StatusPaid {
+		return inpatientdomain.BillRef{}, inpatientdomain.ErrBillClosed
+	}
+	return inpatientdomain.BillRef{ID: bill.ID, BPJS: bill.BPJS}, nil
+}
+
+func (b inpatientDoseBilling) Charge(ctx context.Context, a inpatientdomain.Actor, bill inpatientdomain.BillRef, l inpatientdomain.ChargeLine) (string, error) {
+	who := authctx.Principal{UserID: a.UserID, FacilityID: a.FacilityID, Role: a.Role}
+	id, err := b.svc.ChargeRefJoined(ctx, who, bill.ID, billingservice.RefLine{Kind: l.Kind, Label: l.Label, Ref: l.Ref, Date: l.Date, Amount: l.Amount, Covered: bill.BPJS,
+		SourceModule: "inpatient", SourceID: l.SourceID})
+	if errors.Is(err, billingdomain.ErrAlreadyPaid) {
+		return "", inpatientdomain.ErrBillClosed
+	}
+	return id, err
 }

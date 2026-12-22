@@ -556,7 +556,14 @@ func (s *Postgres) Deduct(ctx context.Context, facilityID, userID string, in dom
 	var allocs []domain.Allocation
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		allocs, err = deductTx(ctx, tx, facilityID, userID, in, nil)
+		var witness map[string]string
+		if in.WitnessID != "" {
+			witness = map[string]string{}
+			for _, l := range in.Lines {
+				witness[l.ProductID] = in.WitnessID
+			}
+		}
+		allocs, err = deductTx(ctx, tx, facilityID, userID, in, witness)
 		return err
 	})
 	if err != nil {
@@ -584,7 +591,7 @@ func deductTx(ctx context.Context, tx pgx.Tx, facilityID, userID string, in doma
 		if tag.RowsAffected() != 1 {
 			return nil, &domain.ShortageError{Items: []domain.Shortage{{ProductID: a.ProductID}}}
 		}
-		if _, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: a.ProductID, batchID: a.BatchID, batchNo: a.BatchNo, typ: in.Type, qty: -a.Qty, ref: in.Ref, cost: a.UnitCost, witnessID: witness[a.ProductID]}); err != nil {
+		if _, err := insertMovement(ctx, tx, facilityID, userID, newMovement{productID: a.ProductID, batchID: a.BatchID, batchNo: a.BatchNo, typ: in.Type, qty: -a.Qty, reason: in.Reason, ref: in.Ref, cost: a.UnitCost, witnessID: witness[a.ProductID]}); err != nil {
 			return nil, err
 		}
 	}

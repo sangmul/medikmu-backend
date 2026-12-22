@@ -109,3 +109,28 @@ func (s *Service) RemoveRefLine(ctx context.Context, a authctx.Principal, billID
 	}
 	return out, nil
 }
+
+// ChargeRefJoined adds one line to the open bill and returns the id of the line (the existing one when the source was charged before).
+// It is for a module that books the charge inside its own transaction (the context carries it, see platform/db.WithTx): the line
+// commits or rolls back with the module's own writes. So that no second connection is needed while that transaction is open it reads
+// nothing from the pool and writes no audit row; the calling module's audit row names the line. A paid bill answers
+// domain.ErrAlreadyPaid. The line must carry a source.
+func (s *Service) ChargeRefJoined(ctx context.Context, a authctx.Principal, billID string, l RefLine) (string, error) {
+	if l.SourceModule == "" || l.SourceID == "" {
+		return "", &domain.ValidationError{Fields: map[string]string{"line": "source needs both module and id"}}
+	}
+	if l.Amount < 0 || l.Amount > domain.MaxAmount || len([]rune(l.Label)) < domain.MinLabel || len([]rune(l.Label)) > domain.MaxLabel {
+		return "", &domain.ValidationError{Fields: map[string]string{"line": "invalid label or amount"}}
+	}
+	b, err := s.store.AddLine(ctx, a.FacilityID, billID, domain.Line{Kind: l.Kind, Label: l.Label, Amount: l.Amount, Covered: l.Covered, Ref: l.Ref, Date: l.Date,
+		SourceModule: l.SourceModule, SourceID: l.SourceID})
+	if err != nil {
+		return "", err
+	}
+	for _, ln := range b.Lines {
+		if ln.SourceModule == l.SourceModule && ln.SourceID == l.SourceID {
+			return ln.ID, nil
+		}
+	}
+	return "", fmt.Errorf("charge line %s/%s not found after insert", l.SourceModule, l.SourceID)
+}

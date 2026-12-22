@@ -12764,6 +12764,266 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/medication-orders:
+    post:
+      tags: [inpatient]
+      operationId: createMedicationOrder
+      summary: Order a medicine for an admitted patient
+      description: >-
+        Doctor only. The medicine must be an active product of the clinic pharmacy (the ward is served by the clinic's own stock; a standalone pharmacy never serves a ward). The order copies name, strength and unit. `needs_second_check` is true for route `iv`, a name that matches insulin, or a controlled product. `start_date` is the local day (Asia/Jakarta); `days` null is an ongoing order. Errors, in order: 404 `admission_not_found`; 409 `not_admitted`; 422 `validation_failed` (`qty_per_dose` 1-20, `days` 1-30 or null, `route`, `freq`); 422 `product_not_found` ("Pilih obat dari stok."); 409 `allergy_conflict` (`details.allergy`, the product name or group contains the patient's allergy); 409 `duplicate_order` (the same product already has a live order). Audited as `inpatient.medication_order` (ids only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_id, route, freq, qty_per_dose]
+              properties:
+                product_id: { type: string, format: uuid }
+                route: { type: string, enum: [by_mouth, iv, under_the_skin, nebulizer, inhaled, other] }
+                freq: { type: string, enum: [qd, bid, tid, qid, night, prn] }
+                qty_per_dose: { type: integer, minimum: 1, maximum: 20 }
+                note: { type: string, nullable: true }
+                days: { type: integer, minimum: 1, maximum: 30, nullable: true }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/MedicationOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [inpatient]
+      operationId: listMedicationOrders
+      summary: Medication orders with the dose slots of one day
+      description: >-
+        Doctor, nurse, admin. `date` (local day, default today) picks the day of the slots; stopped orders are left out unless `include=stopped`. A stopped or finished order lists only the slots that have a recorded dose. `state` is `given`, `held` (recorded as not given), `late` (more than 30 minutes past with no record), `soon` (up to 60 minutes ahead, or less than 30 minutes overdue), `later` or `order_held`. A prn dose is listed at the real time it was given. Audited as `inpatient.medication_orders_list`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: include, in: query, schema: { type: string, enum: [stopped] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/MedicationOrderDay" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/medication-orders/{order_id}/stop:
+    post:
+      tags: [inpatient]
+      operationId: stopMedicationOrder
+      summary: Stop a medication order for good
+      description: Doctor only. 404 `order_not_found`; 409 `order_already_stopped`; 409 `not_admitted`; 422 `validation_failed` (`reason` 3-300 characters). Audited as `inpatient.medication_stop`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: order_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 3 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MedicationOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/medication-orders/{order_id}/hold:
+    post:
+      tags: [inpatient]
+      operationId: holdMedicationOrder
+      summary: Hold a medication order, or release it
+      description: Doctor only. A text `reason` holds the order (its open slots show `order_held` and a dose is refused with 409 `order_held`); `reason` null releases it. 404 `order_not_found` (also for a stopped order); 409 `not_admitted`; 422 `validation_failed` (`reason` 3-300 characters when holding, and the key is required). Audited as `inpatient.medication_hold` or `inpatient.medication_release`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: order_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, nullable: true, minLength: 3 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/MedicationOrder" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/doses:
+    post:
+      tags: [inpatient]
+      operationId: giveDose
+      summary: Record a dose given at the bedside
+      description: >-
+        Nurse (doctor allowed). `Idempotency-Key` is honoured and required for a prn order (a prn dose takes no `slot` and is stored at the real time). The checks run in this order and the first failure answers: 404 `order_not_found`, 409 `not_admitted`; 409 `order_stopped`, 409 `order_held` (`details.reason`), 409 `course_finished`; 422 `slot_required`, 422 `slot_not_planned` (not one of the order's times that day; any slot on a prn order), 409 `dose_already_recorded`; 422 `id_check_required`, 422 `allergy_check_required`; 409 `allergy_conflict` (`details.allergy`); 422 `product_unavailable`; 422 `second_check_required` (the order needs a second check and `checker_user_id` is empty), 422 `checker_same_as_giver`, 422 `witness_invalid` (the checker must be another nurse, doctor or pharmacist of the facility); 409 `insufficient_stock` (`details.have`, `details.unit`; expired and quarantined batches do not count); 409 `bill_closed` (the stay's bill is paid). Nothing changes unless every step passes: in one transaction the clinic pharmacy stock is taken FEFO (a `dispense` movement per batch, `ref` the admission number, reason `Ward dose: <note>`, the checker as witness of a controlled drug), the dose and its batch allocations are stored, the timeline gets `Given: <name> (14:00).`, and when the product price is above 0 a `medicine` line of `price x qty_per_dose` is added to the stay's bill (`covered` for a BPJS stay). The slot is the planned time even when given late; `at` is the real time. Audited as `inpatient.dose.given` (ids only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, checks]
+              properties:
+                order_id: { type: string, format: uuid }
+                slot: { type: string, format: date-time, nullable: true }
+                checks:
+                  type: object
+                  required: [id_checked, allergy_checked]
+                  properties:
+                    id_checked: { type: boolean }
+                    allergy_checked: { type: boolean }
+                    checker_user_id: { type: string, format: uuid, nullable: true }
+                    note: { type: string, nullable: true }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dose: { $ref: "#/components/schemas/Dose" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/admissions/{id}/doses/not-given:
+    post:
+      tags: [inpatient]
+      operationId: recordDoseNotGiven
+      summary: Record why a slot was not given
+      description: Nurse (doctor allowed). The slot is stored with status `held` and the reason as its note; stock and the bill do not change. A recorded slot cannot be changed. 404 `order_not_found`; 422 `validation_failed` (`reason` 3-300 characters); 422 `slot_not_planned` (also for a prn order); 409 `dose_already_recorded`; 409 `not_admitted`. Audited as `inpatient.dose.not_given`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_id, slot, reason]
+              properties:
+                order_id: { type: string, format: uuid }
+                slot: { type: string, format: date-time }
+                reason: { type: string, minLength: 3 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dose: { $ref: "#/components/schemas/Dose" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/medicines-due:
+    get:
+      tags: [inpatient]
+      operationId: medicinesDue
+      summary: The medicines-due board of the ward
+      description: >-
+        Nurse, doctor, admin. The running orders of the admitted stays with their slots on `date` (local day, default today), optionally one `shift` (`morning` 07:00-13:59, `afternoon` 14:00-20:59, `night` 21:00-06:59, by the slot's local clock) and one `ward`, sorted by bed then medicine. An order with no slot in the window (a prn order, or none in that shift) is left out; a held order stays with its slots marked `order_held`. `summary.soon` and `late` count the listed slots, `given_today` the given doses of those orders on the date, `held_orders` the listed held orders. One audit row per request (`inpatient.medicines_due`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: date, in: query, schema: { type: string, format: date } }
+        - { name: shift, in: query, schema: { type: string, enum: [morning, afternoon, night] } }
+        - { name: ward, in: query, schema: { type: string, enum: [A, B, C] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  summary:
+                    type: object
+                    properties:
+                      soon: { type: integer }
+                      late: { type: integer }
+                      given_today: { type: integer }
+                      held_orders: { type: integer }
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/DueRow" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /inpatient/reference:
+    get:
+      tags: [inpatient]
+      operationId: inpatientReference
+      summary: Frequencies, routes and shifts of medication
+      description: Any signed-in user. The server constants the client labels, namely the planned local times of each frequency, the routes, the shifts and the limits.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  freqs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        times: { type: array, items: { type: string } }
+                  routes: { type: array, items: { type: string } }
+                  shifts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string }
+                        from: { type: string }
+                        to: { type: string }
+                  limits: { type: object, additionalProperties: { type: integer } }
+        "401": { $ref: "#/components/responses/Error" }
   /inpatient/admissions/{id}/rounds/today:
     put:
       tags: [inpatient]
@@ -14792,6 +15052,121 @@ components:
         by: { type: string }
         done: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string }, result: { type: string, nullable: true } } }
         stopped: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string } } }
+    MedicationMark:
+      type: object
+      nullable: true
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string }
+        reason: { type: string }
+    MedicationOrder:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        name: { type: string }
+        strength: { type: string }
+        unit: { type: string }
+        route: { type: string, enum: [by_mouth, iv, under_the_skin, nebulizer, inhaled, other] }
+        freq: { type: string, enum: [qd, bid, tid, qid, night, prn] }
+        times: { type: array, items: { type: string }, description: Planned local clock times (empty for prn). }
+        qty_per_dose: { type: integer }
+        note: { type: string, nullable: true }
+        start_date: { type: string, format: date }
+        days: { type: integer, nullable: true }
+        day_of_course: { type: integer }
+        needs_second_check: { type: boolean }
+        ordered_by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            full_name: { type: string }
+        stopped: { $ref: "#/components/schemas/MedicationMark" }
+        held: { $ref: "#/components/schemas/MedicationMark" }
+        running: { type: boolean, description: Not stopped and the days of the course have not elapsed. A held order is still running. }
+    MedicationSlot:
+      type: object
+      properties:
+        slot: { type: string, format: date-time }
+        local: { type: string, description: "Local time, YYYY-MM-DD HH:mm." }
+        state: { type: string, enum: [given, held, late, soon, later, order_held] }
+        dose:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [given, held] }
+            at: { type: string, format: date-time }
+            by: { type: string }
+            checker: { type: string, nullable: true }
+            note: { type: string, nullable: true }
+    MedicationOrderDay:
+      allOf:
+        - $ref: "#/components/schemas/MedicationOrder"
+        - type: object
+          properties:
+            slots:
+              type: array
+              items: { $ref: "#/components/schemas/MedicationSlot" }
+    Dose:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        slot: { type: string, format: date-time, description: The planned time (the real time for a prn dose). }
+        status: { type: string, enum: [given, held] }
+        at: { type: string, format: date-time, description: When it was recorded. }
+        by:
+          type: object
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            full_name: { type: string }
+        checker:
+          type: object
+          nullable: true
+          properties:
+            user_id: { type: string, format: uuid, nullable: true }
+            full_name: { type: string }
+        note: { type: string, nullable: true }
+        qty: { type: integer }
+        allocations:
+          type: array
+          items:
+            type: object
+            properties:
+              batch_id: { type: string, format: uuid }
+              batch_no: { type: string }
+              expiry: { type: string, format: date }
+              qty: { type: integer }
+              unit_cost: { type: integer, nullable: true }
+        bill_line_id: { type: string, format: uuid, nullable: true }
+    DueRow:
+      type: object
+      properties:
+        admission:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            number: { type: string }
+            patient_name: { type: string }
+            bed: { type: string }
+        order:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            strength: { type: string }
+            route: { type: string }
+            needs_second_check: { type: boolean }
+            held: { $ref: "#/components/schemas/MedicationMark" }
+        slots:
+          type: array
+          items:
+            type: object
+            properties:
+              slot: { type: string, format: date-time }
+              local: { type: string }
+              state: { type: string, enum: [given, held, late, soon, later, order_held] }
     RoundInput:
       type: object
       properties:
