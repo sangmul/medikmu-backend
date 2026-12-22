@@ -24,6 +24,7 @@ type Service struct {
 	staff      domain.Staff
 	patients   domain.Patients
 	billing    domain.Billing
+	duty       domain.Duty
 	med        domain.MedStore
 	pharm      domain.Pharmacy
 	doseBill   domain.DoseBilling
@@ -36,6 +37,9 @@ type Option func(*Service)
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
+// WithDuty lets the duty roster stand in for the manual on-duty confirmation.
+func WithDuty(d domain.Duty) Option { return func(s *Service) { s.duty = d } }
 
 // WithOccupants supplies the active stays (admissions, #65).
 func WithOccupants(o domain.Occupants) Option { return func(s *Service) { s.occupants = o } }

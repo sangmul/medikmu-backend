@@ -63,6 +63,8 @@ tags:
   - name: prescriptions
   - name: printing
   - name: directory
+  - name: referrals
+  - name: roster
 paths:
   /auth/register:
     post:
@@ -14588,6 +14590,392 @@ paths:
               schema: { $ref: "#/components/schemas/StockValuation" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /referrals:
+    get:
+      tags: [referrals]
+      operationId: listReferrals
+      summary: List referrals
+      description: >-
+        Doctor, nurse, admin, staff. Newest first with each referral's events. Filter by `direction` (`in` or `out`), `status`, `admission_id` and `open` (true: not yet arrived, declined, cancelled or accepted).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: direction, in: query, schema: { type: string, enum: [in, out] } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: admission_id, in: query, schema: { type: string, format: uuid } }
+        - { name: open, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/Referral" } }, next_cursor: { type: string, nullable: true } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing:
+    post:
+      tags: [referrals]
+      operationId: createOutgoingReferral
+      summary: Send a referral letter
+      description: >-
+        Doctor only. Outgoing status flow `letter_sent` to `accepted_by_hospital` to `ambulance_on_the_way` to `arrived`; `letter_sent` and `accepted_by_hospital` can be `cancelled`. With `admission_id` the patient fields come from the stay. 422 `validation_failed` (patient name, facility, `reason` of 3 characters, `letter.diagnosis` of 3 characters); 409 `referral_open` (the stay already has one), `not_admitted`; 404 `admission_not_found`. Audited as `referral.create`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [facility, reason, letter], properties: { admission_id: { type: string, format: uuid, nullable: true }, patient_name: { type: string }, age: { type: string }, sex: { type: string, enum: [M, F] }, reason: { type: string }, urgent: { type: boolean }, facility: { type: string }, letter: { type: object, properties: { diagnosis: { type: string }, done: { type: string }, medicines: { type: string }, allergy: { type: string } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing/{id}/hospital-accepts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: hospitalAcceptsReferral
+      summary: The hospital accepts
+      description: >-
+        Doctor, nurse, admin. Only from `letter_sent`; `accepted_by` is at least 3 characters. 409 `invalid_status_transition`. Audited as `referral.accepted`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [accepted_by], properties: { accepted_by: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing/{id}/ambulance:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: dispatchReferralAmbulance
+      summary: The ambulance leaves
+      description: >-
+        Nurse, doctor, admin. Only from `accepted_by_hospital` (409 `invalid_status_transition`); driver and plate are required. Audited as `referral.ambulance`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [driver, plate], properties: { driver: { type: string }, plate: { type: string }, crew: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing/{id}/arrived:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: referralArrived
+      summary: The patient arrived
+      description: >-
+        Nurse, doctor, admin. Only from `ambulance_on_the_way`. In one transaction the referral becomes `arrived`; a linked active stay is discharged with the note `Referred to <facility>. <reason>` and its bed goes to `cleaning`. The unpaid-bill blocker of a normal discharge does not apply and the bill stays open for the cashier. Audited as `referral.arrived`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { referral: { type: object, properties: { id: { type: string, format: uuid }, status: { type: string } } }, admission: { type: object, nullable: true, properties: { id: { type: string, format: uuid }, status: { type: string }, discharge_note: { type: string } } }, bed: { type: object, nullable: true, properties: { name: { type: string }, status: { type: string } } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing/{id}/summary:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: addReferralSummary
+      summary: The hospital sends a summary back
+      description: >-
+        Doctor only, once, after `arrived` (409 `invalid_status_transition`); the text is at least 5 characters. Audited as `referral.summary`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [text], properties: { text: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/outgoing/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: cancelReferral
+      summary: Cancel an outgoing referral
+      description: >-
+        Doctor, admin. Only from `letter_sent` or `accepted_by_hospital` (409 `invalid_status_transition`). Audited as `referral.cancel`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/{id}/summary/read:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: readReferralSummary
+      summary: Mark the hospital summary as read
+      description: >-
+        Doctor only. Audited as `referral.summary_read`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/incoming:
+    post:
+      tags: [referrals]
+      operationId: createIncomingReferral
+      summary: Record a referral request from another facility
+      description: >-
+        Doctor, nurse, admin, staff. Status `waiting_for_you`, checks `bed` and `doctor` false. 422 `validation_failed` (patient name, facility, `reason` of 3 characters).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [patient_name, facility, reason], properties: { patient_name: { type: string }, age: { type: string }, sex: { type: string, enum: [M, F] }, reason: { type: string }, urgent: { type: boolean }, facility: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/incoming/{id}/checks:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [referrals]
+      operationId: setReferralChecks
+      summary: Confirm a bed and a doctor
+      description: >-
+        Nurse, doctor, admin. 409 `invalid_status_transition` once answered.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [bed, doctor], properties: { bed: { type: boolean }, doctor: { type: boolean } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/incoming/{id}/accept:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: acceptIncomingReferral
+      summary: Accept and admit
+      description: >-
+        Doctor, admin. 409 `checks_not_confirmed` unless both checks are true, `invalid_status_transition`, and every admission rule (`bed_occupied`, `bed_cleaning`, `all_beds_in_use`, `inpatient_not_enabled`, `no_duty_doctor`). One transaction creates the stay with source `referred_by_another_facility` and `source_ref` = the referral id. Audited as `referral.accept`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [bed_id, doctor_user_id], properties: { bed_id: { type: string, format: uuid }, doctor_user_id: { type: string, format: uuid } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { referral: { type: object, properties: { id: { type: string, format: uuid }, status: { type: string }, bed: { type: string } } }, admission: { $ref: "#/components/schemas/Admission" } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /referrals/incoming/{id}/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [referrals]
+      operationId: declineIncomingReferral
+      summary: Decline a referral request
+      description: >-
+        Doctor, admin. `reason` is at least 3 characters so the other facility can look elsewhere. Audited as `referral.decline`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Referral" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /roster:
+    get:
+      tags: [roster]
+      operationId: getRoster
+      summary: The roster of a week
+      description: >-
+        Admin, doctor, nurse, staff. `from` (default: Monday of this week) and `to` (default from + 6 days), Asia/Jakarta dates. Shifts run morning 07:00-13:59, afternoon 14:00-20:59 and night 21:00-06:59 (after midnight counts to the previous day's night). `open_shifts` lists every shift in range without a `doctor_on_duty`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Roster" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /roster/shifts:
+    post:
+      tags: [roster]
+      operationId: addRosterShift
+      summary: Put a doctor on a shift
+      description: >-
+        Admin only. 409 `already_on_shift`, 409 `rest_rule_violation` (a `doctor_on_duty` shift the morning after a night `doctor_on_duty` shift, or a night one the evening before a morning one); 422 `validation_failed` (the doctor must be a doctor of the facility). Audited as `roster.shift_add`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [date, shift, doctor_user_id, role], properties: { date: { type: string, format: date }, shift: { type: string, enum: [morning, afternoon, night] }, doctor_user_id: { type: string, format: uuid }, specialty: { type: string }, role: { type: string, enum: [doctor_on_duty, surgeon_on_call, anaesthetist_on_call, clinic_doctor] }, phone: { type: string } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RosterShift" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /roster/shifts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [roster]
+      operationId: deleteRosterShift
+      summary: Remove a shift
+      description: >-
+        Admin only. 404 `shift_not_found`. Audited as `roster.shift_delete`.
+      security:
+        - bearerAuth: []
+      responses:
+        "204": { description: No content }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /roster/swaps:
+    post:
+      tags: [roster]
+      operationId: requestRosterSwap
+      summary: Ask to swap a shift or take a day off
+      description: >-
+        Doctor (own request) or admin; the caller is the requester. A request that names a colleague starts as `waiting_colleague`, otherwise `waiting`. 422 `not_on_that_shift`, `cover_required` (a swap), `validation_failed` (`reason` of 3 characters). Audited as `roster.swap_request`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [kind, date, reason], properties: { kind: { type: string, enum: [swap, off] }, date: { type: string, format: date }, shift: { type: string, enum: [morning, afternoon, night] }, cover_user_id: { type: string, format: uuid, nullable: true }, reason: { type: string } } }
+      responses:
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RosterSwap" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /roster/swaps/{id}/agree:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [roster]
+      operationId: agreeRosterSwap
+      summary: The colleague agrees
+      description: >-
+        Only the named cover (a doctor). 403 `forbidden` for anyone else; 409 `invalid_status_transition` unless `waiting_colleague`. Audited as `roster.swap_agree`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RosterSwap" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /roster/swaps/{id}/decide:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [roster]
+      operationId: decideRosterSwap
+      summary: Approve or decline a request
+      description: >-
+        Admin only. Approving a swap gives the requester's shift to the cover, approving a day off gives every shift of that date to the cover or leaves them open. 409 `request_closed`, `waiting_for_colleague`, `requester_not_on_shift`, `cover_already_on_shift`. Audited as `roster.swap_decide`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [approve], properties: { approve: { type: boolean }, note: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RosterSwap" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearerAuth:
@@ -20909,3 +21297,59 @@ components:
         by_group:
           type: array
           items: { type: object, properties: { group: { type: string }, at_cost: { type: integer, format: int64 }, at_price: { type: integer, format: int64 } } }
+
+    Referral:
+      type: object
+      required: [id, direction, patient_name, reason, urgent, facility, status, created_at, events]
+      properties:
+        id: { type: string, format: uuid }
+        direction: { type: string, enum: [in, out] }
+        admission_id: { type: string, format: uuid, nullable: true }
+        patient_name: { type: string }
+        age: { type: string }
+        sex: { type: string }
+        reason: { type: string }
+        urgent: { type: boolean }
+        facility: { type: string }
+        status: { type: string, enum: [letter_sent, accepted_by_hospital, ambulance_on_the_way, arrived, cancelled, waiting_for_you, accepted, declined] }
+        created_at: { type: string, format: date-time }
+        events: { type: array, items: { type: object, properties: { at: { type: string, format: date-time }, text: { type: string } } } }
+        letter: { type: object, nullable: true, properties: { diagnosis: { type: string }, done: { type: string }, medicines: { type: string }, allergy: { type: string }, signed_by: { type: string } } }
+        ambulance: { type: object, nullable: true, properties: { driver: { type: string }, plate: { type: string }, crew: { type: string, nullable: true } } }
+        accepted_by: { type: string, nullable: true }
+        checks: { type: object, nullable: true, properties: { bed: { type: boolean }, doctor: { type: boolean } } }
+        declined_reason: { type: string, nullable: true }
+        summary_from_hospital: { type: object, nullable: true, properties: { text: { type: string }, read: { type: boolean } } }
+        admission_created_id: { type: string, format: uuid, nullable: true }
+    RosterShift:
+      type: object
+      required: [id, date, shift, doctor, role]
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        shift: { type: string, enum: [morning, afternoon, night] }
+        doctor: { type: object, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        specialty: { type: string, nullable: true }
+        role: { type: string, enum: [doctor_on_duty, surgeon_on_call, anaesthetist_on_call, clinic_doctor] }
+        phone: { type: string, nullable: true }
+    RosterSwap:
+      type: object
+      required: [id, kind, requester, date, reason, status]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [swap, off] }
+        requester: { type: object, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        cover: { type: object, nullable: true, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        date: { type: string, format: date }
+        shift: { type: string, nullable: true, enum: [morning, afternoon, night, null] }
+        reason: { type: string }
+        status: { type: string, enum: [waiting_colleague, waiting, approved, declined] }
+        note: { type: string, nullable: true }
+    Roster:
+      type: object
+      required: [shifts, swaps, open_shifts]
+      properties:
+        shifts: { type: array, items: { $ref: "#/components/schemas/RosterShift" } }
+        swaps: { type: array, items: { $ref: "#/components/schemas/RosterSwap" } }
+        open_shifts: { type: array, items: { type: object, properties: { date: { type: string, format: date }, shift: { type: string } } } }
+        on_duty_now: { type: object, nullable: true, properties: { date: { type: string, format: date }, shift: { type: string }, doctors: { type: array, items: { type: string } } } }

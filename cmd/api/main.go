@@ -115,6 +115,9 @@ import (
 	reportinghttp "github.com/sangmul/medikmu-backend/internal/reporting/http"
 	reportingservice "github.com/sangmul/medikmu-backend/internal/reporting/service"
 	reportingstore "github.com/sangmul/medikmu-backend/internal/reporting/store"
+	rosterhttp "github.com/sangmul/medikmu-backend/internal/roster/http"
+	rosterservice "github.com/sangmul/medikmu-backend/internal/roster/service"
+	rosterstore "github.com/sangmul/medikmu-backend/internal/roster/store"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
@@ -284,6 +287,8 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
+	rosterSvc := rosterservice.New(rosterstore.New(pool), rosterStaff{facilitiesSvc}, auditor)
+	mounts = append(mounts, rosterhttp.New(rosterSvc, authSvc.VerifyAccessToken).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor, pharmacyservice.WithDesk(&pharmacyDesk{rx: stack.rx}),
 		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
@@ -298,8 +303,8 @@ func run() error {
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
 		inpatientservice.WithBilling(inpatientBilling{billingSvc}),
-		inpatientservice.WithMedication(inpatientStore, inpatientPharmacy{pharmacySvc}, inpatientDoseBilling{billingSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc), inpatienthttp.WithMedication(inpatientSvc)).Mount)
+		inpatientservice.WithMedication(inpatientStore, inpatientPharmacy{pharmacySvc}, inpatientDoseBilling{billingSvc}), inpatientservice.WithDuty(inpatientDuty{rosterSvc}))
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc), inpatienthttp.WithMedication(inpatientSvc), inpatienthttp.WithReferrals(inpatientSvc)).Mount)
 	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
 	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
 		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))
