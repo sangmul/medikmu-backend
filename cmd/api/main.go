@@ -284,23 +284,24 @@ func run() error {
 		documentsservice.WithAppointments(docAppointments{appointmentsSvc}), documentsservice.WithIdentity(&printIdentity{facilities: facilitiesSvc, settings: settingsSvc}),
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
-	// Inpatient (#64): wards, beds and the bed board.
 	// Emergency room (#70): arrivals, triage queue, readings, observation beds.
 	emergencySvc := emergencyservice.New(emergencystore.New(pool), emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor)
 	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
-	inpatientStore := inpatientstore.New(pool)
-	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
-		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
-		inpatientservice.WithBilling(inpatientBilling{billingSvc}))
-	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc)).Mount)
-	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
-	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
-		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))
-	mounts = append(mounts, radiologyhttp.New(radiologySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor, pharmacyservice.WithDesk(&pharmacyDesk{rx: stack.rx}),
 		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken, pharmacyhttp.WithIdempotency(idemStore)).Mount)
+	// Inpatient (#64): wards, beds and the bed board. The ward is served by the clinic pharmacy's stock (#66), so pharmacy is built first.
+	inpatientStore := inpatientstore.New(pool)
+	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
+		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
+		inpatientservice.WithBilling(inpatientBilling{billingSvc}),
+		inpatientservice.WithMedication(inpatientStore, inpatientPharmacy{pharmacySvc}, inpatientDoseBilling{billingSvc}))
+	mounts = append(mounts, inpatienthttp.New(inpatientSvc, authSvc.VerifyAccessToken, inpatienthttp.WithAdmissions(inpatientSvc, idemStore), inpatienthttp.WithDischarge(inpatientSvc), inpatienthttp.WithSurgery(inpatientSvc), inpatienthttp.WithMedication(inpatientSvc)).Mount)
+	// Radiology (#68): orders from the ward, billed to the stay when the image is taken.
+	radiologySvc := radiologyservice.New(radiologystore.New(pool), radiologyStays{inpatientSvc}, radiologyStaff{facilitiesSvc}, auditor,
+		radiologyservice.WithPatients(radiologyPatients{patientsSvc}))
+	mounts = append(mounts, radiologyhttp.New(radiologySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	taxKey, err := taxEncKey(cfg)
 	if err != nil {
