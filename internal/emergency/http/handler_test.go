@@ -150,3 +150,38 @@ func TestRequiresAuth(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 }
+
+func TestMedicationErrorMapping(t *testing.T) {
+	tests := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{domain.ErrNoClinicPharmacy, 409, "no_clinic_pharmacy"},
+		{domain.ErrProductNotFound, 422, "product_not_found"},
+		{domain.ErrWitnessRequired, 409, "controlled_witness_required"},
+		{domain.ErrWitnessSame, 422, "witness_same_as_giver"},
+		{domain.ErrWitnessInvalid, 422, "witness_invalid"},
+		{&domain.StockError{Have: 2, Unit: "vial"}, 409, "insufficient_stock"},
+		{domain.ErrNoPrice, 422, "no_price"},
+		{domain.ErrBillClosed, 409, "bill_closed"},
+		{domain.ErrBillPaid, 409, "bill_paid"},
+		{domain.ErrMedicationNotFound, 404, "medication_not_found"},
+		{domain.ErrAlreadyVoided, 409, "already_voided"},
+		{domain.ErrVoidWindow, 403, "void_window_passed"},
+		{domain.ErrUnavailable, 503, "unavailable"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			code, body := call(t, &stub{err: tt.err}, "POST", "/api/v1/emergency/cases/x/medications/y/void", `{"reason":"abc"}`)
+			e, _ := body["error"].(map[string]any)
+			if code != tt.status || e["code"] != tt.code {
+				t.Errorf("got %d %v", code, body)
+			}
+		})
+	}
+}
+
+func (s *stub) VoidMedication(context.Context, authctx.Principal, string, string, string) (service.VoidResult, error) {
+	return service.VoidResult{}, s.err
+}

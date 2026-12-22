@@ -12248,6 +12248,144 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/medications:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: giveErMedication
+      summary: Give a medicine from the clinic stock
+      description: >-
+        Doctor, nurse. Only for a facility with an in-house pharmacy (a clinic or hospital): otherwise 409 `no_clinic_pharmacy`; a standalone pharmacy never serves an ER. `Idempotency-Key` is required (400 `idempotency_key_missing`); a replay returns the first answer and takes no second dose from stock. The checks run in this order: 404 `case_not_found`, 409 `no_clinic_pharmacy`; 409 `case_closed`, `not_seen_yet`; 422 `validation_failed` (`qty` 1 to 999); 422 `product_not_found` (not an active product of the clinic pharmacy); a controlled product needs `witness_user_id`: 409 `controlled_witness_required`, 422 `witness_same_as_giver`, 422 `witness_invalid` (the witness must be another pharmacist, nurse or doctor of the facility); 409 `insufficient_stock` (`details.have` and `details.unit`; expired and held batches do not count); 422 `no_price` (`charge` is true and the catalogue price is 0); 409 `bill_closed` (`charge` is true and the case bill is paid). One transaction: FEFO deduction, a `dispense` movement per batch (`ref` the ER number, reason `Emergency use: <note>`, the witness for a controlled product), the medicine row, the optional `medicine` bill line (`unit_price` x `qty`, covered for a BPJS patient) and the case note; any failure leaves no deduction. `bill` is null when `charge` is false. Audited as `emergency.medication.given` (ids only).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: Client-generated unique key (max 64 chars)., schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [product_id, qty], properties: { product_id: { type: string, format: uuid }, qty: { type: integer, minimum: 1, maximum: 999 }, note: { type: string, nullable: true, maxLength: 200 }, witness_user_id: { type: string, format: uuid, nullable: true }, charge: { type: boolean, default: false } } }
+      responses:
+        "201": { description: Given, content: { application/json: { schema: { type: object, required: [medication], properties: { medication: { $ref: "#/components/schemas/ErMedication" }, bill: { type: object, allOf: [ { $ref: "#/components/schemas/ErBillHead" } ], nullable: true } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [emergency]
+      operationId: listErMedications
+      summary: Medicines given to a case
+      description: >-
+        Doctor, nurse, admin. Oldest first; voided ones only with `include_voided=true`. Audited as `emergency.medication.read`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: include_voided, in: query, schema: { type: boolean, default: false } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/ErMedication" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/medications/{med_id}/void:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: med_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: voidErMedication
+      summary: Void a medicine given by mistake
+      description: >-
+        Doctor; a nurse only within 15 minutes of giving (403 `void_window_passed`). 404 `case_not_found`, `medication_not_found`; 409 `already_voided`; 422 `validation_failed` (`reason` 3 to 200 characters); 409 `bill_paid` when the line is on a paid bill (settle a refund at the cashier). One transaction: the units return to the batches they came from (a batch that ran to zero is incremented, a held batch stays on hold), a `return` movement per batch (reason `Emergency use voided: <reason>`, `ref` the ER number, the allocation's unit cost, the witness for a controlled product), the bill line leaves the open bill and the case gets a note. Audited as `emergency.medication.voided`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 200 } } }
+      responses:
+        "200": { description: Voided, content: { application/json: { schema: { type: object, required: [medication, restored], properties: { medication: { $ref: "#/components/schemas/ErMedication" }, restored: { type: array, items: { type: object, required: [batch_id, batch_no, qty], properties: { batch_id: { type: string, format: uuid }, batch_no: { type: string }, qty: { type: integer } } } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/stock:
+    get:
+      tags: [emergency]
+      operationId: getErStock
+      summary: The emergency drug board
+      description: >-
+        Doctor, nurse, admin, pharmacist, staff. Active products flagged `emergency`, sorted by name. `qty` is sellable (not expired, not held); `expiring_soon` is a nearest expiry within 90 days; `expired_qty` counts units in expired batches; `status` is out, low or ok as the catalogue. 409 `no_clinic_pharmacy`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, items: { $ref: "#/components/schemas/ErStockRow" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /emergency/services:
+    get:
+      tags: [emergency]
+      operationId: listErServices
+      summary: ER services with starting prices
+      description: >-
+        Doctor, nurse, finance, admin. Starting prices (the line amount can be changed at the cashier). `observed_hours` is the suggested quantity of the per-hour services for the case in `case_id`: whole hours under observation, a started hour counts as one, at least 1, counted up to the closing time of a closed case; 1 without `case_id` or for a case never observed. Deviation: the prices are a fixed list in the module, not yet a view over facility tariffs (billing has no ER tariff table).
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: case_id, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [data, observed_hours], properties: { data: { type: array, items: { $ref: "#/components/schemas/ErService" } }, observed_hours: { type: integer, minimum: 1 } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/charges:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [emergency]
+      operationId: chargeErCase
+      summary: Add an ER charge to the case's bill
+      description: >-
+        Nurse, doctor, finance, admin. `Idempotency-Key` is required (400 `idempotency_key_missing`). The bill (type `er_case`) is opened by the first charge; no consultation fee is added. The line amount is `amount` x `qty`, covered for a BPJS patient. Allowed after the case closed while the bill is open. 404 `case_not_found`; 409 `not_seen_yet`, `bill_closed` (charges after payment go on a new visit); 422 `validation_failed` (`label` 2 to 100 characters, `amount` integer above 0 per unit, `qty` 1 to 99, `kind` consultation, lab or other). Audited as `emergency.charge`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, description: Client-generated unique key (max 64 chars)., schema: { type: string, maxLength: 64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [label, amount, qty], properties: { label: { type: string }, amount: { type: integer, format: int64, minimum: 1 }, qty: { type: integer, minimum: 1, maximum: 99 }, kind: { type: string, enum: [consultation, lab, other], default: other } } }
+      responses:
+        "201": { description: Charged, content: { application/json: { schema: { type: object, required: [bill, line], properties: { bill: { $ref: "#/components/schemas/ErBillHead" }, line: { $ref: "#/components/schemas/ErBillLine" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /emergency/cases/{id}/bill:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [emergency]
+      operationId: getErBill
+      summary: The case's bill
+      description: >-
+        Nurse, doctor, finance, admin. `owed` is the payable amount (lines BPJS does not cover), 0 when paid. Before the first charge `bill` is null and the totals are 0. The cashier pays through the billing module. Audited as `emergency.bill.read`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErBill" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /inpatient/beds:
     get:
       tags: [inpatient]
@@ -15158,6 +15296,83 @@ components:
         referred: { type: integer }
         avg_wait_minutes: { type: integer, nullable: true }
         by_level: { type: object, additionalProperties: { type: integer } }
+    ErMedication:
+      type: object
+      required: [id, product_id, name, qty, unit_price, allocations, at, by]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        name: { type: string }
+        strength: { type: string }
+        unit: { type: string }
+        qty: { type: integer }
+        unit_price: { type: integer, format: int64 }
+        allocations:
+          type: array
+          items: { type: object, required: [batch_id, batch_no, expiry, qty], properties: { batch_id: { type: string, format: uuid }, batch_no: { type: string }, expiry: { type: string, format: date }, qty: { type: integer }, unit_cost: { type: integer, format: int64, nullable: true } } }
+        at: { type: string, format: date-time }
+        by: { $ref: "#/components/schemas/ErPerson" }
+        witness: { type: object, allOf: [ { $ref: "#/components/schemas/ErPerson" } ], nullable: true }
+        note: { type: string, nullable: true }
+        bill_line_id: { type: string, format: uuid, nullable: true }
+        voided: { type: object, nullable: true, properties: { at: { type: string, format: date-time }, by: { type: string }, reason: { type: string } } }
+    ErPerson:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        full_name: { type: string }
+    ErStockRow:
+      type: object
+      required: [product_id, name, unit, controlled, qty, status, min_stock, expiring_soon, expired_qty]
+      properties:
+        product_id: { type: string, format: uuid }
+        name: { type: string }
+        strength: { type: string }
+        unit: { type: string }
+        controlled: { type: boolean }
+        qty: { type: integer }
+        status: { type: string, enum: [out, low, ok] }
+        min_stock: { type: integer }
+        nearest_expiry: { type: string, format: date, nullable: true }
+        expiring_soon: { type: boolean }
+        expired_qty: { type: integer }
+    ErService:
+      type: object
+      required: [code, label, amount, kind, per_hour]
+      properties:
+        code: { type: string }
+        label: { type: string }
+        amount: { type: integer, format: int64 }
+        kind: { type: string, enum: [consultation, lab, other] }
+        per_hour: { type: boolean }
+    ErBillHead:
+      type: object
+      required: [id, number, status, total, payable]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        status: { type: string, enum: [open, paid] }
+        total: { type: integer, format: int64 }
+        covered: { type: integer, format: int64 }
+        payable: { type: integer, format: int64 }
+    ErBillLine:
+      type: object
+      required: [id, label, amount, kind, covered]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        amount: { type: integer, format: int64 }
+        kind: { type: string, enum: [consultation, lab, medicine, document, other] }
+        covered: { type: boolean }
+        ref: { type: string, nullable: true }
+    ErBill:
+      type: object
+      required: [bill, lines, total, owed]
+      properties:
+        bill: { type: object, nullable: true, properties: { id: { type: string, format: uuid }, number: { type: string }, status: { type: string, enum: [open, paid] } } }
+        lines: { type: array, items: { $ref: "#/components/schemas/ErBillLine" } }
+        total: { type: integer, format: int64 }
+        owed: { type: integer, format: int64 }
     Admission:
       type: object
       properties:

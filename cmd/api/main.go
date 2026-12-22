@@ -289,13 +289,15 @@ func run() error {
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
 	rosterSvc := rosterservice.New(rosterstore.New(pool), rosterStaff{facilitiesSvc}, auditor)
 	mounts = append(mounts, rosterhttp.New(rosterSvc, authSvc.VerifyAccessToken).Mount)
-	// Emergency room (#70): arrivals, triage queue, readings, observation beds.
-	emergencySvc := emergencyservice.New(emergencystore.New(pool), emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor)
-	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	pharmacySvc := pharmacyservice.New(pharmacystore.New(pool), auditor, pharmacyservice.WithDesk(&pharmacyDesk{rx: stack.rx}),
 		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken, pharmacyhttp.WithIdempotency(idemStore)).Mount)
+	// Emergency room (#70, #71): arrivals, triage queue, readings, observation beds; medicine from the clinic stock and ER charges on the bill.
+	emergencyStore := emergencystore.New(pool)
+	emergencySvc := emergencyservice.New(emergencyStore, emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor,
+		emergencyservice.WithMedication(emergencyStore, emergencyPharmacy{pharmacySvc}, emergencyBilling{svc: billingSvc, patients: patientsSvc}))
+	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	// Inpatient (#64): wards, beds and the bed board. The ward is served by the clinic pharmacy's stock (#66), so pharmacy is built first.
 	inpatientStore := inpatientstore.New(pool)
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),

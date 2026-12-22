@@ -586,5 +586,39 @@ func (s *Postgres) Export(ctx context.Context, facilityID string, from, to time.
 		}
 		out = append(out, domain.ExportRow{Case: c})
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, s.addMedicines(ctx, facilityID, out)
+}
+
+// addMedicines fills the "Medicines given" column of the register from the medicines that were not voided.
+func (s *Postgres) addMedicines(ctx context.Context, facilityID string, rows []domain.ExportRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	at := map[string]int{}
+	for i, r := range rows {
+		ids[i], at[r.Case.ID] = r.Case.ID, i
+	}
+	mr, err := s.pool.Query(ctx, `SELECT case_id::text, trim(name || ' ' || strength) || ' × ' || qty FROM er_medications
+		WHERE facility_id = $1::uuid AND case_id = ANY($2::uuid[]) AND voided_at IS NULL ORDER BY at, id`, facilityID, ids)
+	if err != nil {
+		return fmt.Errorf("export medicines: %w", err)
+	}
+	defer mr.Close()
+	for mr.Next() {
+		var id, text string
+		if err := mr.Scan(&id, &text); err != nil {
+			return fmt.Errorf("scan export medicine: %w", err)
+		}
+		i := at[id]
+		if rows[i].Medicines != "" {
+			rows[i].Medicines += "; "
+		}
+		rows[i].Medicines += text
+	}
+	return mr.Err()
 }
