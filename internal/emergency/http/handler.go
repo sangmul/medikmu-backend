@@ -454,5 +454,5 @@ func (h *Handler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="er-register.csv"`)
-	_, _ = w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
 }
