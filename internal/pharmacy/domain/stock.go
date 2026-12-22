@@ -170,6 +170,10 @@ type DeductInput struct {
 	Ref   string
 	Lines []Line
 	Today string
+	// Reason is written on every movement (optional). WitnessID, when set, is booked as the witness of every line of a controlled
+	// product (a ward dose has one product, so the caller sets it only for a controlled drug).
+	Reason    string
+	WitnessID string
 }
 
 // RestoreItem puts a quantity back on a specific batch (a return).
