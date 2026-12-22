@@ -285,9 +285,6 @@ func run() error {
 		documentsservice.WithVerifyURL(cfg.WebBaseURL))
 	mounts = append(mounts, documentshttp.New(documentsSvc, authSvc.VerifyAccessToken).Mount)
 	// Inpatient (#64): wards, beds and the bed board.
-	// Emergency room (#70): arrivals, triage queue, readings, observation beds.
-	emergencySvc := emergencyservice.New(emergencystore.New(pool), emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor)
-	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	inpatientStore := inpatientstore.New(pool)
 	inpatientSvc := inpatientservice.New(inpatientStore, inpatientFacilities{facilitiesSvc}, auditor, inpatientservice.WithOccupants(inpatientStore),
 		inpatientservice.WithAdmissions(inpatientStore, inpatientStaff{facilitiesSvc}, inpatientPatients{patientsSvc}),
@@ -301,6 +298,11 @@ func run() error {
 		pharmacyservice.WithVisitBilling(pharmacyBilling{billingSvc}), pharmacyservice.WithIdentity(pharmacyIdentity{facilitiesSvc}))
 	stack.rxPlanner.svc = pharmacySvc // the prescriptions module plans pharmacy stock through it (#60)
 	mounts = append(mounts, pharmacyhttp.New(pharmacySvc, authSvc.VerifyAccessToken, pharmacyhttp.WithIdempotency(idemStore)).Mount)
+	// Emergency room (#70, #71): arrivals, triage queue, readings, observation beds; medicine from the clinic stock and ER charges on the bill.
+	emergencyStore := emergencystore.New(pool)
+	emergencySvc := emergencyservice.New(emergencyStore, emergencyPatients{patientsSvc}, emergencyStaff{facilitiesSvc}, auditor,
+		emergencyservice.WithMedication(emergencyStore, emergencyPharmacy{pharmacySvc}, emergencyBilling{svc: billingSvc, patients: patientsSvc}))
+	mounts = append(mounts, emergencyhttp.New(emergencySvc, authSvc.VerifyAccessToken, idemStore).Mount)
 	// Accounting (#45): the books, derived from paid bills; finance reads, the manager writes.
 	taxKey, err := taxEncKey(cfg)
 	if err != nil {

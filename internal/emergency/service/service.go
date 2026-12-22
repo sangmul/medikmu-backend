@@ -28,6 +28,9 @@ type Service struct {
 	audit    audit.Recorder
 	now      func() time.Time
 	loc      *time.Location
+	meds     domain.MedStore // ER medication and charges (#71); nil until WithMedication
+	pharm    domain.Pharmacy
+	bill     domain.Billing
 }
 
 // Option customises a Service.

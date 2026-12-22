@@ -93,3 +93,19 @@ func (s *Service) ChargeRef(ctx context.Context, a authctx.Principal, billID str
 	}
 	return out, added, nil
 }
+
+// RemoveRefLine removes a line that a module added to a bill it opened, whatever its kind (a medicine given by mistake and voided). Only a
+// line carrying the module's own source marker can go; ErrAlreadyPaid when the bill is paid. The module has authorized the work.
+func (s *Service) RemoveRefLine(ctx context.Context, a authctx.Principal, billID, lineID, sourceModule string) (domain.Bill, error) {
+	if !uuidRe.MatchString(billID) || !uuidRe.MatchString(lineID) {
+		return domain.Bill{}, domain.ErrLineNotFound
+	}
+	out, err := s.store.RemoveLine(ctx, a.FacilityID, billID, lineID, func(l domain.Line) bool { return sourceModule != "" && l.SourceModule == sourceModule })
+	if err != nil {
+		return domain.Bill{}, err
+	}
+	if err := s.rec(ctx, a, "bill.line.remove", out, map[string]any{"line_id": lineID, "source": sourceModule}); err != nil {
+		return domain.Bill{}, err
+	}
+	return out, nil
+}

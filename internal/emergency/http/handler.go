@@ -35,6 +35,13 @@ type Emergency interface {
 	Close(ctx ctx, a authctx.Principal, id string, in service.CloseInput) (service.View, error)
 	Summary(ctx ctx, a authctx.Principal, date string) (domain.Summary, error)
 	ExportRegister(ctx ctx, a authctx.Principal, from, to string) ([]byte, error)
+	GiveMedication(ctx ctx, a authctx.Principal, caseID string, in service.GiveInput) (service.GiveResult, error)
+	ListMedications(ctx ctx, a authctx.Principal, caseID string, includeVoided bool) ([]domain.Medication, error)
+	VoidMedication(ctx ctx, a authctx.Principal, caseID, medID, reason string) (service.VoidResult, error)
+	Stock(ctx ctx, a authctx.Principal) ([]domain.StockRow, error)
+	Services(ctx ctx, a authctx.Principal, caseID string) (service.ServiceList, error)
+	Charge(ctx ctx, a authctx.Principal, caseID string, in service.ChargeInput) (service.ChargeResult, error)
+	Bill(ctx ctx, a authctx.Principal, caseID string) (service.BillResult, error)
 }
 
 // Handler serves the endpoints.
@@ -72,6 +79,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/emergency/cases/{id}/observation", f(h.observe))
 	mux.Handle("PUT /api/v1/emergency/cases/{id}/review", f(h.review))
 	mux.Handle("POST /api/v1/emergency/cases/{id}/close", f(h.close))
+	h.mountMedication(mux, auth, idem)
 }
 
 func noStore(w http.ResponseWriter) { w.Header().Set("Cache-Control", "no-store") }
@@ -201,6 +209,7 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, 422, "transport_required", "Isi cara transportasi.")
 	case errors.Is(err, domain.ErrInvalidCursor):
 		httpx.ErrorDetails(w, 422, "validation_failed", "Data tidak valid.", map[string]string{"cursor": "tidak valid"})
+	case medicationError(w, err):
 	default:
 		slog.Error("emergency request failed", "error", err)
 		httpx.Error(w, http.StatusInternalServerError, "internal", "Terjadi kesalahan pada server.")

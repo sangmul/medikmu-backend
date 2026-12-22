@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sangmul/medikmu-backend/internal/billing/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/db"
 )
 
 // Postgres implements domain.Store.
@@ -23,6 +24,33 @@ var _ domain.Store = (*Postgres)(nil)
 
 // New returns a store on pool.
 func New(pool *pgxpool.Pool) *Postgres { return &Postgres{pool: pool} }
+
+// q is where reads go: the transaction a calling module carries in ctx (see db.WithTx), else the pool.
+func (s *Postgres) q(ctx context.Context) queryer {
+	if tx, ok := db.TxFrom(ctx); ok {
+		return tx
+	}
+	return s.pool
+}
+
+// inTx runs fn in a transaction, or joins the one a calling module carries in ctx (its owner commits).
+func (s *Postgres) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if outer, ok := db.TxFrom(ctx); ok {
+		return fn(outer)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
 
 const billCols = `b.id::text, b.facility_id::text, b.number, b.visit_id::text, b.visit_ref_type, COALESCE(b.patient_id::text, ''), b.patient_name, b.patient_age_label,
 	b.doctor_id::text, b.doctor_name, to_char(b.bill_date, 'YYYY-MM-DD'), b.status, (b.payer = 'bpjs'), b.created_at, b.paid_at`
@@ -84,26 +112,28 @@ func full(ctx context.Context, q queryer, facilityID string, b domain.Bill) (dom
 
 // Get returns a bill with lines and payment.
 func (s *Postgres) Get(ctx context.Context, facilityID, id string) (domain.Bill, error) {
-	b, err := scanBill(s.pool.QueryRow(ctx, `SELECT `+billCols+` FROM bills b WHERE b.id::text = $1 AND b.facility_id = $2::uuid`, id, facilityID))
+	q := s.q(ctx)
+	b, err := scanBill(q.QueryRow(ctx, `SELECT `+billCols+` FROM bills b WHERE b.id::text = $1 AND b.facility_id = $2::uuid`, id, facilityID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Bill{}, domain.ErrBillNotFound
 	}
 	if err != nil {
 		return domain.Bill{}, fmt.Errorf("get bill: %w", err)
 	}
-	return full(ctx, s.pool, facilityID, b)
+	return full(ctx, q, facilityID, b)
 }
 
 // ByVisit returns a visit's bill.
 func (s *Postgres) ByVisit(ctx context.Context, facilityID, visitID string) (domain.Bill, error) {
-	b, err := scanBill(s.pool.QueryRow(ctx, `SELECT `+billCols+` FROM bills b WHERE b.visit_id::text = $1 AND b.facility_id = $2::uuid`, visitID, facilityID))
+	q := s.q(ctx)
+	b, err := scanBill(q.QueryRow(ctx, `SELECT `+billCols+` FROM bills b WHERE b.visit_id::text = $1 AND b.facility_id = $2::uuid`, visitID, facilityID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Bill{}, domain.ErrBillNotFound
 	}
 	if err != nil {
 		return domain.Bill{}, fmt.Errorf("bill by visit: %w", err)
 	}
-	return full(ctx, s.pool, facilityID, b)
+	return full(ctx, q, facilityID, b)
 }
 
 // Open creates the visit's bill with the next number of the year, or returns the existing one.
@@ -113,49 +143,47 @@ func (s *Postgres) Open(ctx context.Context, facilityID string, n domain.NewBill
 	} else if !errors.Is(err, domain.ErrBillNotFound) {
 		return domain.Bill{}, false, err
 	}
-	tx, err := s.pool.Begin(ctx)
+	var id string
+	var existed bool
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		// Serialise per visit so two racing opens produce one bill and one number.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "bill-open:"+facilityID+":"+n.VisitID); err != nil {
+			return fmt.Errorf("open bill lock: %w", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bills WHERE visit_id::text = $1 AND facility_id = $2::uuid)`, n.VisitID, facilityID).Scan(&existed); err != nil {
+			return fmt.Errorf("open bill: %w", err)
+		}
+		if existed {
+			return nil
+		}
+		year := time.Now().UTC().Year()
+		if len(n.Date) >= 4 {
+			if y, err := strconv.Atoi(n.Date[:4]); err == nil {
+				year = y
+			}
+		}
+		var seq int64
+		if err := tx.QueryRow(ctx, `INSERT INTO bill_counters (facility_id, year, value) VALUES ($1::uuid, $2, 1)
+			ON CONFLICT (facility_id, year) DO UPDATE SET value = bill_counters.value + 1 RETURNING value`, facilityID, year).Scan(&seq); err != nil {
+			return fmt.Errorf("bill number: %w", err)
+		}
+		number := fmt.Sprintf("BIL-%02d-%05d", year%100, seq)
+		if err := tx.QueryRow(ctx, `INSERT INTO bills (facility_id, visit_id, number, patient_id, patient_name, patient_age_label, doctor_id, doctor_name, bill_date, created_by, payer, visit_ref_type)
+			VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, '')::uuid, $5, $6, $7::uuid, $8, $9::date, NULLIF($10, '')::uuid, $11, $12) RETURNING id::text`,
+			facilityID, n.VisitID, number, n.PatientID, n.PatientName, n.AgeLabel, n.DoctorID, n.DoctorName, n.Date, n.CreatedBy, payerOf(n.BPJS), refType(n.RefType)).Scan(&id); err != nil {
+			return fmt.Errorf("insert bill: %w", err)
+		}
+		if l := n.Consultation; l != nil {
+			return insertLine(ctx, tx, facilityID, id, *l)
+		}
+		return nil
+	})
 	if err != nil {
-		return domain.Bill{}, false, fmt.Errorf("open bill: %w", err)
+		return domain.Bill{}, false, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	// Serialise per visit so two racing opens produce one bill and one number.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "bill-open:"+facilityID+":"+n.VisitID); err != nil {
-		return domain.Bill{}, false, fmt.Errorf("open bill lock: %w", err)
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bills WHERE visit_id::text = $1 AND facility_id = $2::uuid)`, n.VisitID, facilityID).Scan(&exists); err != nil {
-		return domain.Bill{}, false, fmt.Errorf("open bill: %w", err)
-	}
-	if exists {
-		_ = tx.Rollback(ctx)
+	if existed {
 		b, err := s.ByVisit(ctx, facilityID, n.VisitID)
 		return b, false, err
-	}
-	year := time.Now().UTC().Year()
-	if len(n.Date) >= 4 {
-		if y, err := strconv.Atoi(n.Date[:4]); err == nil {
-			year = y
-		}
-	}
-	var seq int64
-	if err := tx.QueryRow(ctx, `INSERT INTO bill_counters (facility_id, year, value) VALUES ($1::uuid, $2, 1)
-		ON CONFLICT (facility_id, year) DO UPDATE SET value = bill_counters.value + 1 RETURNING value`, facilityID, year).Scan(&seq); err != nil {
-		return domain.Bill{}, false, fmt.Errorf("bill number: %w", err)
-	}
-	number := fmt.Sprintf("BIL-%02d-%05d", year%100, seq)
-	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO bills (facility_id, visit_id, number, patient_id, patient_name, patient_age_label, doctor_id, doctor_name, bill_date, created_by, payer, visit_ref_type)
-		VALUES ($1::uuid, $2::uuid, $3, NULLIF($4, '')::uuid, $5, $6, $7::uuid, $8, $9::date, NULLIF($10, '')::uuid, $11, $12) RETURNING id::text`,
-		facilityID, n.VisitID, number, n.PatientID, n.PatientName, n.AgeLabel, n.DoctorID, n.DoctorName, n.Date, n.CreatedBy, payerOf(n.BPJS), refType(n.RefType)).Scan(&id); err != nil {
-		return domain.Bill{}, false, fmt.Errorf("insert bill: %w", err)
-	}
-	if l := n.Consultation; l != nil {
-		if err := insertLine(ctx, tx, facilityID, id, *l); err != nil {
-			return domain.Bill{}, false, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Bill{}, false, fmt.Errorf("open bill: %w", err)
 	}
 	b, err := s.Get(ctx, facilityID, id)
 	return b, true, err
@@ -199,79 +227,72 @@ func lock(ctx context.Context, tx pgx.Tx, facilityID, id string) (domain.Bill, e
 
 // AddLine adds a line to an open bill. A line from a module (source set) is added once: a repeat returns the bill unchanged.
 func (s *Postgres) AddLine(ctx context.Context, facilityID, billID string, l domain.Line) (domain.Bill, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return domain.Bill{}, fmt.Errorf("add line: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	b, err := lock(ctx, tx, facilityID, billID)
-	if err != nil {
-		return domain.Bill{}, err
-	}
-	if b.Status == domain.StatusPaid {
-		return domain.Bill{}, domain.ErrAlreadyPaid
-	}
-	if l.SourceModule != "" {
-		var dup bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bill_lines WHERE bill_id = $1::uuid AND source_module = $2 AND source_id = $3)`, billID, l.SourceModule, l.SourceID).Scan(&dup); err != nil {
-			return domain.Bill{}, fmt.Errorf("add line: %w", err)
+	var out domain.Bill
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		b, err := lock(ctx, tx, facilityID, billID)
+		if err != nil {
+			return err
 		}
-		if dup {
-			return full(ctx, tx, facilityID, b)
+		if b.Status == domain.StatusPaid {
+			return domain.ErrAlreadyPaid
 		}
-	}
-	if err := insertLine(ctx, tx, facilityID, billID, l); err != nil {
-		return domain.Bill{}, err
-	}
-	out, err := full(ctx, tx, facilityID, b)
+		if l.SourceModule != "" {
+			var dup bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM bill_lines WHERE bill_id = $1::uuid AND source_module = $2 AND source_id = $3)`, billID, l.SourceModule, l.SourceID).Scan(&dup); err != nil {
+				return fmt.Errorf("add line: %w", err)
+			}
+			if dup {
+				out, err = full(ctx, tx, facilityID, b)
+				return err
+			}
+		}
+		if err := insertLine(ctx, tx, facilityID, billID, l); err != nil {
+			return err
+		}
+		out, err = full(ctx, tx, facilityID, b)
+		return err
+	})
 	if err != nil {
 		return domain.Bill{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Bill{}, fmt.Errorf("add line: %w", err)
 	}
 	return out, nil
 }
 
 // RemoveLine removes a line of an open bill if removable allows its kind.
 func (s *Postgres) RemoveLine(ctx context.Context, facilityID, billID, lineID string, removable func(domain.Line) bool) (domain.Bill, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return domain.Bill{}, fmt.Errorf("remove line: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	b, err := lock(ctx, tx, facilityID, billID)
-	if err != nil {
-		return domain.Bill{}, err
-	}
-	if b.Status == domain.StatusPaid {
-		return domain.Bill{}, domain.ErrAlreadyPaid
-	}
-	lines, err := loadLines(ctx, tx, facilityID, billID)
-	if err != nil {
-		return domain.Bill{}, err
-	}
-	var target *domain.Line
-	for i := range lines {
-		if lines[i].ID == lineID {
-			target = &lines[i]
+	var out domain.Bill
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		b, err := lock(ctx, tx, facilityID, billID)
+		if err != nil {
+			return err
 		}
-	}
-	if target == nil {
-		return domain.Bill{}, domain.ErrLineNotFound
-	}
-	if !removable(*target) {
-		return domain.Bill{}, domain.ErrLineNotRemovable
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM bill_lines WHERE id::text = $1 AND bill_id = $2::uuid AND facility_id = $3::uuid`, lineID, billID, facilityID); err != nil {
-		return domain.Bill{}, fmt.Errorf("remove line: %w", err)
-	}
-	out, err := full(ctx, tx, facilityID, b)
+		if b.Status == domain.StatusPaid {
+			return domain.ErrAlreadyPaid
+		}
+		lines, err := loadLines(ctx, tx, facilityID, billID)
+		if err != nil {
+			return err
+		}
+		var target *domain.Line
+		for i := range lines {
+			if lines[i].ID == lineID {
+				target = &lines[i]
+			}
+		}
+		if target == nil {
+			return domain.ErrLineNotFound
+		}
+		if !removable(*target) {
+			return domain.ErrLineNotRemovable
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM bill_lines WHERE id::text = $1 AND bill_id = $2::uuid AND facility_id = $3::uuid`, lineID, billID, facilityID); err != nil {
+			return fmt.Errorf("remove line: %w", err)
+		}
+		out, err = full(ctx, tx, facilityID, b)
+		return err
+	})
 	if err != nil {
 		return domain.Bill{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.Bill{}, fmt.Errorf("remove line: %w", err)
 	}
 	return out, nil
 }
