@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -57,7 +58,7 @@ func dispatch(ctx context.Context, imp domain.Importer, args []string, out io.Wr
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(*file)
+		raw, err := os.ReadFile(filepath.Clean(*file)) // #nosec G304 G703 -- an operator tool: the path is the operator's own argument
 		if err != nil {
 			return fmt.Errorf("read file: %w", err)
 		}
@@ -68,14 +69,14 @@ func dispatch(ctx context.Context, imp domain.Importer, args []string, out io.Wr
 		if err := imp.Import(ctx, items); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "imported %d medicines as pending; review them, then run approve\n", len(items))
+		_, _ = fmt.Fprintf(out, "imported %d medicines as pending; review them, then run approve\n", len(items))
 	case "pending":
 		codes, err := imp.Pending(ctx)
 		if err != nil {
 			return err
 		}
 		for _, c := range codes {
-			fmt.Fprintln(out, c)
+			_, _ = fmt.Fprintln(out, c)
 		}
 	case "approve":
 		reviewer := fs.String("reviewer", "", "name of the reviewing pharmacist")
@@ -99,7 +100,7 @@ func dispatch(ctx context.Context, imp domain.Importer, args []string, out io.Wr
 				return fmt.Errorf("approve %s: %w", c, err)
 			}
 		}
-		fmt.Fprintf(out, "approved %d medicines\n", len(codes))
+		_, _ = fmt.Fprintf(out, "approved %d medicines\n", len(codes))
 	default:
 		return errors.New(usage)
 	}

@@ -16849,7 +16849,7 @@ components:
         warnings: { type: array, items: { type: string } }
         pregnancy_category: { type: string, nullable: true }
         prescription_only: { type: boolean, nullable: true }
-        source: { type: string, example: Formularium Medikmu, description: The formulary until reviewed text exists, then the licensed source }
+        source: { type: string, example: Formularium Medikmu, description: "The formulary until reviewed text exists, then the licensed source" }
         side_effects: { type: array, items: { type: string }, description: Detail only }
         interactions:
           type: array
