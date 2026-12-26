@@ -1,7 +1,8 @@
 // Package domain holds the patient-facing medicine catalog (#38): reference data any signed-in user may read, with no patient data.
 // It reads the same `medicines` table the prescribing formulary uses. Only what that table holds is returned: fields that need a
-// licensed or clinically reviewed source (brand names, indications, warnings, side effects, interactions, pregnancy category) are
-// empty until one is chosen, so the app never shows unreviewed clinical text.
+// licensed or clinically reviewed source (brand names, indications, warnings, side effects, interactions, pregnancy category) live
+// in `medicine_info` and are returned only after a named reviewer approved them (#121); until then they are empty, so the app never
+// shows unreviewed clinical text.
 package domain
 
 import (
@@ -38,6 +39,8 @@ type Medicine struct {
 	Strength         string
 	Class            string
 	ActiveIngredient string
+	// Info is the reviewed patient-facing text, nil until a reviewer approved it.
+	Info *Info
 }
 
 // Query selects a page, keyset ordered by name then code.
@@ -52,4 +55,14 @@ type Query struct {
 type Store interface {
 	List(ctx context.Context, q Query) ([]Medicine, error)
 	Get(ctx context.Context, id string) (Medicine, error)
+}
+
+// Importer loads and approves patient-facing text (the offline tool `cmd/medicine-import`; never an HTTP route).
+type Importer interface {
+	// Import upserts each item as pending. A medicine code that is not in the formulary fails the whole batch.
+	Import(ctx context.Context, items []InfoImport) error
+	// Approve marks a code reviewed by a named person. ErrNotFound when it has no imported text.
+	Approve(ctx context.Context, code, reviewer string) error
+	// Pending lists codes waiting for review.
+	Pending(ctx context.Context) ([]string, error)
 }

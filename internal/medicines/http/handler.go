@@ -49,7 +49,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/medicines/{id}", auth(http.HandlerFunc(h.get)))
 }
 
-// body is the JSON of a medicine. Fields that need a reviewed clinical source are empty (null or []) until one is chosen.
+// body is the JSON of a medicine. Fields that need a reviewed clinical source are empty (null or []) until a reviewer approved them (#121).
 func body(m domain.Medicine, detail bool) map[string]any {
 	b := map[string]any{
 		"id": m.ID, "name": m.Name, "brand_examples": []string{}, "form": m.Form, "strength": nilIfEmpty(m.Strength), "class": m.Class,
@@ -57,9 +57,26 @@ func body(m domain.Medicine, detail bool) map[string]any {
 		"prescription_only": nil, "source": domain.Source,
 	}
 	if detail {
-		b["side_effects"], b["interactions"], b["storage"] = []string{}, []any{}, nil
+		b["side_effects"], b["interactions"], b["storage"] = []string{}, []domain.Interaction{}, nil
+	}
+	if i := m.Info; i != nil { // reviewed text only: the store joins nothing else
+		b["brand_examples"], b["indications"], b["how_to_take"] = orEmpty(i.BrandExamples), nilIfEmpty(i.Indications), nilIfEmpty(i.HowToTake)
+		b["warnings"], b["pregnancy_category"], b["prescription_only"], b["source"] = orEmpty(i.Warnings), nilIfEmpty(i.PregnancyCategory), i.PrescriptionOnly, i.Source
+		if detail {
+			b["side_effects"], b["storage"] = orEmpty(i.SideEffects), nilIfEmpty(i.Storage)
+			if i.Interactions != nil {
+				b["interactions"] = i.Interactions
+			}
+		}
 	}
 	return b
+}
+
+func orEmpty(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }
 
 func nilIfEmpty(s string) any {
