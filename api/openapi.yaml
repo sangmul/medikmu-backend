@@ -959,7 +959,7 @@ paths:
       operationId: listMedicines
       summary: Medicine catalog (patient app)
       description: |
-        Any signed-in user. Reference data with no personal data, from the same table as `GET /formulary` but only its patient-safe columns: name, form, strength, class and active ingredient. Fields that need a licensed or clinically reviewed source (`brand_examples`, `indications`, `how_to_take`, `warnings`, `pregnancy_category`, `prescription_only`) are empty (`[]` or null) until one is chosen, so the app never shows unreviewed clinical text. `id` is the formulary code. Ordered by name; `q` (2 to 80 characters) matches the name and the active ingredient. 60 reads a minute per user. `Cache-Control: private, max-age=3600`.
+        Any signed-in user. Reference data with no personal data, from the same table as `GET /formulary` but only its patient-safe columns: name, form, strength, class and active ingredient. Fields that need a licensed or clinically reviewed source (`brand_examples`, `indications`, `how_to_take`, `warnings`, `pregnancy_category`, `prescription_only`) are empty (`[]` or null) until a named reviewer approved the imported text of that medicine (`medicine_info`, loaded offline with `cmd/medicine-import`, never over HTTP); pending text is never returned, and `source` then names the licensed source instead of the formulary. The app never shows unreviewed clinical text. `id` is the formulary code. Ordered by name; `q` (2 to 80 characters) matches the name and the active ingredient. 60 reads a minute per user. `Cache-Control: private, max-age=3600`.
       security:
         - bearerAuth: []
       parameters:
@@ -987,7 +987,7 @@ paths:
       tags: [medicines]
       operationId: getMedicine
       summary: One medicine (patient app)
-      description: Any signed-in user. The item of the list plus `side_effects`, `interactions` and `storage`, which are empty until a reviewed source exists. 404 `medicine_not_found`.
+      description: Any signed-in user. The item of the list plus `side_effects`, `interactions` (`[{with, note}]`) and `storage`, which are empty until the medicine's text is reviewed. 404 `medicine_not_found`.
       security:
         - bearerAuth: []
       parameters:
@@ -16849,9 +16849,16 @@ components:
         warnings: { type: array, items: { type: string } }
         pregnancy_category: { type: string, nullable: true }
         prescription_only: { type: boolean, nullable: true }
-        source: { type: string, example: Formularium Medikmu }
+        source: { type: string, example: Formularium Medikmu, description: "The formulary until reviewed text exists, then the licensed source" }
         side_effects: { type: array, items: { type: string }, description: Detail only }
-        interactions: { type: array, items: { type: object }, description: Detail only }
+        interactions:
+          type: array
+          description: Detail only
+          items:
+            type: object
+            properties:
+              with: { type: string }
+              note: { type: string }
         storage: { type: string, nullable: true, description: Detail only }
     Conversation:
       type: object
