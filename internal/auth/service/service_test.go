@@ -58,6 +58,9 @@ func TestRegister(t *testing.T) {
 		{"ok", service.RegisterInput{Email: "Budi@Example.com ", Password: "correct-horse", FullName: "Budi"}, ""},
 		{"bad email", service.RegisterInput{Email: "not-an-email", Password: "correct-horse", FullName: "Budi"}, "email"},
 		{"short password", service.RegisterInput{Email: "a@b.co", Password: "short", FullName: "Budi"}, "password"},
+		{"eleven characters", service.RegisterInput{Email: "a@b.co", Password: "elevenchars", FullName: "Budi"}, "password"},
+		{"twelve characters", service.RegisterInput{Email: "a@b.co", Password: "twelvechars!", FullName: "Budi"}, ""},
+		{"too long", service.RegisterInput{Email: "a@b.co", Password: strings.Repeat("x", 129), FullName: "Budi"}, "password"},
 		{"missing name", service.RegisterInput{Email: "a@b.co", Password: "correct-horse", FullName: "  "}, "full_name"},
 	}
 	for _, tt := range tests {

@@ -205,8 +205,8 @@ Family members show `bpjs.active` and `bpjs.checked_at` (null until BPJS is inte
   `POST /auth/verify-otp {purpose:"email_verification", code}`, `POST /me/email/change-request` then `verify-otp {purpose:"email_change", code}`.
 - `GET /me` returns `email_verified`. An unverified e-mail does not block sign-in.
 - In development `MAIL_DRIVER=log` prints the mail (including the code) to the API log.
-- Password length today: `register` accepts 8-128 characters; `change-password` and `reset-password` require 12-128. Forms should ask for 12 on every
-  path so an account never has a password it could not set later. (The server may tighten `register` to 12; do not rely on 8.)
+- Password length: `register`, `change-password` and `reset-password` all require 12-128 characters (422 `validation_failed` with `details.password` on register,
+  `weak_password` with `details.new_password` on change and reset). Forms should ask for 12 on every path.
 
 ## Files
 1. `POST /files` `{purpose, file_name, content_type, size_bytes, sha256}` returns `upload {method, url, headers}`.

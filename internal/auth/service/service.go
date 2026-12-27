@@ -113,8 +113,8 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (domain.TokenP
 	if _, err := mail.ParseAddress(email); err != nil || strings.ContainsAny(email, " <>") {
 		fields["email"] = "format email tidak valid"
 	}
-	if n := utf8.RuneCountInString(in.Password); n < 8 || n > 128 {
-		fields["password"] = "kata sandi harus 8-128 karakter"
+	if n := utf8.RuneCountInString(in.Password); n < 12 || n > 128 {
+		fields["password"] = "kata sandi harus 12-128 karakter"
 	}
 	name := strings.TrimSpace(in.FullName)
 	if name == "" || utf8.RuneCountInString(name) > 120 {

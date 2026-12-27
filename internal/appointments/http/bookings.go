@@ -145,6 +145,7 @@ type bookingSummary struct {
 	VisitType    string          `json:"visit_type"`
 	StartsAt     string          `json:"starts_at"`
 	Reason       string          `json:"reason"`
+	ReasonNote   string          `json:"reason_note"`
 	Doctor       bookingDoctor   `json:"doctor"`
 	Facility     bookingFacility `json:"facility"`
 	FamilyMember bookingMember   `json:"family_member"`
@@ -186,7 +187,7 @@ func memberOf(a domain.Appointment) bookingMember {
 
 func summaryOf(v service.BookingView) bookingSummary {
 	a, d := v.Appointment, v.Doctor
-	return bookingSummary{ID: a.ID, Code: a.BookingCode, Status: v.Status, VisitType: apiVisitType(a.VisitType), StartsAt: iso(a.StartsAt), Reason: a.Reason,
+	return bookingSummary{ID: a.ID, Code: a.BookingCode, Status: v.Status, VisitType: apiVisitType(a.VisitType), StartsAt: iso(a.StartsAt), Reason: a.Reason, ReasonNote: a.ReasonNote,
 		Doctor:       bookingDoctor{ID: d.ProfileID, Name: d.Name, AvatarTone: avatarTone(d.ProfileID)},
 		Facility:     bookingFacility{ID: d.Facility.ID, Name: d.Facility.Name, Address: d.Facility.Address},
 		FamilyMember: memberOf(a), CheckIn: bookingCheckIn{OpensAt: iso(v.OpensAt), Available: v.CheckInOpen}, CanCancel: v.CanCancel}

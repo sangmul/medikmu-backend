@@ -61,6 +61,7 @@ type replyDoc struct {
 	Courier      string    `json:"courier"`
 	Text         string    `json:"text"`
 	At           time.Time `json:"at"`
+	ByUserID     string    `json:"by_user_id,omitempty"`
 }
 
 func scanOrder(r pgx.Row) (domain.PurchaseOrder, error) {
@@ -84,7 +85,7 @@ func scanOrder(r pgx.Row) (domain.PurchaseOrder, error) {
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return o, fmt.Errorf("decode reply: %w", err)
 		}
-		r := &domain.Reply{DeliveryDate: d.DeliveryDate, DeliveryTime: d.DeliveryTime, Courier: d.Courier, Text: d.Text, At: d.At}
+		r := &domain.Reply{DeliveryDate: d.DeliveryDate, DeliveryTime: d.DeliveryTime, Courier: d.Courier, Text: d.Text, At: d.At, ByUserID: d.ByUserID}
 		for _, l := range d.Lines {
 			r.Lines = append(r.Lines, domain.ReplyLine{ProductID: l.ProductID, CanSupply: l.CanSupply, Price: l.Price, Note: l.Note})
 		}
@@ -405,7 +406,7 @@ func (s *Postgres) DeleteDraft(ctx context.Context, facilityID, id string) error
 
 // SaveReply stores the supplier's reply on a sent order and replaces the ordered unit cost of the lines it prices.
 func (s *Postgres) SaveReply(ctx context.Context, facilityID, id string, r domain.Reply, kind string) (domain.PurchaseOrder, error) {
-	doc := replyDoc{DeliveryDate: r.DeliveryDate, DeliveryTime: r.DeliveryTime, Courier: r.Courier, Text: r.Text, At: r.At}
+	doc := replyDoc{DeliveryDate: r.DeliveryDate, DeliveryTime: r.DeliveryTime, Courier: r.Courier, Text: r.Text, At: r.At, ByUserID: r.ByUserID}
 	for _, l := range r.Lines {
 		doc.Lines = append(doc.Lines, struct {
 			ProductID string `json:"product_id"`
@@ -576,8 +577,9 @@ func fillHistory(ctx context.Context, q querier, facilityID string, orders []dom
 	for i, o := range orders {
 		ids[i], at[o.ID] = o.ID, i
 	}
-	rows, err := q.Query(ctx, `SELECT po_id::text, id::text, at, COALESCE(delivery_note, ''), COALESCE(by_user_id::text, ''), COALESCE(witness_user_id::text, '')
-		FROM po_receipts WHERE facility_id = $1::uuid AND po_id = ANY($2::uuid[]) ORDER BY po_id, at, id`, facilityID, ids)
+	rows, err := q.Query(ctx, `SELECT r.po_id::text, r.id::text, r.at, COALESCE(r.delivery_note, ''), COALESCE(r.by_user_id::text, ''), COALESCE(bu.full_name, ''), COALESCE(r.witness_user_id::text, ''), COALESCE(wu.full_name, '')
+		FROM po_receipts r LEFT JOIN users bu ON bu.id = r.by_user_id LEFT JOIN users wu ON wu.id = r.witness_user_id
+		WHERE r.facility_id = $1::uuid AND r.po_id = ANY($2::uuid[]) ORDER BY r.po_id, r.at, r.id`, facilityID, ids)
 	if err != nil {
 		return fmt.Errorf("order receipts: %w", err)
 	}
@@ -585,7 +587,7 @@ func fillHistory(ctx context.Context, q querier, facilityID string, orders []dom
 	for rows.Next() {
 		var po string
 		var r domain.POReceipt
-		if err := rows.Scan(&po, &r.ID, &r.At, &r.DeliveryNote, &r.ByUserID, &r.WitnessID); err != nil {
+		if err := rows.Scan(&po, &r.ID, &r.At, &r.DeliveryNote, &r.ByUserID, &r.ByName, &r.WitnessID, &r.WitnessName); err != nil {
 			return fmt.Errorf("scan receipt: %w", err)
 		}
 		orders[at[po]].Receipts = append(orders[at[po]].Receipts, r)
@@ -593,9 +595,10 @@ func fillHistory(ctx context.Context, q querier, facilityID string, orders []dom
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	prows, err := q.Query(ctx, `SELECT po_id::text, id::text, at, type, product_id::text, COALESCE(batch_id::text, ''), qty, COALESCE(choice, ''), COALESCE(note, ''),
-		COALESCE(credit_id::text, ''), COALESCE(by_user_id::text, '')
-		FROM delivery_problems WHERE facility_id = $1::uuid AND po_id = ANY($2::uuid[]) ORDER BY po_id, at, id`, facilityID, ids)
+	prows, err := q.Query(ctx, `SELECT p.po_id::text, p.id::text, p.at, p.type, p.product_id::text, COALESCE(p.batch_id::text, ''), p.qty, COALESCE(p.choice, ''), COALESCE(p.note, ''),
+		COALESCE(p.credit_id::text, ''), COALESCE(p.by_user_id::text, ''), COALESCE(u.full_name, '')
+		FROM delivery_problems p LEFT JOIN users u ON u.id = p.by_user_id
+		WHERE p.facility_id = $1::uuid AND p.po_id = ANY($2::uuid[]) ORDER BY p.po_id, p.at, p.id`, facilityID, ids)
 	if err != nil {
 		return fmt.Errorf("order problems: %w", err)
 	}
@@ -603,10 +606,48 @@ func fillHistory(ctx context.Context, q querier, facilityID string, orders []dom
 	for prows.Next() {
 		var po string
 		var p domain.POProblem
-		if err := prows.Scan(&po, &p.ID, &p.At, &p.Type, &p.ProductID, &p.BatchID, &p.Qty, &p.Choice, &p.Note, &p.CreditID, &p.ByUserID); err != nil {
+		if err := prows.Scan(&po, &p.ID, &p.At, &p.Type, &p.ProductID, &p.BatchID, &p.Qty, &p.Choice, &p.Note, &p.CreditID, &p.ByUserID, &p.ByName); err != nil {
 			return fmt.Errorf("scan problem: %w", err)
 		}
 		orders[at[po]].Problems = append(orders[at[po]].Problems, p)
 	}
-	return prows.Err()
+	if err := prows.Err(); err != nil {
+		return err
+	}
+	return fillReplyNames(ctx, q, orders)
+}
+
+// fillReplyNames resolves the display name of whoever recorded each order's reply.
+func fillReplyNames(ctx context.Context, q querier, orders []domain.PurchaseOrder) error {
+	var ids []string
+	for _, o := range orders {
+		if o.Reply != nil && o.Reply.ByUserID != "" {
+			ids = append(ids, o.Reply.ByUserID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := q.Query(ctx, `SELECT id::text, full_name FROM users WHERE id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return fmt.Errorf("reply names: %w", err)
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return fmt.Errorf("scan reply name: %w", err)
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range orders {
+		if r := orders[i].Reply; r != nil {
+			r.ByName = names[r.ByUserID]
+		}
+	}
+	return nil
 }

@@ -201,6 +201,9 @@ func TestGrowthEndToEnd(t *testing.T) {
 		xm := x.(map[string]any)
 		got[xm["indicator"].(string)] = xm
 	}
+	if got["wfa"] != nil && got["wfa"]["measured_on"] != "2026-11-28" {
+		t.Errorf("indicator measured_on: %s", raw)
+	}
 	if len(inds) != 4 || got["wfa"] == nil || got["lfa"] == nil || got["wfh"] == nil || got["hcfa"] == nil || got["wfh"]["suffix"] != " at 86 cm" {
 		t.Errorf("indicators: %s", raw)
 	}

@@ -361,7 +361,7 @@ func (s *Service) RecordReply(ctx context.Context, who authctx.Principal, id str
 		ordered[l.ProductID] = l.Qty
 	}
 	supplies := false
-	reply := domain.Reply{Courier: strings.TrimSpace(in.Courier), Text: strings.TrimSpace(in.Text), At: s.now().UTC()}
+	reply := domain.Reply{Courier: strings.TrimSpace(in.Courier), Text: strings.TrimSpace(in.Text), At: s.now().UTC(), ByUserID: who.UserID}
 	for i, l := range in.Lines {
 		qty, on := ordered[l.ProductID]
 		switch {
