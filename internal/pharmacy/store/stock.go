@@ -34,6 +34,30 @@ func (s *Postgres) MemberRole(ctx context.Context, facilityID, userID string) (s
 	return role, nil
 }
 
+// Witnesses lists the pharmacists, nurses and doctors of the facility except one user, by name.
+func (s *Postgres) Witnesses(ctx context.Context, facilityID, exceptUserID string) ([]domain.Witness, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.id::text, u.full_name, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.facility_id = $1::uuid AND m.user_id <> $2::uuid AND m.role IN ('pharmacist', 'nurse', 'doctor')
+		ORDER BY lower(u.full_name), u.id`, facilityID, exceptUserID)
+	if err != nil {
+		return nil, fmt.Errorf("list witnesses: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.Witness{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var w domain.Witness
+		if err := rows.Scan(&w.ID, &w.Name, &w.Role); err != nil {
+			return nil, fmt.Errorf("scan witness: %w", err)
+		}
+		if !seen[w.ID] {
+			seen[w.ID] = true
+			out = append(out, w)
+		}
+	}
+	return out, rows.Err()
+}
+
 func batchWhere(q domain.BatchQuery) (string, []any) {
 	args := []any{q.Today}
 	where := []string{}

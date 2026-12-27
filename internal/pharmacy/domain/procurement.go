@@ -154,6 +154,31 @@ type PurchaseOrder struct {
 	Reply         *Reply
 	ReplyKind     string
 	Forms         []Form // controlled orders only
+	Receipts      []POReceipt
+	Problems      []POProblem
+}
+
+// POReceipt is one delivery booked against an order.
+type POReceipt struct {
+	ID           string
+	At           time.Time
+	DeliveryNote string
+	ByUserID     string
+	WitnessID    string
+}
+
+// POProblem is one reported delivery problem of an order.
+type POProblem struct {
+	ID        string
+	At        time.Time
+	Type      string
+	ProductID string
+	BatchID   string
+	Qty       *int
+	Choice    string
+	Note      string
+	CreditID  string
+	ByUserID  string
 }
 
 // Subtotal is the sum of qty * unit cost.

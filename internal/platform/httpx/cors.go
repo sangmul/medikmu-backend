@@ -7,7 +7,13 @@ import (
 
 // corsAllowedHeaders includes ngrok-skip-browser-warning: ngrok's free tier shows an interstitial page to
 // browsers unless the request carries that header, so web clients sent through ngrok need it allowed.
-const corsAllowedHeaders = "Authorization, Content-Type, Idempotency-Key, x-amz-checksum-sha256, ngrok-skip-browser-warning"
+//
+// X-Device-Name and X-Platform label the session on sign-in (docs/client-guide.md tells web clients to send them).
+const corsAllowedHeaders = "Authorization, Content-Type, Idempotency-Key, x-amz-checksum-sha256, ngrok-skip-browser-warning, X-Device-Name, X-Platform"
+
+// corsExposedHeaders are the response headers a browser script may read: the file name of a PDF or CSV download
+// (Content-Disposition) and the count of patients a FHIR export left out.
+const corsExposedHeaders = "Location, Retry-After, Content-Disposition, X-Skipped-Patients"
 
 // CORS allows cross-origin browser calls from the exact origins listed (no wildcards: the API uses
 // Authorization headers). Requests without an Origin header (mobile apps, curl) pass through untouched.
@@ -39,7 +45,7 @@ func CORS(allowedOrigins []string) func(http.Handler) http.Handler {
 			}
 			h := w.Header()
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Set("Access-Control-Expose-Headers", "Location, Retry-After")
+			h.Set("Access-Control-Expose-Headers", corsExposedHeaders)
 			if isPreflight {
 				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 				h.Set("Access-Control-Allow-Headers", corsAllowedHeaders)

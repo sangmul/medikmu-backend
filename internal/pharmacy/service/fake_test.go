@@ -176,6 +176,16 @@ func (f *fakeStore) DeleteProduct(_ context.Context, fac, id string) error {
 func (f *fakeStore) MemberRole(_ context.Context, _, user string) (string, error) {
 	return f.roles[user], nil
 }
+func (f *fakeStore) Witnesses(_ context.Context, _, except string) ([]domain.Witness, error) {
+	var out []domain.Witness
+	for id, role := range f.roles {
+		if id != except && (role == "pharmacist" || role == "nurse" || role == "doctor") {
+			out = append(out, domain.Witness{ID: id, Name: id, Role: role})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
 func (f *fakeStore) GetBatch(_ context.Context, fac, id, _ string) (domain.Batch, bool, error) {
 	if fac != facA || id != batchID {
 		return domain.Batch{}, false, domain.ErrBatchNotFound

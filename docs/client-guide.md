@@ -8,7 +8,7 @@ Everything below describes behavior that is implemented and tested.
 - JSON in, JSON out: `Content-Type: application/json`. Unknown request fields are rejected with 400 (no silent ignoring).
 - Authenticated calls: `Authorization: Bearer <access_token>`.
 - **Web only:** send `ngrok-skip-browser-warning: 1` on every request, or ngrok's free tier answers with an HTML page.
-  The origin of the web app must be listed in the API's `CORS_ALLOWED_ORIGINS`. Mobile apps need neither.
+  The origin of the web app must be listed in the API's `CORS_ALLOWED_ORIGINS`. A browser may send `X-Device-Name` and `X-Platform` on sign-in and may read `Content-Disposition` (download file name), `Retry-After`, `Location` and `X-Skipped-Patients`. Mobile apps need neither.
 - Development data only: the dev URL is public. Never type real patient data into it.
 
 ## Authentication
