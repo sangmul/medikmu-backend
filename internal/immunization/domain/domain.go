@@ -12,6 +12,9 @@ import (
 // CodeCustom is the code of a vaccine that is not on the schedule; its name is free text.
 const CodeCustom = "custom"
 
+// DueMaxAgeMonths is the age up to which the due list looks at a child (the patient app's due list uses the same).
+const DueMaxAgeMonths = 24
+
 // Staff roles.
 const (
 	roleAdmin  = "admin"
@@ -21,6 +24,9 @@ const (
 
 // CanRecord reports whether a staff role may read and record doses.
 func CanRecord(role string) bool { return role == roleAdmin || role == roleDoctor || role == roleNurse }
+
+// CanExport reports whether a staff role may export the register (doctor, admin: like the emergency register).
+func CanExport(role string) bool { return role == roleAdmin || role == roleDoctor }
 
 // Errors. Handlers map them to HTTP statuses.
 var (
@@ -114,6 +120,24 @@ type Store interface {
 	Void(ctx context.Context, facilityID, id, userID, reason string, at time.Time) (Record, error)
 	// SetReaction stores the reaction of a non-voided dose. ErrDoseNotFound otherwise.
 	SetReaction(ctx context.Context, facilityID, id string, r Reaction) (Record, error)
+	// Children returns the facility's active patients born on or after bornOnOrAfter with their non-voided doses of the facility,
+	// ordered by (lower(name), id), starting at that key (inclusive) when afterID is not empty, at most limit patients.
+	Children(ctx context.Context, facilityID, bornOnOrAfter, afterName, afterID string, limit int) ([]Candidate, error)
+	// Register returns the non-voided doses given from the first date to the second (both included) with the patient's identity, oldest first.
+	Register(ctx context.Context, facilityID, from, to string) ([]RegisterRow, error)
+}
+
+// Candidate is a child with the doses recorded for them, the input of the due list.
+type Candidate struct {
+	PatientID, Name, BirthDate string
+	SortKey                    string // lower(name), the key the cursor continues from
+	Records                    []Record
+}
+
+// RegisterRow is one dose of the immunization register with who received it.
+type RegisterRow struct {
+	Record
+	MRN, PatientName, BirthDate, Sex string
 }
 
 // Link is one facility record of a family member.

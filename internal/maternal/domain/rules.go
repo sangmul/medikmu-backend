@@ -80,6 +80,26 @@ func ProgressOf(visits []Visit) []Progress {
 	return out
 }
 
+// ANCMaxGapDays is how long an active pregnancy may go without an antenatal visit (or since its booking) before it is overdue.
+const ANCMaxGapDays = 42
+
+// ANCOverdue reports whether an active pregnancy is behind on antenatal care: fewer visits than the standard asks for by the end of the
+// previous trimester (RequiredVisits, cumulative), or more than ANCMaxGapDays since the last visit, or since the booking when there is none.
+func ANCOverdue(week, visits int, lastVisit, bookedOn, today string) bool {
+	need := 0
+	for t := 1; t < Trimester(week); t++ {
+		need += RequiredVisits[t]
+	}
+	if visits < need {
+		return true
+	}
+	ref := lastVisit
+	if ref == "" {
+		ref = bookedOn
+	}
+	return ref != "" && DaysBetween(ref, today) > ANCMaxGapDays
+}
+
 // RiskFactors are the fixed risk list of a booking.
 var RiskFactors = []string{"Age under 20", "Age over 35", "Previous caesarean", "Previous miscarriage or stillbirth", "High blood pressure", "Diabetes", "Anaemia", "Twins", "Bleeding in this pregnancy", "Short stature (under 145 cm)"}
 

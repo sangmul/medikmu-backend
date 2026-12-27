@@ -143,3 +143,93 @@ func (s *Postgres) SetReaction(ctx context.Context, facilityID, id string, re do
 	}
 	return s.Get(ctx, facilityID, id)
 }
+
+// Children returns the facility's active patients born on or after a date, with their non-voided doses of the facility.
+func (s *Postgres) Children(ctx context.Context, facilityID, bornOnOrAfter, afterName, afterID string, limit int) ([]domain.Candidate, error) {
+	if !uuidRe.MatchString(facilityID) {
+		return []domain.Candidate{}, nil
+	}
+	args := []any{facilityID, bornOnOrAfter}
+	cond := ""
+	if afterID != "" {
+		if !uuidRe.MatchString(afterID) {
+			return []domain.Candidate{}, nil
+		}
+		args = append(args, afterName, afterID)
+		cond = ` AND (lower(p.full_name), p.id) >= ($3, $4::uuid)`
+	}
+	args = append(args, limit)
+	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.full_name, to_char(p.birth_date, 'YYYY-MM-DD'), lower(p.full_name) FROM patients p
+		WHERE p.facility_id = $1 AND p.archived_at IS NULL AND p.birth_date >= $2::date`+cond+
+		fmt.Sprintf(` ORDER BY lower(p.full_name), p.id LIMIT $%d`, len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list children: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.Candidate{}
+	ids := []string{}
+	at := map[string]int{}
+	for rows.Next() {
+		var c domain.Candidate
+		if err := rows.Scan(&c.PatientID, &c.Name, &c.BirthDate, &c.SortKey); err != nil {
+			return nil, fmt.Errorf("scan child: %w", err)
+		}
+		at[c.PatientID] = len(out)
+		ids = append(ids, c.PatientID)
+		out = append(out, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list children: %w", err)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	drows, err := s.pool.Query(ctx, `SELECT `+cols+from+` WHERE d.facility_id = $1 AND d.patient_id = ANY($2::uuid[]) AND d.void_at IS NULL ORDER BY d.given_on, d.created_at`, facilityID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list children doses: %w", err)
+	}
+	defer drows.Close()
+	for drows.Next() {
+		r, err := scan(drows)
+		if err != nil {
+			return nil, fmt.Errorf("scan child dose: %w", err)
+		}
+		i := at[r.PatientID]
+		out[i].Records = append(out[i].Records, r)
+	}
+	return out, drows.Err()
+}
+
+// maxRegisterRows bounds one export; a year of a facility's doses is far below it.
+const maxRegisterRows = 100000
+
+// Register returns the non-voided doses given from the first date to the second, with the patient's identity.
+func (s *Postgres) Register(ctx context.Context, facilityID, fromDate, toDate string) ([]domain.RegisterRow, error) {
+	if !uuidRe.MatchString(facilityID) {
+		return []domain.RegisterRow{}, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+cols+`, p.mrn, p.full_name, to_char(p.birth_date, 'YYYY-MM-DD'), p.sex`+from+` JOIN patients p ON p.id = d.patient_id AND p.facility_id = d.facility_id
+		WHERE d.facility_id = $1 AND d.void_at IS NULL AND d.given_on BETWEEN $2::date AND $3::date ORDER BY d.given_on, p.full_name, d.created_at, d.id LIMIT $4`,
+		facilityID, fromDate, toDate, maxRegisterRows)
+	if err != nil {
+		return nil, fmt.Errorf("immunization register: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.RegisterRow{}
+	for rows.Next() {
+		var rr domain.RegisterRow
+		var sev, note, voidBy, voidReason string
+		var voidAt *time.Time
+		r := &rr.Record
+		if err := rows.Scan(&r.ID, &r.FacilityID, &r.PatientID, &r.Code, &r.Custom, &r.Date, &r.BatchNo, &r.Expiry, &r.Site, &r.Vaccinator, &sev, &note,
+			&r.ConsentID, &r.LotID, &voidAt, &voidBy, &voidReason, &r.CreatedBy, &r.CreatedAt, &r.FacilityName, &rr.MRN, &rr.PatientName, &rr.BirthDate, &rr.Sex); err != nil {
+			return nil, fmt.Errorf("scan register: %w", err)
+		}
+		if sev != "" {
+			r.Reaction = &domain.Reaction{Severity: sev}
+		}
+		out = append(out, rr)
+	}
+	return out, rows.Err()
+}

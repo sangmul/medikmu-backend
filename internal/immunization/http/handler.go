@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/immunization/domain"
@@ -24,6 +25,8 @@ type Immunizations interface {
 	Immunizations(ctx context.Context, actor authctx.Principal, memberID string) (service.MemberOverview, error)
 	Due(ctx context.Context, actor authctx.Principal, memberID string) ([]service.DueItem, error)
 	Card(ctx context.Context, actor authctx.Principal, memberID string) (pdf.File, error)
+	DueList(ctx context.Context, actor authctx.Principal, q service.DueQuery) (service.DuePage, error)
+	ExportRegister(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error)
 }
 
 // Handler serves the endpoints.
@@ -42,6 +45,8 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	auth := httpx.RequireAuth(h.verify)
 	route := func(p string, f http.HandlerFunc) { mux.Handle(p, auth(f)) }
 	route("GET /api/v1/immunizations/schedule", h.schedule)
+	route("GET /api/v1/immunizations/due", h.dueList)
+	route("GET /api/v1/reports/immunization-register.csv", h.exportRegister)
 	route("GET /api/v1/patients/{patientId}/immunizations", h.list)
 	route("POST /api/v1/patients/{patientId}/immunizations", h.record)
 	route("POST /api/v1/immunizations/{id}/void", h.void)
@@ -263,6 +268,45 @@ func (h *Handler) due(w http.ResponseWriter, r *http.Request) {
 			"due_on": it.DueOn, "protects_against": it.ProtectsAgainst}
 	}
 	respond(w, http.StatusOK, map[string]any{"data": data})
+}
+
+func (h *Handler) dueList(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authctx.From(r.Context())
+	qs := r.URL.Query()
+	q := service.DueQuery{Status: qs.Get("status"), Vaccine: qs.Get("vaccine"), Before: qs.Get("before"), Cursor: qs.Get("cursor")}
+	if v := qs.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, &domain.ValidationError{Fields: map[string]string{"limit": "must be 1 to 100"}})
+			return
+		}
+		q.Limit = n
+	}
+	page, err := h.svc.DueList(r.Context(), actor, q)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	data := make([]map[string]any, len(page.Rows))
+	for i, it := range page.Rows {
+		data[i] = map[string]any{"patient_id": it.PatientID, "patient_name": it.PatientName, "birth_date": it.BirthDate, "age_months": it.AgeMonths, "code": it.Code,
+			"vaccine": it.Vaccine, "dose": it.Dose, "state": it.State, "due_on": it.DueOn, "days_overdue": it.DaysOverdue}
+	}
+	respond(w, http.StatusOK, map[string]any{"data": data, "next_cursor": nullable(page.Next)})
+}
+
+func (h *Handler) exportRegister(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	b, err := h.svc.ExportRegister(r.Context(), actor, q.Get("from"), q.Get("to"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="immunization-register.csv"`)
+	_, _ = w.Write(b) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
 }
 
 func (h *Handler) card(w http.ResponseWriter, r *http.Request) {
