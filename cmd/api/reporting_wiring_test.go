@@ -102,6 +102,22 @@ func TestReportingEndToEnd(t *testing.T) {
 	if code, body, _ := do("/api/v1/compliance/satusehat/fhir-bundle?from=2026-11-01&to=2026-11-30", "other"); code != 200 || strings.Contains(body, "Rendra") {
 		t.Fatalf("other facility fhir: %d %s", code, body)
 	}
+	// The immunization bundle: same role, NIK and no-store rules; a dose of the NIK patient is in, a dose of the one without is skipped.
+	exec(`INSERT INTO immunization_doses (facility_id, patient_id, code, given_on, batch_no, expiry, site, vaccinator, consent_id, created_by)
+		VALUES ($1, $2, 'dpt1', '2026-11-10', 'B-77', '2027-06-30', 'Left thigh', 'Bidan Sari', gen_random_uuid(), (SELECT id FROM users LIMIT 1))`, fac, withNIK)
+	exec(`INSERT INTO immunization_doses (facility_id, patient_id, code, given_on, batch_no, expiry, site, vaccinator, consent_id, created_by)
+		SELECT $1, id, 'bcg', '2026-11-11', 'B-78', '2027-06-30', 'Left upper arm', 'Bidan Sari', gen_random_uuid(), (SELECT id FROM users LIMIT 1) FROM patients WHERE mrn = 'MRN-2'`, fac)
+	if code, _, _ := do("/api/v1/compliance/satusehat/fhir-immunizations?from=2026-11-01&to=2026-11-30", "doctor"); code != 403 {
+		t.Fatalf("doctor fhir immunizations: %d", code)
+	}
+	code, body, h = do("/api/v1/compliance/satusehat/fhir-immunizations?from=2026-11-01&to=2026-11-30", "admin")
+	if code != 200 || !strings.HasPrefix(h["Content-Type"][0], "application/fhir+json") || h["Cache-Control"][0] != "no-store" || h["X-Skipped-Patients"][0] != "1" ||
+		!strings.Contains(body, `"resourceType":"Immunization"`) || !strings.Contains(body, `"lotNumber":"B-77"`) || !strings.Contains(body, "3174010101200001") || strings.Contains(body, "Bidan Sari") || strings.Contains(body, "B-78") {
+		t.Fatalf("fhir immunizations: %d %v %s", code, h, body)
+	}
+	if code, body, _ := do("/api/v1/compliance/satusehat/fhir-immunizations?from=2026-11-01&to=2026-11-30", "other"); code != 200 || strings.Contains(body, "Immunization\"") {
+		t.Fatalf("other facility fhir immunizations: %d %s", code, body)
+	}
 	code, body, _ = do("/api/v1/compliance/reports/visits?month=2026-11", "doctor")
 	m = asJSON(body)
 	if code != 200 || m["total"].(float64) != 1 || m["rows"].([]any)[0].(map[string]any)["payer"] != "Private" {

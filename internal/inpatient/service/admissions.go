@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/inpatient/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
@@ -591,4 +592,25 @@ func (s *Service) EatingWalking(ctx context.Context, a authctx.Principal, id str
 		return nil, err
 	}
 	return domain.Criteria(chart.Vitals, on, s.now(), s.loc), nil
+}
+
+// Flow returns, for each local date of loc from the day of from up to the day before to, how many stays were admitted and
+// discharged, oldest first, with zeros for quiet days. It takes no principal: it is the inpatient port of the dashboard, whose
+// service has authorized the caller; it returns counts only.
+func (s *Service) Flow(ctx context.Context, facilityID string, from, to time.Time, loc *time.Location) ([]domain.FlowDay, error) {
+	rows, err := s.adm.Flow(ctx, facilityID, from, to, loc.String())
+	if err != nil {
+		return nil, err
+	}
+	by := make(map[string]domain.FlowDay, len(rows))
+	for _, r := range rows {
+		by[r.Date] = r
+	}
+	var out []domain.FlowDay
+	for d := from.In(loc); d.Before(to); d = d.AddDate(0, 0, 1) {
+		date := d.Format("2006-01-02")
+		r := by[date]
+		out = append(out, domain.FlowDay{Date: date, Admitted: r.Admitted, Discharged: r.Discharged})
+	}
+	return out, nil
 }

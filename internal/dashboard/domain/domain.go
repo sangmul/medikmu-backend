@@ -141,3 +141,15 @@ type Store interface {
 type Revenue interface {
 	Collected(ctx context.Context, facilityID string, from, to time.Time) (int64, error)
 }
+
+// FlowDay is the number of admissions and discharges on one local date.
+type FlowDay struct {
+	Date                 string
+	Admitted, Discharged int
+}
+
+// Inpatient is the consumer-side port to the inpatient module: admissions and discharges per local date in [from, to), oldest
+// first, zeros included. The hospital view's chart.
+type Inpatient interface {
+	Flow(ctx context.Context, facilityID string, from, to time.Time, loc *time.Location) ([]FlowDay, error)
+}

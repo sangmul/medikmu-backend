@@ -267,6 +267,20 @@ func (s *Postgres) Linked(ctx context.Context, facilityID, patientID string) (bo
 	return ok, nil
 }
 
+// AccountOf returns the account and member of the record's active link at the facility.
+func (s *Postgres) AccountOf(ctx context.Context, facilityID, patientID string) (string, string, bool, error) {
+	var userID, memberID string
+	err := s.pool.QueryRow(ctx, `SELECT user_id::text, family_member_id::text FROM patient_links WHERE facility_id::text = $1 AND patient_id::text = $2 AND status = 'active'`,
+		strings.ToLower(facilityID), strings.ToLower(patientID)).Scan(&userID, &memberID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("find linked account: %w", err)
+	}
+	return userID, memberID, true, nil
+}
+
 // CreateCode stores a code hash for a record of the facility and retires the record's older unused codes.
 func (s *Postgres) CreateCode(ctx context.Context, facilityID, patientID string, hash []byte, expiresAt time.Time, createdBy string, now time.Time) error {
 	tx, err := s.pool.Begin(ctx)

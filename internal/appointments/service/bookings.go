@@ -519,6 +519,12 @@ func (s *Service) DoneVisits(ctx context.Context, facilityID, patientID string, 
 	return s.store.DoneVisits(ctx, facilityID, patientID, from, to, limit, offset)
 }
 
+// HasVisitSince is the rule for a staff-initiated chat: the patient has a booking or visit at the facility that is not cancelled and
+// starts at or after since. The caller (the chat service) has authorized the staff member.
+func (s *Service) HasVisitSince(ctx context.Context, facilityID, patientID, familyMemberID string, since time.Time) (bool, error) {
+	return s.store.HasVisitSince(ctx, facilityID, patientID, familyMemberID, since)
+}
+
 // HasBookingWith tells whether the account booked the family member with the doctor and the booking is not cancelled. It is the
 // rule for opening a chat; the caller (the chat service) has authorized the account.
 func (s *Service) HasBookingWith(ctx context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error) {

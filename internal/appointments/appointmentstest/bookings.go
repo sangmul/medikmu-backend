@@ -157,3 +157,17 @@ func (m *MemStore) HasBookingWith(_ context.Context, userID, familyMemberID, fac
 	}
 	return false, nil
 }
+
+func (m *MemStore) HasVisitSince(_ context.Context, facilityID, patientID, familyMemberID string, since time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		a := r.a
+		byRecord := a.Patient != nil && a.Patient.ID == patientID
+		byMember := familyMemberID != "" && a.FamilyMemberID == familyMemberID
+		if a.FacilityID == facilityID && (byRecord || byMember) && a.Status != domain.StatusCancelled && a.Kind != domain.KindOpen && !a.StartsAt.Before(since) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

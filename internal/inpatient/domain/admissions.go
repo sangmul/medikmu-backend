@@ -462,4 +462,12 @@ type AdmissionStore interface {
 	SignRound(ctx context.Context, facilityID, id, byID, byName string, date string, day int, in RoundInput, now time.Time) (Round, error)
 	AddAddendum(ctx context.Context, facilityID, id, roundID, byName, text string, now time.Time) (Addendum, error)
 	SetEatingWalking(ctx context.Context, facilityID, id, byName string, on bool, now time.Time) error
+	// Flow counts admissions and discharges per local date (zone tz) with the event in [from, to). Days without any are absent.
+	Flow(ctx context.Context, facilityID string, from, to time.Time, tz string) ([]FlowDay, error)
+}
+
+// FlowDay is the number of admissions and discharges on one local date (YYYY-MM-DD).
+type FlowDay struct {
+	Date                 string
+	Admitted, Discharged int
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"time"
 
+	immunizationdomain "github.com/sangmul/medikmu-backend/internal/immunization/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/reporting/domain"
@@ -128,14 +129,14 @@ func (s *Service) Readiness(ctx context.Context, who authctx.Principal, limit in
 
 // --- FHIR bundle ---
 
-// FHIR builds a collection bundle of finished visits in the range. Admin only. Audited with the range and counts.
-func (s *Service) FHIR(ctx context.Context, who authctx.Principal, from, to string) (map[string]any, int, error) {
+// fhirRange checks the caller (admin) and the date range of a FHIR export: both dates required, at most MaxRangeDays inclusive.
+func (s *Service) fhirRange(ctx context.Context, who authctx.Principal, from, to string) (f, t time.Time, loc *time.Location, err error) {
 	if err := allow(who, roleAdmin); err != nil {
-		return nil, 0, err
+		return f, t, nil, err
 	}
-	loc, err := s.zone(ctx, who.FacilityID)
+	loc, err = s.zone(ctx, who.FacilityID)
 	if err != nil {
-		return nil, 0, err
+		return f, t, nil, err
 	}
 	bad := map[string]string{}
 	f, okF := parseDay(from, loc)
@@ -155,7 +156,16 @@ func (s *Service) FHIR(ctx context.Context, who authctx.Principal, from, to stri
 		}
 	}
 	if len(bad) > 0 {
-		return nil, 0, invalid(bad)
+		return f, t, loc, invalid(bad)
+	}
+	return f, t, loc, nil
+}
+
+// FHIR builds a collection bundle of finished visits in the range. Admin only. Audited with the range and counts.
+func (s *Service) FHIR(ctx context.Context, who authctx.Principal, from, to string) (map[string]any, int, error) {
+	f, t, loc, err := s.fhirRange(ctx, who, from, to)
+	if err != nil {
+		return nil, 0, err
 	}
 	data, err := s.store.FHIR(ctx, who.FacilityID, f, t.AddDate(0, 0, 1))
 	if errors.Is(err, domain.ErrTooMany) {
@@ -176,14 +186,20 @@ func (s *Service) FHIR(ctx context.Context, who authctx.Principal, from, to stri
 	return bundle, data.SkippedPatients, nil
 }
 
+var fhirGender = map[string]string{"F": "female", "M": "male"}
+
+// patientEntry is the Patient resource of a bundle entry; the NIK is its identifier.
+func patientEntry(p domain.FHIRPatient) map[string]any {
+	return map[string]any{"resource": map[string]any{
+		"resourceType": "Patient", "id": p.ID,
+		"identifier": []any{map[string]any{"system": NIKSystem, "value": p.NIK}},
+		"name":       []any{map[string]any{"text": p.Name}}, "gender": fhirGender[p.Sex], "birthDate": p.BirthDate}}
+}
+
 func buildBundle(d domain.FHIRData, loc *time.Location) map[string]any {
 	entries := make([]any, 0, len(d.Patients)+len(d.Visits)*2)
-	gender := map[string]string{"F": "female", "M": "male"}
 	for _, p := range d.Patients {
-		entries = append(entries, map[string]any{"resource": map[string]any{
-			"resourceType": "Patient", "id": p.ID,
-			"identifier": []any{map[string]any{"system": NIKSystem, "value": p.NIK}},
-			"name":       []any{map[string]any{"text": p.Name}}, "gender": gender[p.Sex], "birthDate": p.BirthDate}})
+		entries = append(entries, patientEntry(p))
 	}
 	for _, v := range d.Visits {
 		period := map[string]any{"start": v.Start.In(loc).Format(time.RFC3339)}
@@ -203,6 +219,63 @@ func buildBundle(d domain.FHIRData, loc *time.Location) map[string]any {
 		}
 	}
 	return map[string]any{"resourceType": "Bundle", "type": "collection", "entry": entries}
+}
+
+// VaccineSystem identifies this system's vaccine codes (the codes of the national schedule in the immunization module). The
+// SATUSEHAT code of a vaccine (KFA) needs the national catalogue and is not mapped here.
+const VaccineSystem = "https://medikmu.id/fhir/CodeSystem/vaccine-schedule"
+
+// FHIRImmunizations builds a collection bundle of the Patient and Immunization resources of the doses given in the range, with the
+// same range, role, NIK and skipping rules as FHIR. Free text (reaction notes, the vaccinator's name) is left out. Admin only.
+// Audited with the range and counts.
+func (s *Service) FHIRImmunizations(ctx context.Context, who authctx.Principal, from, to string) (map[string]any, int, error) {
+	f, t, _, err := s.fhirRange(ctx, who, from, to)
+	if err != nil {
+		return nil, 0, err
+	}
+	data, err := s.store.FHIRImmunizations(ctx, who.FacilityID, f.Format(time.DateOnly), t.Format(time.DateOnly))
+	if errors.Is(err, domain.ErrTooMany) {
+		return nil, 0, invalid(map[string]string{"to": fmt.Sprintf("more than %d doses: use a shorter range", domain.MaxVisits)})
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	entries := make([]any, 0, len(data.Patients)+len(data.Doses))
+	for _, p := range data.Patients {
+		entries = append(entries, patientEntry(p))
+	}
+	for _, d := range data.Doses {
+		entries = append(entries, immunizationEntry(d))
+	}
+	if err := s.record(ctx, who, "satusehat.export.immunizations", "satusehat_bundle", map[string]any{"from": from, "to": to, "patients": len(data.Patients), "immunizations": len(data.Doses),
+		"skipped_patients": data.SkippedPatients}); err != nil {
+		return nil, 0, err
+	}
+	return map[string]any{"resourceType": "Bundle", "type": "collection", "entry": entries}, data.SkippedPatients, nil
+}
+
+func immunizationEntry(d domain.FHIRDose) map[string]any {
+	vaccine := map[string]any{"text": immunizationdomain.DoseName(d.Code, d.Custom)}
+	for _, sd := range immunizationdomain.Schedule() {
+		if sd.Code == d.Code {
+			vaccine["coding"] = []any{map[string]any{"system": VaccineSystem, "code": d.Code, "display": sd.Vaccine}}
+			break
+		}
+	}
+	r := map[string]any{
+		"resourceType": "Immunization", "id": d.ID, "status": "completed", "vaccineCode": vaccine,
+		"patient": map[string]any{"reference": "Patient/" + d.PatientID}, "occurrenceDateTime": d.Date, "primarySource": true,
+	}
+	if d.BatchNo != "" {
+		r["lotNumber"] = d.BatchNo
+	}
+	if d.Expiry != "" {
+		r["expirationDate"] = d.Expiry
+	}
+	if d.Site != "" {
+		r["site"] = map[string]any{"text": d.Site}
+	}
+	return map[string]any{"resource": r}
 }
 
 // --- visit report ---

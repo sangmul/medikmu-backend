@@ -333,11 +333,12 @@ func run() error {
 	reportingSvc := reportingservice.New(reportingstore.New(pool), auditor)
 	mounts = append(mounts, reportinghttp.New(reportingSvc, authSvc.VerifyAccessToken).Mount)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
-	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore))
+	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore), dashboardservice.WithInpatient(dashboardInpatient{inpatientSvc}))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
 	// Chat (#36): parent and doctor, about one family member. Opening one needs a booking with the doctor; 30 messages a minute per user.
 	chatSvc := chatservice.New(chatstore.New(pool), chatDoctors{directorySvc}, chatMembers{familySvc}, chatBookings{appointmentsSvc, directorySvc}, auditor,
-		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}))
+		chatservice.WithFiles(chatFiles{filesSvc}), chatservice.WithLabs(chatLabs{labsSvc, stack.links}), chatservice.WithNotifier(chatNotices{notifSvc}), chatservice.WithEvents(chatEvents{hub}),
+		chatservice.WithStaffStart(chatStaffDoctors{directorySvc}, stack.links, appointmentsSvc))
 	filesSvc.RegisterAuthorizer(chatMessageAttachedType, func(ctx context.Context, who authctx.Principal, f filesdomain.File) (bool, error) {
 		return chatSvc.CanReadFile(ctx, who, f.AttachedToID)
 	})

@@ -21,6 +21,7 @@ import (
 type Reporting interface {
 	Readiness(ctx context.Context, who authctx.Principal, limit int, cursor string) (domain.Readiness, error)
 	FHIR(ctx context.Context, who authctx.Principal, from, to string) (map[string]any, int, error)
+	FHIRImmunizations(ctx context.Context, who authctx.Principal, from, to string) (map[string]any, int, error)
 	Visits(ctx context.Context, who authctx.Principal, month string) (service.VisitReport, error)
 	Evidence(ctx context.Context, who authctx.Principal) (domain.Evidence, error)
 }
@@ -41,6 +42,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	auth := httpx.RequireAuth(h.verify)
 	mux.Handle("GET /api/v1/compliance/satusehat/readiness", auth(http.HandlerFunc(h.readiness)))
 	mux.Handle("GET /api/v1/compliance/satusehat/fhir-bundle", auth(http.HandlerFunc(h.fhir)))
+	mux.Handle("GET /api/v1/compliance/satusehat/fhir-immunizations", auth(http.HandlerFunc(h.fhirImmunizations)))
 	mux.Handle("GET /api/v1/compliance/reports/visits", auth(http.HandlerFunc(h.visits)))
 	mux.Handle("GET /api/v1/compliance/reports/evidence", auth(http.HandlerFunc(h.evidence)))
 }
@@ -82,6 +84,18 @@ func (h *Handler) fhir(w http.ResponseWriter, r *http.Request) {
 	a, _ := authctx.From(r.Context())
 	q := r.URL.Query()
 	bundle, skipped, err := h.svc.FHIR(r.Context(), a, q.Get("from"), q.Get("to"))
+	h.bundle(w, r, bundle, skipped, err)
+}
+
+func (h *Handler) fhirImmunizations(w http.ResponseWriter, r *http.Request) {
+	a, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	bundle, skipped, err := h.svc.FHIRImmunizations(r.Context(), a, q.Get("from"), q.Get("to"))
+	h.bundle(w, r, bundle, skipped, err)
+}
+
+// bundle writes a FHIR bundle: no-store, with the number of patients left out for lack of a NIK.
+func (h *Handler) bundle(w http.ResponseWriter, r *http.Request, bundle map[string]any, skipped int, err error) {
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -37,6 +37,9 @@ type Service struct {
 	labs     domain.Labs
 	notifier domain.Notifier
 	events   domain.Events
+	staffDoc domain.StaffDoctors
+	accounts domain.PatientAccounts
+	visits   domain.Visits
 	audit    audit.Recorder
 	now      func() time.Time
 }
@@ -55,6 +58,12 @@ func WithNotifier(n domain.Notifier) Option { return func(s *Service) { s.notifi
 
 // WithEvents delivers realtime events to the participants (#37).
 func WithEvents(e domain.Events) Option { return func(s *Service) { s.events = e } }
+
+// WithStaffStart lets a doctor open a conversation with a patient of their facility (the patient's app account, and a recent or
+// upcoming booking or visit, are required). Without it staff cannot start one.
+func WithStaffStart(d domain.StaffDoctors, a domain.PatientAccounts, v domain.Visits) Option {
+	return func(s *Service) { s.staffDoc, s.accounts, s.visits = d, a, v }
+}
 
 // WithClock replaces time.Now (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -143,6 +152,55 @@ func (s *Service) Start(ctx context.Context, a authctx.Principal, doctorID, memb
 	}
 	c, created, err := s.store.GetOrCreate(ctx, domain.Conversation{FacilityID: d.FacilityID, DoctorProfileID: d.ProfileID, DoctorUserID: d.UserID, MemberID: m.ID, PatientUserID: a.UserID})
 	return c, created, err
+}
+
+// StartAsStaff returns the conversation between the calling doctor and a patient of their facility, creating it on first use
+// (created is false when it existed). Privacy rule: only a doctor, only for a record of their own facility that is linked to an
+// app account (the patient chose to connect it) and that has a booking or visit there which is not cancelled within the last 90
+// days or in the future. The conversation is the same object the patient sees in the app; the patient is notified (ids only)
+// when it is created. Nurses and admins cannot start one: they cannot read the conversation afterwards.
+func (s *Service) StartAsStaff(ctx context.Context, a authctx.Principal, patientID string) (domain.Conversation, bool, error) {
+	if !a.HasFacility() || a.Role != domain.RoleDoctor || s.staffDoc == nil || s.accounts == nil || s.visits == nil {
+		return domain.Conversation{}, false, domain.ErrForbidden
+	}
+	if !uuidRe.MatchString(patientID) {
+		return domain.Conversation{}, false, domain.ErrPatientNotFound
+	}
+	d, err := s.staffDoc.DoctorOf(ctx, a.FacilityID, a.UserID)
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	userID, memberID, found, err := s.accounts.AccountOf(ctx, a.FacilityID, patientID)
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	if !found {
+		return domain.Conversation{}, false, domain.ErrNoPatientAccount
+	}
+	ok, err := s.visits.HasVisitSince(ctx, a.FacilityID, patientID, memberID, s.now().Add(-domain.StaffStartWindow))
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	if !ok {
+		return domain.Conversation{}, false, domain.ErrNoRecentBooking
+	}
+	c, created, err := s.store.GetOrCreate(ctx, domain.Conversation{FacilityID: a.FacilityID, DoctorProfileID: d.ProfileID, DoctorUserID: a.UserID, MemberID: memberID, PatientUserID: userID})
+	if err != nil {
+		return domain.Conversation{}, false, err
+	}
+	// The conversation belongs to this facility and doctor, whatever an older row says.
+	if c.FacilityID != a.FacilityID || c.DoctorUserID != a.UserID {
+		return domain.Conversation{}, false, domain.ErrConversationNotFound
+	}
+	e := audit.Entry{FacilityID: a.FacilityID, ActorID: a.UserID, ActorRole: a.Role, Action: "conversation.start", Resource: "conversation", ResourceID: c.ID, PatientID: patientID,
+		Metadata: map[string]any{"created": created}}
+	if err := s.audit.Record(ctx, e); err != nil {
+		return domain.Conversation{}, false, fmt.Errorf("audit conversation.start: %w", err)
+	}
+	if created {
+		s.notify(ctx, a, c)
+	}
+	return c, created, nil
 }
 
 // ListInput is GET /conversations.

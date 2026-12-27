@@ -155,6 +155,19 @@ func (s *Postgres) DoneVisits(ctx context.Context, facilityID, patientID string,
 	return out, rows.Err()
 }
 
+// HasVisitSince tells whether the facility has a booking or visit of the patient (by record, or by family member for a booking
+// from the app not yet checked in) starting at or after since that is not cancelled; future ones count.
+func (s *Postgres) HasVisitSince(ctx context.Context, facilityID, patientID, familyMemberID string, since time.Time) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM appointments WHERE facility_id::text = $1 AND kind <> 'open' AND status <> 'cancelled'
+		AND starts_at >= $4 AND (patient_id::text = $2 OR ($3 <> '' AND family_member_id::text = $3)))`,
+		strings.ToLower(facilityID), strings.ToLower(patientID), strings.ToLower(familyMemberID), since).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("check recent visit: %w", err)
+	}
+	return ok, nil
+}
+
 // HasBookingWith tells whether the account booked the member with that doctor and the booking is not cancelled.
 func (s *Postgres) HasBookingWith(ctx context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error) {
 	var ok bool

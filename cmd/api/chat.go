@@ -38,6 +38,22 @@ func (d chatDoctors) Bookable(ctx context.Context, profileID string) (chatdomain
 	return chatdomain.Doctor{ProfileID: doc.ID, UserID: doc.UserID, FacilityID: doc.Facility.ID, Name: doc.Name}, nil
 }
 
+// chatStaffDoctors resolves the calling doctor's directory profile, listed or not.
+type chatStaffDoctors struct{ svc *directoryservice.Service }
+
+var _ chatdomain.StaffDoctors = chatStaffDoctors{}
+
+func (d chatStaffDoctors) DoctorOf(ctx context.Context, facilityID, userID string) (chatdomain.Doctor, error) {
+	doc, err := d.svc.ByUser(ctx, facilityID, userID)
+	if errors.Is(err, directorydomain.ErrNotFound) {
+		return chatdomain.Doctor{}, chatdomain.ErrDoctorNotFound
+	}
+	if err != nil {
+		return chatdomain.Doctor{}, err
+	}
+	return chatdomain.Doctor{ProfileID: doc.ID, UserID: doc.UserID, FacilityID: doc.Facility.ID, Name: doc.Name}, nil
+}
+
 // chatMembers is the access rule: the family member must be the caller's.
 type chatMembers struct{ family *familyservice.Service }
 

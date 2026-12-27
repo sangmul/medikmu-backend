@@ -199,6 +199,35 @@ func TestFacilityWideLists(t *testing.T) {
 	if code, m, _ := do("doc", "/api/v1/reports/immunization-register.csv?from=2026-02-01&to=2026-01-01"); code != 422 || errCode(m) != "validation_failed" {
 		t.Errorf("reversed range: %d %v", code, m)
 	}
+	// KIPI export and coverage report: doctor and admin only, severity only (never the note), counts only.
+	exec(`UPDATE immunization_doses SET reaction_severity = 'Moderate', reaction_note = 'bengkak di paha' WHERE patient_id = $1`, bima)
+	kipiPath := "/api/v1/reports/kipi.csv?from=" + from + "&to=" + to
+	if code, _, _ := do("nurse", kipiPath); code != 403 {
+		t.Errorf("nurse exports KIPI: %d", code)
+	}
+	code, _, rec = do("doc", kipiPath)
+	kipi := rec.Body.String()
+	if code != 200 || !strings.Contains(rec.Header().Get("Content-Disposition"), "kipi.csv") || strings.Count(kipi, "\n") != 2 || !strings.Contains(kipi, ",Moderate") || strings.Contains(kipi, "bengkak") {
+		t.Errorf("kipi: %d %q", code, kipi)
+	}
+	covPath := "/api/v1/reports/immunization-coverage?from=" + from + "&to=" + to
+	if code, _, _ := do("nurse", covPath); code != 403 {
+		t.Errorf("nurse reads coverage: %d", code)
+	}
+	code, cov, _ := do("doc", covPath)
+	if rows, _ := cov["data"].([]any); code != 200 || len(rows) != 20 || cov["from"] != from || cov["to"] != to {
+		t.Errorf("coverage: %d %v", code, cov)
+	}
+	code, _, rec = do("doc", "/api/v1/reports/immunization-coverage.csv?from="+from+"&to="+to)
+	if code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") || strings.Count(rec.Body.String(), "\n") != 21 {
+		t.Errorf("coverage csv: %d %q", code, rec.Body.String())
+	}
+	if code, m, _ := do("doc", "/api/v1/reports/immunization-coverage?from=x&to=y"); code != 422 || errCode(m) != "validation_failed" {
+		t.Errorf("coverage with a bad range: %d %v", code, m)
+	}
+	if auditCount("immunization.export.kipi") != 1 || auditCount("immunization.report.coverage") != 2 {
+		t.Errorf("audit rows: kipi %d, coverage %d", auditCount("immunization.export.kipi"), auditCount("immunization.report.coverage"))
+	}
 	// Voided doses leave the register.
 	exec(`UPDATE immunization_doses SET void_at = now(), void_by = $1, void_reason = 'entered by mistake' WHERE patient_id = $2`, nurseID, bima)
 	if _, _, rec := do("doc", regPath); strings.Count(rec.Body.String(), "\n") != 1 {

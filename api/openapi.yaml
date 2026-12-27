@@ -8183,10 +8183,13 @@ paths:
     post:
       tags: [chat]
       operationId: startConversation
-      summary: Open a chat with a doctor about a family member
+      summary: Open a chat (the parent with a doctor, or a doctor with a patient)
       description: |
-        Patient context. Get-or-create and idempotent: one conversation per (doctor, family member). 201 when new, 200 with the existing one.
-        Allowed only for a family member the caller owns (404 `family_member_not_found`, also for another account's member) who has at least one booking with this doctor that is not cancelled (403 `chat_not_allowed`). 404 `doctor_not_found` for an unknown or unlisted doctor. Staff get 403. `Cache-Control: no-store`.
+        Get-or-create and idempotent: 201 when new, 200 with the existing one. `Cache-Control: no-store`. Two callers, one conversation object, so what a doctor opens shows up in the patient app.
+
+        **Patient context** (body `doctor_id` and `family_member_id`). One conversation per (doctor, family member). Allowed only for a family member the caller owns (404 `family_member_not_found`, also for another account's member) who has at least one booking with this doctor that is not cancelled (403 `chat_not_allowed`). 404 `doctor_not_found` for an unknown or unlisted doctor. The answer has `doctor`, `family_member` and `reply_time`.
+
+        **Staff context** (body `patient_id`, the patient record of the caller's facility). Doctors only (a nurse, admin or other staff role gets 403 `forbidden`: a nurse cannot read the conversation afterwards, so she cannot open it; revisit with the chat roles). The doctor must have a directory profile at the facility. Privacy rule, checked in the service in this order: the record must be linked to a patient-app account (the family chose to connect it; 422 `no_patient_account`, also for a record that does not exist at the caller's facility) and must have a booking or visit at the caller's facility that is not cancelled, starting within the last 90 days or in the future (403 `no_recent_booking`). A malformed `patient_id` is 404 `patient_not_found`. The conversation is the doctor's with the account's family member (the same one the parent opens from the app, so it is idempotent across both paths). When it is created the patient gets a chat notification (ids only, never text). Every success, new or existing, is audited as `conversation.start` with the patient record id and the conversation id. The answer is the staff item (`patient` with `id`, `user_id`, `parent_name`, `child_name`). The patient-side rules above are unchanged: a patient account that sends `patient_id` still has to send `doctor_id` and `family_member_id`.
       security:
         - bearerAuth: []
       requestBody:
@@ -8195,10 +8198,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [doctor_id, family_member_id]
+              description: Patient context sends `doctor_id` and `family_member_id`; staff context sends `patient_id`.
               properties:
-                doctor_id: { type: string, format: uuid, description: The public doctor id of the directory }
-                family_member_id: { type: string, format: uuid }
+                doctor_id: { type: string, format: uuid, description: The public doctor id of the directory (patient context) }
+                family_member_id: { type: string, format: uuid, description: Patient context }
+                patient_id: { type: string, format: uuid, description: The patient record of the doctor's facility (staff context) }
       responses:
         "200":
           description: The conversation already existed
@@ -10165,7 +10169,7 @@ paths:
       operationId: getDashboardStats
       summary: The numbers of the caller's home screen
       description: |
-        One call per role; `view` in the answer says which. `doctor` gets `doctor`; `nurse` and `staff` get `queue`; `admin` gets `clinic` (`hospital` for a hospital, `pharmacy` for a pharmacy; the owner of a `solo_doctor` practice gets `doctor`, as its only doctor, and may still ask `view=clinic`); `pharmacist` gets `pharmacy`; `finance` is 403 (its dashboard belongs to billing). An admin may pass `view=doctor` (with `doctor_id`, a doctor of the facility; the owner of a solo practice may omit it or pass their own id) or `view=queue`; any other override is 403 and an unknown view is 422 `invalid_request` with `details.view`. Only today in the facility's time zone is supported: `date` must be today or absent (422 otherwise). Every count is filtered by the caller's facility, and "today" starts at local midnight (WIB, WITA and WIT). Sections whose source does not exist (stock, pharmacy sales, wards, triage, emergency, alerts) are `null`, never an error. The answer is cached for 30 seconds per facility, user and view; it carries an `ETag` and honours `If-None-Match` with 304. Each call writes one `dashboard.read` audit row (the view only). Patient names appear only in the doctor view (`next_patient.patient_name`). Deviations from the first plan: the cache is in memory per instance, not Redis; `lab_results_to_review` counts resulted, not yet reviewed results of orders the doctor placed.
+        One call per role; `view` in the answer says which. `doctor` gets `doctor`; `nurse` and `staff` get `queue`; `admin` gets `clinic` (`hospital` for a hospital, `pharmacy` for a pharmacy; the owner of a `solo_doctor` practice gets `doctor`, as its only doctor, and may still ask `view=clinic`); `pharmacist` gets `pharmacy`; `finance` is 403 (its dashboard belongs to billing). An admin may pass `view=doctor` (with `doctor_id`, a doctor of the facility; the owner of a solo practice may omit it or pass their own id) or `view=queue`; any other override is 403 and an unknown view is 422 `invalid_request` with `details.view`. Only today in the facility's time zone is supported: `date` must be today or absent (422 otherwise). Every count is filtered by the caller's facility, and "today" starts at local midnight (WIB, WITA and WIT). Sections whose source does not exist (stock, pharmacy sales, wards, triage, emergency, alerts) are `null`, never an error. The hospital view's `admissions_discharges` is the last 7 local days of admissions and discharges per day, from the inpatient module. There is no module for ambulances or the on-call list, so the hospital view has no `ambulances` and no `on_call` keys at all (absent, not null, and no placeholder numbers) until those modules exist. The answer is cached for 30 seconds per facility, user and view; it carries an `ETag` and honours `If-None-Match` with 304. Each call writes one `dashboard.read` audit row (the view only). Patient names appear only in the doctor view (`next_patient.patient_name`). Deviations from the first plan: the cache is in memory per instance, not Redis; `lab_results_to_review` counts resulted, not yet reviewed results of orders the doctor placed.
       security:
         - bearerAuth: []
       parameters:
@@ -10802,6 +10806,34 @@ paths:
       summary: A FHIR collection bundle of finished visits
       description: |
         Admin only. `from` and `to` are required Asia/Jakarta dates (the facility's time zone), at most 93 days inclusive, and at most 5,000 visits. The bundle holds a Patient, an Encounter (`finished`, ambulatory) per finished visit and a Condition (ICD-10) per coded, not removed diagnosis of the visit, linked to its Encounter; a visit without a coded diagnosis gives an Encounter only. Patients without a 16-digit NIK are left out with their visits; `X-Skipped-Patients` tells how many (a count only). References use this system's ids: before a real upload the SATUSEHAT patient id must be looked up from the NIK, which needs facility credentials and is not built here. The bundle contains medical data and the NIK: audited as `satusehat.export` (range and counts), never logged, `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Skipped-Patients: { schema: { type: integer }, description: Patients left out for lack of a NIK }
+          content:
+            application/fhir+json:
+              schema:
+                type: object
+                properties:
+                  resourceType: { type: string, enum: [Bundle] }
+                  type: { type: string, enum: [collection] }
+                  entry: { type: array, items: { type: object } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/fhir-immunizations:
+    get:
+      tags: [reporting]
+      operationId: getSatusehatFhirImmunizations
+      summary: A FHIR collection bundle of immunizations given
+      description: |
+        Admin only, like `fhir-bundle` and with the same conventions: `from` and `to` are required dates (the dose date, a calendar date), at most 93 days inclusive, and at most 5,000 doses (422 beyond that); `application/fhir+json`; patients without a 16-digit NIK are left out with their doses and `X-Skipped-Patients` counts them. The bundle holds a Patient (NIK as identifier, same shape as in `fhir-bundle`) and an Immunization (R4, `status` completed, `occurrenceDateTime` the dose date, `lotNumber`, `expirationDate`, `site.text`, `vaccineCode.text` and, for a schedule vaccine, a coding with this system's schedule code, system `https://medikmu.id/fhir/CodeSystem/vaccine-schedule`) per not voided dose given in the range. The national vaccine code (KFA) is not mapped. Reaction notes, severities and the vaccinator's name are not included (KIPI has its own export). Medical data and the NIK: audited as `satusehat.export.immunizations` (range and counts), never logged, `Cache-Control: no-store`. Nothing is sent to SATUSEHAT.
       security:
         - bearerAuth: []
       parameters:
@@ -12317,6 +12349,85 @@ paths:
         doses are left out. Header `Date,MRN,Patient,Birth date,Sex,Vaccine,Dose,Batch no,Expiry,Site,Vaccinator,Reaction`; `Reaction` is the severity only,
         free-text notes are never exported. Medical-data export, audited as `immunization.export.register` (dates and row count). Cells that start with a
         formula character are prefixed with an apostrophe. `Content-Disposition` attachment `immunization-register.csv`, `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/immunization-coverage:
+    get:
+      tags: [immunization]
+      operationId: getImmunizationCoverage
+      summary: Immunization coverage by vaccine and dose
+      description: >-
+        Doctor, admin (like the register). One row per dose of the national schedule (`GET /immunizations/schedule`), in schedule order, for `from` to `to`
+        (both included, at most 366 days). `eligible` counts the facility's active children for whom the dose fell due in the period (birth date plus the dose's
+        age in months); `given` counts those who had received it by `to` (voided doses do not count). `percent` is given over eligible with one decimal, null
+        when nobody was eligible. Only the facility's own recorded doses are counted: a child vaccinated elsewhere counts as not given. Counts only, no patient
+        data; audited as `immunization.report.coverage` (dates and eligible total). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  from: { type: string, format: date }
+                  to: { type: string, format: date }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        code: { type: string, example: dpt1 }
+                        vaccine: { type: string, example: DPT-HB-Hib }
+                        dose: { type: string, example: Dose 1 }
+                        eligible: { type: integer, example: 12 }
+                        given: { type: integer, example: 9 }
+                        percent: { type: number, nullable: true, example: 75.0 }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/immunization-coverage.csv:
+    get:
+      tags: [immunization]
+      operationId: exportImmunizationCoverage
+      summary: Immunization coverage as CSV
+      description: >-
+        The same rows and rules as `GET /reports/immunization-coverage`. Header `Code,Vaccine,Dose,Eligible,Given,Coverage %`; the last cell is empty when
+        nobody was eligible. `Content-Disposition` attachment `immunization-coverage.csv`, `Cache-Control: no-store`. Audited as `immunization.report.coverage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/kipi.csv:
+    get:
+      tags: [immunization]
+      operationId: exportKipi
+      summary: Adverse events following immunization (KIPI) as CSV
+      description: >-
+        Doctor, admin. The recorded reactions of the doses given from `from` to `to`, both included, at most 366 days, oldest first; voided doses are left out.
+        Header `Date given,MRN,Patient,Birth date,Sex,Vaccine,Dose,Batch no,Expiry,Site,Severity`; `Severity` is Mild, Moderate or Severe. The free-text
+        reaction note and the vaccinator's name are never exported (the reaction date is not recorded: the date is the dose's). Medical-data export, audited as
+        `immunization.export.kipi` (dates and row count). Cells that start with a formula character are prefixed with an apostrophe. `Content-Disposition`
+        attachment `kipi.csv`, `Cache-Control: no-store`.
       security:
         - bearerAuth: []
       parameters:
@@ -16715,6 +16826,17 @@ components:
                   patients: { type: integer }
                   on_duty: { type: string, nullable: true }
                   avg_wait_minutes: { type: integer, nullable: true }
+            admissions_discharges:
+              type: array
+              nullable: true
+              description: |
+                The last 7 local days of the facility's time zone, oldest first, today last, one item per day (zeros included), from the inpatient admissions (`admitted_at`, `discharged_at`). Counts only. Null only when the inpatient source is not wired.
+              items:
+                type: object
+                properties:
+                  date: { type: string, format: date, example: "2026-12-02" }
+                  admitted: { type: integer, example: 3 }
+                  discharged: { type: integer, example: 2 }
             wards: { type: object, nullable: true }
             triage: { type: object, nullable: true }
             emergency: { type: object, nullable: true }

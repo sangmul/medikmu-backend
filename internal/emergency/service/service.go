@@ -16,6 +16,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/emergency/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -619,14 +620,6 @@ func (s *Service) Summary(ctx context.Context, a authctx.Principal, date string)
 
 var csvHeader = []string{"Number", "Arrived", "Name", "Age", "Sex", "Arrival", "Complaint", "Triage", "Seen", "Waited (min)", "Outcome", "Destination", "Closed", "Medicines given"}
 
-// safe stops a spreadsheet from running a cell as a formula.
-func safe(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 func sexLabel(s string) string {
 	switch s {
 	case "F":
@@ -676,8 +669,8 @@ func (s *Service) ExportRegister(ctx context.Context, a authctx.Principal, from,
 		if c.Outcome != nil {
 			outcome, dest = strings.ToUpper(c.Outcome.Kind[:1])+c.Outcome.Kind[1:], c.Outcome.Destination
 		}
-		_ = w.Write([]string{safe(c.Number), ts(&c.ArrivedAt), safe(c.Name), safe(c.Age), sexLabel(c.Sex), domain.ArrivalLabel(c.Arrival), safe(c.Complaint),
-			strconv.Itoa(c.Triage), ts(c.SeenAt), waited, outcome, safe(dest), ts(c.ClosedAt), safe(r.Medicines)})
+		_ = w.Write([]string{csvsafe.Cell(c.Number), ts(&c.ArrivedAt), csvsafe.Cell(c.Name), csvsafe.Cell(c.Age), sexLabel(c.Sex), domain.ArrivalLabel(c.Arrival), csvsafe.Cell(c.Complaint),
+			strconv.Itoa(c.Triage), ts(c.SeenAt), waited, outcome, csvsafe.Cell(dest), ts(c.ClosedAt), csvsafe.Cell(r.Medicines)})
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
