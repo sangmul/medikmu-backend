@@ -290,7 +290,7 @@ func TestStockChecksFollowThePharmacy(t *testing.T) {
 		t.Fatalf("%v %+v", err, v.Checks)
 	}
 	for _, c := range v.Checks {
-		if c.ID == "stock" && (c.Detail != "2 count differences not posted." || c.ActionTo != "/accounting/inventory") {
+		if c.ID == "stock" && (c.Detail != "2 count differences not posted." || c.ActionTo != "/accounting/inventory-value") {
 			t.Errorf("stock %+v", c)
 		}
 		if c.ID == "controlled" && c.Detail != "Day 12 has no witnessed count." {

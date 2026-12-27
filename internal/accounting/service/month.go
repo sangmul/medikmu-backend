@@ -176,7 +176,7 @@ func (s *Service) month(ctx context.Context, facilityID, monthS string) (MonthVi
 		} else {
 			stock.State = StateOpen
 			stock.Detail = fmt.Sprintf("%d count differences not posted.", open)
-			stock.ActionLabel, stock.ActionTo = "Post count differences", "/accounting/inventory"
+			stock.ActionLabel, stock.ActionTo = "Post count differences", "/accounting/inventory-value"
 		}
 		ok, detail, err := s.inv.ControlledSigned(ctx, facilityID, monthS)
 		if err != nil {
@@ -185,6 +185,7 @@ func (s *Service) month(ctx context.Context, facilityID, monthS string) (MonthVi
 		controlled.Detail = detail
 		if !ok {
 			controlled.State = StateOpen
+			controlled.ActionLabel, controlled.ActionTo = "Open the controlled drugs book", "/pharmacy/controlled"
 		}
 	}
 
