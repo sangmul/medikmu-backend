@@ -314,7 +314,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor, accountingservice.WithTaxIDKey(taxKey))
+	accountingSvc := accountingservice.New(accountingstore.New(pool), accountingBills{billingSvc}, auditor, accountingservice.WithTaxIDKey(taxKey), accountingservice.WithInventory(accountingInventory{pharmacySvc}))
 	mounts = append(mounts, accountingMount(accountingSvc, authSvc.VerifyAccessToken))
 	// Quality (#52): incident reports, hand hygiene rounds and the medical waste log. The compliance summary counts from it.
 	qualitySvc := qualityservice.New(qualitystore.New(pool), qualityPatients{patientsSvc}, auditor)

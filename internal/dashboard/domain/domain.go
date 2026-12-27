@@ -21,6 +21,7 @@ const (
 const (
 	KindHospital = "hospital"
 	KindPharmacy = "pharmacy"
+	KindSolo     = "solo_doctor"
 )
 
 // Errors.

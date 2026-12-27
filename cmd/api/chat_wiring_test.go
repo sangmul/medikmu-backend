@@ -188,7 +188,7 @@ func TestChatEndToEnd(t *testing.T) {
 	}
 	if _, list := api("GET", "/api/v1/conversations?unread=true", "doc", nil); len(list["conversations"].([]any)) != 1 {
 		t.Fatalf("doctor's unread list: %v", list)
-	} else if c := list["conversations"].([]any)[0].(map[string]any); c["unread_count"] != float64(1) || c["patient"].(map[string]any)["parent_name"] != "Ibu Uji" || c["patient"].(map[string]any)["child_name"] != "Salsabila Nur" ||
+	} else if c := list["conversations"].([]any)[0].(map[string]any); c["unread_count"] != float64(1) || c["patient"].(map[string]any)["parent_name"] != "Ibu Uji" || c["patient"].(map[string]any)["child_name"] != "Salsabila Nur" || c["patient"].(map[string]any)["user_id"] != userA ||
 		c["last_message"].(map[string]any)["preview"] != "Anak saya demam sejak semalam" {
 		t.Errorf("staff item: %v", c)
 	}

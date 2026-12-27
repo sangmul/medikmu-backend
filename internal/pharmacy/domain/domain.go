@@ -94,4 +94,5 @@ type Store interface {
 	RxStore
 	SaleStore
 	ReportStore
+	BooksStore
 }

@@ -14,6 +14,8 @@ import (
 	accountingstore "github.com/sangmul/medikmu-backend/internal/accounting/store"
 	billingservice "github.com/sangmul/medikmu-backend/internal/billing/service"
 	billingstore "github.com/sangmul/medikmu-backend/internal/billing/store"
+	pharmacyservice "github.com/sangmul/medikmu-backend/internal/pharmacy/service"
+	pharmacystore "github.com/sangmul/medikmu-backend/internal/pharmacy/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
@@ -326,7 +328,7 @@ func TestAccountingMonthLockEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	au := audit.NewPostgres(pool)
 	billSvc := billingservice.New(billingstore.New(pool), nil, nil, nil, au)
-	svc := accountingservice.New(accountingstore.New(pool), accountingBills{billSvc}, au)
+	svc := accountingservice.New(accountingstore.New(pool), accountingBills{billSvc}, au, accountingservice.WithInventory(accountingInventory{pharmacyservice.New(pharmacystore.New(pool), au)}))
 	principals := map[string]authctx.Principal{}
 	verify := func(token string) (authctx.Principal, error) {
 		if p, ok := principals[token]; ok {
@@ -463,14 +465,15 @@ func TestAccountingMonthLockEndToEnd(t *testing.T) {
 	if _, err := pool.Exec(ctx, `DELETE FROM month_closes WHERE facility_id = $1`, fac); err == nil {
 		t.Error("a locked month cannot be deleted")
 	}
-	// Stock endpoints need a pharmacy inventory, which this facility does not have.
-	for _, p := range []string{"/accounting/inventory-value", "/accounting/stock-adjustments/unposted"} {
-		if code, m := do("GET", "/api/v1"+p, "finance", nil); code != 404 || errCode(m) != "pharmacy_not_enabled" {
-			t.Errorf("%s: %d %v", p, code, m)
-		}
+	// A facility without any stock still answers the stock endpoints: an empty value, nothing to post.
+	if code, m := do("GET", "/api/v1/accounting/inventory-value", "finance", nil); code != 200 || m["total"].(float64) != 0 || len(m["by_group"].([]any)) != 0 {
+		t.Errorf("inventory value without stock: %d %v", code, m)
 	}
-	if code, m := do("POST", "/api/v1/accounting/stock-adjustments/post", "admin", map[string]any{"movement_ids": []string{"x"}}); code != 404 {
-		t.Errorf("post without pharmacy: %d %v", code, m)
+	if code, m := do("GET", "/api/v1/accounting/stock-adjustments/unposted", "finance", nil); code != 200 || len(m["pending"].([]any)) != 0 {
+		t.Errorf("unposted without stock: %d %v", code, m)
+	}
+	if code, m := do("POST", "/api/v1/accounting/stock-adjustments/post", "admin", map[string]any{"movement_ids": []string{"x"}}); code != 422 {
+		t.Errorf("post without stock: %d %v", code, m)
 	}
 }
 

@@ -122,6 +122,8 @@ paths:
       operationId: switchFacility
       summary: Change the active facility of the session
       description: |
+        Needs **both** the access token (`Authorization: Bearer`) and the `refresh_token` in the body; without the bearer token the answer is 401 `unauthorized`,
+        with a missing or unknown refresh token 401 `invalid_token`.
         Rotates the refresh token and returns tokens scoped to the chosen facility.
         An empty `facility_id` switches to the personal (patient) context.
         A rejected switch (403) does not consume the refresh token.
@@ -8145,7 +8147,7 @@ paths:
       operationId: listConversations
       summary: My conversations
       description: |
-        A parent sees their own; a doctor sees their own; a facility admin sees the facility's. Newest activity first. Staff lists are audited (`conversation.list`, no patient id). A patient item has `doctor`, `family_member` and `reply_time`; a staff item has `patient` (`id` is the linked record at the facility or null, `parent_name`, `child_name`). `last_message.preview` names attachments (`[Foto]`, `[Hasil lab]`) and never carries their content. `q` matches names and message text. `Cache-Control: no-store`.
+        A parent sees their own; a doctor sees their own; a facility admin sees the facility's. Newest activity first. Staff lists are audited (`conversation.list`, no patient id). A patient item has `doctor`, `family_member` and `reply_time`; a staff item has `patient` (`id` is the linked record at the facility or null, `user_id` is the account holder who chats, `parent_name`, `child_name`). `last_message.preview` names attachments (`[Foto]`, `[Hasil lab]`) and never carries their content. `q` matches names and message text. `Cache-Control: no-store`.
       security:
         - bearerAuth: []
       parameters:
@@ -9522,7 +9524,7 @@ paths:
         Roles `admin`, `finance`. Stock at cost by batch (quantity x batch cost) grouped by product group, from the pharmacy module's inventory interface; batches without
         a cost are counted in `without_cost` and left out. `cost_per_day` is the cost of medicines sold (account 5100) over the last 30 days divided by 30 and `days_of_stock`
         is `total / cost_per_day` (null when nothing was sold). `reconciliation.books` is the balance of account 1300; the explained part is the count differences not
-        posted yet. 404 `pharmacy_not_enabled` when the facility has no pharmacy inventory.
+        posted yet. A facility without stock (or without a pharmacy) answers with zeros and an empty `by_group`, never 404. `expiring` counts live batches that expire within 90 days (`within_30`: batches within 30 days); expired and quarantined batches are not part of the value.
       security: [{ bearerAuth: [] }]
       responses:
         "200": { description: Value, content: { application/json: { schema: { $ref: "#/components/schemas/InventoryValue" } } } }
@@ -9534,7 +9536,7 @@ paths:
       tags: [accounting]
       operationId: listUnpostedStockAdjustments
       summary: Stock count differences not yet in the books
-      description: Roles `admin`, `finance`. Movements already posted are left out; `unvalued` ones (no unit cost) cannot be posted. 404 `pharmacy_not_enabled` without a pharmacy inventory.
+      description: Roles `admin`, `finance`. Movements already posted are left out; `unvalued` ones (no unit cost) cannot be posted. The movements are the pharmacy's stock adjustments (counts) and write-offs of the facility; a facility without stock has none (empty lists, never 404).
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: from, in: query, schema: { type: string, format: date } }
@@ -10091,7 +10093,7 @@ paths:
       operationId: getDashboardStats
       summary: The numbers of the caller's home screen
       description: |
-        One call per role; `view` in the answer says which. `doctor` gets `doctor`; `nurse` and `staff` get `queue`; `admin` gets `clinic` (`hospital` for a hospital, `pharmacy` for a pharmacy); `pharmacist` gets `pharmacy`; `finance` is 403 (its dashboard belongs to billing). An admin may pass `view=doctor` (with `doctor_id`, a doctor of the facility) or `view=queue`; any other override is 403 and an unknown view is 422 `invalid_request` with `details.view`. Only today in the facility's time zone is supported: `date` must be today or absent (422 otherwise). Every count is filtered by the caller's facility, and "today" starts at local midnight (WIB, WITA and WIT). Sections whose source does not exist (stock, pharmacy sales, wards, triage, emergency, alerts) are `null`, never an error. The answer is cached for 30 seconds per facility, user and view; it carries an `ETag` and honours `If-None-Match` with 304. Each call writes one `dashboard.read` audit row (the view only). Patient names appear only in the doctor view (`next_patient.patient_name`). Deviations from the first plan: the cache is in memory per instance, not Redis; `lab_results_to_review` counts resulted, not yet reviewed results of orders the doctor placed.
+        One call per role; `view` in the answer says which. `doctor` gets `doctor`; `nurse` and `staff` get `queue`; `admin` gets `clinic` (`hospital` for a hospital, `pharmacy` for a pharmacy; the owner of a `solo_doctor` practice gets `doctor`, as its only doctor, and may still ask `view=clinic`); `pharmacist` gets `pharmacy`; `finance` is 403 (its dashboard belongs to billing). An admin may pass `view=doctor` (with `doctor_id`, a doctor of the facility; the owner of a solo practice may omit it or pass their own id) or `view=queue`; any other override is 403 and an unknown view is 422 `invalid_request` with `details.view`. Only today in the facility's time zone is supported: `date` must be today or absent (422 otherwise). Every count is filtered by the caller's facility, and "today" starts at local midnight (WIB, WITA and WIT). Sections whose source does not exist (stock, pharmacy sales, wards, triage, emergency, alerts) are `null`, never an error. The answer is cached for 30 seconds per facility, user and view; it carries an `ETag` and honours `If-None-Match` with 304. Each call writes one `dashboard.read` audit row (the view only). Patient names appear only in the doctor view (`next_patient.patient_name`). Deviations from the first plan: the cache is in memory per instance, not Redis; `lab_results_to_review` counts resulted, not yet reviewed results of orders the doctor placed.
       security:
         - bearerAuth: []
       parameters:
@@ -10882,7 +10884,9 @@ paths:
       operationId: saveComplianceDoc
       summary: Save or remove one of the clinic's papers
       description: |
-        Admin only. An empty `reference` removes the paper (200 with `state: none`). `date` must be a real date that is not in the future; `until` is accepted only for kinds with an end date, must not be before `date` and at most 15 years ahead; `note` at most 300 characters; `file_id` must be a ready `permit_document` upload. 404 `unknown_kind`. Audited as `compliance.doc.save`.
+        Admin only. This is a **full replace**, not a patch: the stored paper becomes exactly what the body says, so every field that is omitted or `null`
+        is cleared, `file_id` included. A client that edits only the note must send the current `reference`, `date`, `until` and `file_id` again, or the
+        attached file is dropped from the paper. An empty `reference` removes the paper (200 with `state: none`). `date` must be a real date that is not in the future; `until` is accepted only for kinds with an end date, must not be before `date` and at most 15 years ahead; `note` at most 300 characters; `file_id` must be a ready `permit_document` upload. 404 `unknown_kind`. Audited as `compliance.doc.save`.
       security:
         - bearerAuth: []
       parameters:
@@ -16944,6 +16948,7 @@ components:
           description: Staff context only
           properties:
             id: { type: string, format: uuid, nullable: true }
+            user_id: { type: string, format: uuid, description: "The account holder who chats (the parent). Matches the `user_id` of WebSocket `presence` and `typing` frames, so a client can find the conversation of a frame. An id only; staff of the facility already see this person through the booking." }
             parent_name: { type: string }
             child_name: { type: string }
     ChatMessage:

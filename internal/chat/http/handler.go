@@ -114,7 +114,7 @@ func conversationBody(c domain.Conversation, patientSide bool) map[string]any {
 		body["reply_time"] = service.ReplyTime
 		return body
 	}
-	body["patient"] = map[string]any{"id": nilIfEmpty(c.PatientID), "parent_name": c.ParentName, "child_name": c.MemberName}
+	body["patient"] = map[string]any{"id": nilIfEmpty(c.PatientID), "user_id": c.PatientUserID, "parent_name": c.ParentName, "child_name": c.MemberName}
 	return body
 }
 

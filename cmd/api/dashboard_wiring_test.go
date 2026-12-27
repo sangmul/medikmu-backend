@@ -382,6 +382,23 @@ func TestDashboardEndToEnd(t *testing.T) {
 		t.Errorf("a pharmacist of the clinic sees the pharmacy's queue: %v", ph)
 	}
 
+	// A solo practice: the owner (only an admin) counts as the doctor of the practice (#164 keeps the wider role model open).
+	solo := facility("Praktik dr. Mandiri", "solo_doctor", "Asia/Jakarta")
+	soloOwner := person("soloOwner", solo, "admin", "dr. Mandiri")
+	sp := patient(solo, "Pasien Mandiri")
+	visit(solo, soloOwner, sp, "done", "2026-12-02T01:00:00Z", "2026-12-02T00:50:00Z", "2026-12-02T01:00:00Z")
+	for _, q := range []string{"", "?view=doctor", "?view=doctor&doctor_id=" + soloOwner} {
+		if code, v, _ := get("soloOwner", q, ""); code != 200 || v["view"] != "doctor" || num(v, "patients_today") != 1 {
+			t.Errorf("solo owner %q: %d %v", q, code, v)
+		}
+	}
+	if code, v, _ := get("soloOwner", "?view=clinic", ""); code != 200 || v["view"] != "clinic" {
+		t.Errorf("solo owner clinic view: %d %v", code, v)
+	}
+	if code, _, _ := get("soloOwner", "?view=doctor&doctor_id="+docA, ""); code != 404 {
+		t.Errorf("solo owner reading a doctor of another facility: %d", code)
+	}
+
 	// Hospital: the outpatient part and the laboratory; the other sections stay null.
 	hosp := facility("RS Harapan", "hospital", "Asia/Jakarta")
 	person("hospAdmin", hosp, "admin", "Admin RS")
