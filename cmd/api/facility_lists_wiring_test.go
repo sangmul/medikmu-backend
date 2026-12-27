@@ -134,9 +134,17 @@ func TestFacilityWideLists(t *testing.T) {
 	if m["next_cursor"] != nil {
 		t.Errorf("next_cursor = %v", m["next_cursor"])
 	}
-	first := rows[0].(map[string]any)
-	if first["patient_name"] != "Ayu Lestari" || first["code"] != "hb0" || first["state"] != "overdue" || first["age_months"].(float64) != 5 || first["days_overdue"].(float64) < 100 {
-		t.Errorf("first row = %v", first)
+	// The order is by patient name, then schedule order; which name sorts first depends on the database collation,
+	// so look the row up instead of assuming the first one.
+	var first map[string]any
+	for _, r := range rows {
+		if row := r.(map[string]any); row["patient_name"] == "Ayu Lestari" && row["code"] == "hb0" {
+			first = row
+			break
+		}
+	}
+	if first == nil || first["state"] != "overdue" || first["age_months"].(float64) != 5 || first["days_overdue"].(float64) < 100 {
+		t.Errorf("Ayu hb0 row = %v", first)
 	}
 	_, mo, _ := do("doc", "/api/v1/immunizations/due?status=overdue&vaccine=hb0&limit=100")
 	if d, _ := mo["data"].([]any); len(d) != 1 {
