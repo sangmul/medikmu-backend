@@ -41,7 +41,8 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 
 - `login`: if the user belongs to **exactly one** facility it becomes active. Otherwise there is none: call
   `GET /me` (it lists `memberships`) and then `POST /auth/switch-facility` with the chosen `facility_id`.
-- `switch-facility` body: `{"refresh_token": "...", "facility_id": "<uuid>"}`; an empty `facility_id` returns to the personal
+- `switch-facility` needs **both** the access token (`Authorization: Bearer`) and the `refresh_token` in the body; with either missing it
+  answers 401 `unauthorized` or `invalid_token`. Body: `{"refresh_token": "...", "facility_id": "<uuid>"}`; an empty `facility_id` returns to the personal
   (patient) context. It rotates the refresh token like `refresh` does. A rejected switch (403) does **not** consume it.
 - A staff endpoint called without an active facility returns 403.
 
@@ -204,7 +205,8 @@ Family members show `bpjs.active` and `bpjs.checked_at` (null until BPJS is inte
   `POST /auth/verify-otp {purpose:"email_verification", code}`, `POST /me/email/change-request` then `verify-otp {purpose:"email_change", code}`.
 - `GET /me` returns `email_verified`. An unverified e-mail does not block sign-in.
 - In development `MAIL_DRIVER=log` prints the mail (including the code) to the API log.
-- Passwords stay at least 12 characters on every path (the mobile form must enforce 12, not 8).
+- Password length today: `register` accepts 8-128 characters; `change-password` and `reset-password` require 12-128. Forms should ask for 12 on every
+  path so an account never has a password it could not set later. (The server may tighten `register` to 12; do not rely on 8.)
 
 ## Files
 1. `POST /files` `{purpose, file_name, content_type, size_bytes, sha256}` returns `upload {method, url, headers}`.

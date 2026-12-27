@@ -17965,7 +17965,7 @@ components:
       required: [email, password]
       properties:
         email: { type: string, format: email }
-        password: { type: string, minLength: 8 }
+        password: { type: string, maxLength: 128, description: Any length is accepted here; a wrong or too short password is just invalid_credentials }
         device_token: { type: string, description: From a earlier two-step sign-in with `remember_device`; skips the second step while valid }
     TwoFactorChallenge:
       type: object
