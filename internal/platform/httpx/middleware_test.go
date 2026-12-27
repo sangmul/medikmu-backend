@@ -44,6 +44,14 @@ func TestCORS(t *testing.T) {
 			t.Fatalf("headers: %v", rec.Header())
 		}
 	})
+	t.Run("a browser may read the download file name", func(t *testing.T) {
+		rec := do("GET", "http://localhost:5173", false)
+		for _, want := range []string{"Content-Disposition", "Retry-After", "X-Skipped-Patients"} {
+			if !containsStr(rec.Header().Get("Access-Control-Expose-Headers"), want) {
+				t.Errorf("must expose %s: %q", want, rec.Header().Get("Access-Control-Expose-Headers"))
+			}
+		}
+	})
 	t.Run("preflight allows ngrok header and answers 204", func(t *testing.T) {
 		rec := do("OPTIONS", "http://localhost:5173", true)
 		if rec.Code != http.StatusNoContent {
@@ -52,7 +60,7 @@ func TestCORS(t *testing.T) {
 		if got := rec.Header().Get("Access-Control-Allow-Headers"); got != corsAllowedHeaders {
 			t.Fatalf("allow-headers = %q", got)
 		}
-		for _, want := range []string{"Authorization", "ngrok-skip-browser-warning"} {
+		for _, want := range []string{"Authorization", "ngrok-skip-browser-warning", "X-Device-Name", "X-Platform"} {
 			if !containsStr(rec.Header().Get("Access-Control-Allow-Headers"), want) {
 				t.Errorf("preflight must allow %s", want)
 			}

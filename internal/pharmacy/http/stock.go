@@ -184,3 +184,17 @@ func (h *Handler) stockSummary(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{"products": s.Products, "out": s.Out, "low": s.Low, "expiring_soon_batches": s.ExpiringSoonBatches, "expired_batches": s.ExpiredBatches,
 		"quarantined_batches": s.QuarantinedBatches, "stock_value_at_cost": map[string]any{"value": s.ValueAtCost, "unknown": s.CostUnknown}, "stock_value_at_price": s.ValueAtPrice})
 }
+
+func (h *Handler) listWitnesses(w http.ResponseWriter, r *http.Request) {
+	a, _ := authctx.From(r.Context())
+	ws, err := h.svc.Witnesses(r.Context(), a)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	items := make([]map[string]any, len(ws))
+	for i, x := range ws {
+		items[i] = map[string]any{"user_id": x.ID, "full_name": x.Name, "role": x.Role}
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"data": items})
+}

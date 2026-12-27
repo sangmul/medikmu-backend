@@ -33,6 +33,8 @@ Server to client:
 | `notification.created` | `id`, `category`, `title` (the generic title, never the notification's data) |
 | `pong`, `error` (`code`, `message`) | answers to client frames |
 
+Every frame, both ways, is one JSON text message `{"v":1,"type":"<type>","data":{...}}`; the fields listed here go inside `data`, and a client frame without `"v":1` is rejected.
+
 Client to server: `ping`, `typing` (`conversation_id`, `typing`), `read` (`conversation_id`, optional `up_to_message_id`; the same
 effect as `POST /conversations/{id}/read`). Sending messages over the socket is not supported. Subscription is implicit: the user's
 own conversations, bookings and notifications.

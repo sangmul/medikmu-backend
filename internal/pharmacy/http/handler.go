@@ -32,6 +32,7 @@ type Pharmacy interface {
 	DeleteProduct(ctx context.Context, who authctx.Principal, id string) error
 	ListBatches(ctx context.Context, who authctx.Principal, in service.BatchList) (service.BatchPage, error)
 	ListQuarantine(ctx context.Context, who authctx.Principal) (service.BatchPage, error)
+	Witnesses(ctx context.Context, who authctx.Principal) ([]domain.Witness, error)
 	ReceiveStock(ctx context.Context, who authctx.Principal, in service.ReceiveInput) (service.StockChange, error)
 	AdjustBatch(ctx context.Context, who authctx.Principal, id string, counted int, reason, witnessID string) (service.StockChange, error)
 	WriteOffBatch(ctx context.Context, who authctx.Principal, id, reason, witnessID string) (service.StockChange, error)
@@ -128,6 +129,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("DELETE /api/v1/pharmacy/products/{id}", h.deleteProduct)
 	route("GET /api/v1/pharmacy/batches", h.listBatches)
 	route("GET /api/v1/pharmacy/quarantine", h.listQuarantine)
+	route("GET /api/v1/pharmacy/witnesses", h.listWitnesses)
 	route("POST /api/v1/pharmacy/stock-receipts", idem(h.receiveStock))
 	route("POST /api/v1/pharmacy/batches/{id}/adjust", h.adjustBatch)
 	route("POST /api/v1/pharmacy/batches/{id}/write-off", h.writeOffBatch)

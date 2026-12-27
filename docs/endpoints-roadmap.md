@@ -109,3 +109,5 @@ Pharmacy (inventory, procurement, controlled drugs), inpatient (ward, surgery, d
 
 ## MVP definition
 Phases 1–3 minus advanced records (ECG, odontogram, sketches). Ship that to the first clinics; add the rest from feedback.
+
+- ☑ Findings from the web integration (fix/web-integration-findings): CORS now allows `X-Device-Name` and `X-Platform` and exposes `Content-Disposition` and `X-Skipped-Patients`; a purchase order carries its `receipts` and `problems` (they were always empty); `GET /pharmacy/witnesses` lists who can witness a controlled-drug action (a pharmacist cannot read `GET /team`); the spec now describes `GET /doctors` with `DoctorSummary` and the pharmacy stock history with `PharmacyMovement`; `docs/realtime.md` states the `{v,type,data}` frame envelope.

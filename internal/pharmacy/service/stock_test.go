@@ -238,3 +238,23 @@ func TestBatchListValidation(t *testing.T) {
 		t.Errorf("finance on quarantine: %v", err)
 	}
 }
+
+func TestWitnessesAreOnlyForPharmacistAndAdmin(t *testing.T) {
+	ctx := context.Background()
+	s, f, _ := newSvc()
+	f.roles[witnessUser] = NU
+	f.roles["00000000-0000-4000-8000-0000000000e1"] = ST
+	f.roles[usr] = PH
+	got, err := s.Witnesses(ctx, who(facA, PH))
+	if err != nil || len(got) != 1 || got[0].ID != witnessUser || got[0].Role != NU {
+		t.Fatalf("the nurse only (not staff, not the caller): %+v %v", got, err)
+	}
+	for _, role := range []string{ST, FI, NU, DR} {
+		if _, err := s.Witnesses(ctx, who(facA, role)); !errors.Is(err, domain.ErrForbidden) {
+			t.Errorf("%s must be refused: %v", role, err)
+		}
+	}
+	if _, err := s.Witnesses(ctx, who(facA, AD)); err != nil {
+		t.Errorf("admin: %v", err)
+	}
+}

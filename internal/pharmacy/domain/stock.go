@@ -111,6 +111,8 @@ type StockSummary struct {
 type StockStore interface {
 	// MemberRole is the role of a user in the facility ("" when not a member).
 	MemberRole(ctx context.Context, facilityID, userID string) (string, error)
+	// Witnesses lists the members who may witness a controlled-drug action (pharmacist, nurse, doctor) other than exceptUserID, by name.
+	Witnesses(ctx context.Context, facilityID, exceptUserID string) ([]Witness, error)
 	ListBatches(ctx context.Context, facilityID string, q BatchQuery) ([]Batch, error)
 	GetBatch(ctx context.Context, facilityID, id, today string) (Batch, bool, error) // the bool is Product.Controlled
 	Receive(ctx context.Context, facilityID, userID, today string, in ReceiveInput) (Batch, Movement, error)
@@ -266,3 +268,6 @@ func BlendCost(oldQty int, oldCost *int64, addQty int, newCost *int64) *int64 {
 	v := (int64(oldQty)**oldCost + int64(addQty)**newCost + total/2) / total
 	return &v
 }
+
+// Witness is a member who may witness a controlled-drug action.
+type Witness struct{ ID, Name, Role string }

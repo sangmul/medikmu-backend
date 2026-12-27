@@ -2478,7 +2478,7 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: { $ref: "#/components/schemas/DirectoryDoctorSummary" }
+                    items: { $ref: "#/components/schemas/DoctorSummary" }
                   next_cursor: { type: string, nullable: true }
         "400":
           $ref: "#/components/responses/Error"
@@ -13297,6 +13297,35 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /pharmacy/witnesses:
+    get:
+      tags: [pharmacy]
+      operationId: listPharmacyWitnesses
+      summary: Who can witness a controlled-drug action
+      description: >
+        Admin, pharmacist. The other pharmacists, nurses and doctors of the facility (the roles `witness_user_id` accepts), by name; the caller is not listed.
+        A pharmacist cannot read `GET /team`, so this is where a witness is picked for controlled receipts, counts, write-offs, returns and dispensing.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user_id: { type: string, format: uuid }
+                        full_name: { type: string }
+                        role: { type: string, enum: [pharmacist, nurse, doctor] }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /pharmacy/quarantine:
     get:
       tags: [pharmacy]
@@ -13509,7 +13538,7 @@ paths:
                 properties:
                   data:
                     type: array
-                    items: { $ref: "#/components/schemas/StockMovement" }
+                    items: { $ref: "#/components/schemas/PharmacyMovement" }
                   next_cursor: { type: string, nullable: true }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -16028,8 +16057,26 @@ components:
             can_prepare: { type: boolean }
             locked: { type: boolean }
             blocker: { type: string, nullable: true }
+    PharmacyMovement:
+      type: object
+      description: "One row of the append-only pharmacy stock history (`qty` is signed)"
+      required: [id, product_id, product_name, batch_no, type, qty, at]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        product_name: { type: string }
+        batch_no: { type: string }
+        type: { type: string, enum: [receive, dispense, sale, return, writeoff, adjust] }
+        qty: { type: integer }
+        reason: { type: string, nullable: true }
+        ref: { type: string, nullable: true }
+        unit_cost: { type: integer, format: int64, nullable: true }
+        witness: { type: object, nullable: true, properties: { user_id: { type: string, format: uuid }, full_name: { type: string } } }
+        by: { $ref: "#/components/schemas/PharmacyPerson" }
+        at: { type: string, format: date-time }
     StockMovement:
       type: object
+      description: An unposted or unvalued stock movement row of the accounting stock value (not the pharmacy history)
       required: [id, product, qty]
       properties:
         id: { type: string }
@@ -20497,7 +20544,7 @@ components:
       type: object
       properties:
         batch: { $ref: "#/components/schemas/Batch" }
-        movement: { $ref: "#/components/schemas/StockMovement" }
+        movement: { $ref: "#/components/schemas/PharmacyMovement" }
     StockSummary:
       type: object
       properties:
@@ -20606,12 +20653,33 @@ components:
         total: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }
         sent_at: { type: string, format: date-time, nullable: true }
-        receipts: { type: array, items: { type: object } }
+        receipts: { type: array, items: { $ref: "#/components/schemas/PoReceiptRow" }, description: "Deliveries booked against the order, oldest first" }
         reply: { type: object, nullable: true }
         reply_kind: { type: string, enum: [full, partial], nullable: true }
-        problems: { type: array, items: { type: object } }
+        problems: { type: array, items: { $ref: "#/components/schemas/PoProblemRow" }, description: "Reported delivery problems, oldest first" }
         rep: { type: object, nullable: true }
         controlled: { type: object, nullable: true }
+    PoReceiptRow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        delivery_note: { type: string, nullable: true }
+        by_user_id: { type: string, format: uuid, nullable: true }
+        witness_user_id: { type: string, format: uuid, nullable: true }
+    PoProblemRow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        type: { type: string, enum: [short, wrong_product, damaged, short_expiry, wrong_price, cold_chain] }
+        product_id: { type: string, format: uuid }
+        batch_id: { type: string, format: uuid, nullable: true }
+        qty: { type: integer, nullable: true }
+        choice: { type: string, enum: [credit, later, cancel], nullable: true }
+        note: { type: string, nullable: true }
+        credit_id: { type: string, format: uuid, nullable: true }
+        by_user_id: { type: string, format: uuid, nullable: true }
     PurchaseOrderSent:
       allOf:
         - { $ref: "#/components/schemas/PurchaseOrder" }

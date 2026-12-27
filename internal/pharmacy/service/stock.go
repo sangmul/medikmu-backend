@@ -89,6 +89,15 @@ func (s *Service) ListQuarantine(ctx context.Context, who authctx.Principal) (Ba
 	return s.listBatches(ctx, who, BatchList{State: domain.StateQuarantined, Limit: MaxStockLimit})
 }
 
+// Witnesses lists who can witness a controlled-drug action for the caller: the other pharmacists, nurses and doctors of the facility.
+// A pharmacist cannot read the team list (admin only), and picking a witness needs only a name.
+func (s *Service) Witnesses(ctx context.Context, who authctx.Principal) ([]domain.Witness, error) {
+	if err := s.access(ctx, who, AD, PH); err != nil {
+		return nil, err
+	}
+	return s.store.Witnesses(ctx, who.FacilityID, who.UserID)
+}
+
 func (s *Service) listBatches(ctx context.Context, who authctx.Principal, in BatchList) (BatchPage, error) {
 	f := map[string]string{}
 	switch in.State {

@@ -121,6 +121,9 @@ func fillLines(ctx context.Context, q querier, facilityID string, orders []domai
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if err := fillHistory(ctx, q, facilityID, orders); err != nil {
+		return err
+	}
 	return fillForms(ctx, q, facilityID, orders)
 }
 
@@ -561,4 +564,49 @@ func (s *Postgres) PinOK(ctx context.Context, facilityID, userID string) error {
 		return fmt.Errorf("reset pin failures: %w", err)
 	}
 	return nil
+}
+
+// fillHistory loads the deliveries and the delivery problems of the orders, oldest first.
+func fillHistory(ctx context.Context, q querier, facilityID string, orders []domain.PurchaseOrder) error {
+	if len(orders) == 0 {
+		return nil
+	}
+	ids := make([]string, len(orders))
+	at := map[string]int{}
+	for i, o := range orders {
+		ids[i], at[o.ID] = o.ID, i
+	}
+	rows, err := q.Query(ctx, `SELECT po_id::text, id::text, at, COALESCE(delivery_note, ''), COALESCE(by_user_id::text, ''), COALESCE(witness_user_id::text, '')
+		FROM po_receipts WHERE facility_id = $1::uuid AND po_id = ANY($2::uuid[]) ORDER BY po_id, at, id`, facilityID, ids)
+	if err != nil {
+		return fmt.Errorf("order receipts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var po string
+		var r domain.POReceipt
+		if err := rows.Scan(&po, &r.ID, &r.At, &r.DeliveryNote, &r.ByUserID, &r.WitnessID); err != nil {
+			return fmt.Errorf("scan receipt: %w", err)
+		}
+		orders[at[po]].Receipts = append(orders[at[po]].Receipts, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	prows, err := q.Query(ctx, `SELECT po_id::text, id::text, at, type, product_id::text, COALESCE(batch_id::text, ''), qty, COALESCE(choice, ''), COALESCE(note, ''),
+		COALESCE(credit_id::text, ''), COALESCE(by_user_id::text, '')
+		FROM delivery_problems WHERE facility_id = $1::uuid AND po_id = ANY($2::uuid[]) ORDER BY po_id, at, id`, facilityID, ids)
+	if err != nil {
+		return fmt.Errorf("order problems: %w", err)
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var po string
+		var p domain.POProblem
+		if err := prows.Scan(&po, &p.ID, &p.At, &p.Type, &p.ProductID, &p.BatchID, &p.Qty, &p.Choice, &p.Note, &p.CreditID, &p.ByUserID); err != nil {
+			return fmt.Errorf("scan problem: %w", err)
+		}
+		orders[at[po]].Problems = append(orders[at[po]].Problems, p)
+	}
+	return prows.Err()
 }
