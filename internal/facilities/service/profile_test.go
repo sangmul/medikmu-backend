@@ -230,6 +230,12 @@ func TestAcceptInvite_Credentials(t *testing.T) {
 	}
 
 	tok, ph := invite("apt@example.com", domain.RolePharmacist)
+	// A pharmacist cannot skip the credentials: no body at all is the same as an empty STRA.
+	_, err = e.svc.AcceptInvite(ctx, personal(ph), tok, nil)
+	fieldErr(t, err, "credentials.stra_number", "")
+	if e.store.Role(admin.FacilityID, ph) != "" {
+		t.Fatal("invite must not be consumed without a STRA")
+	}
 	_, err = e.svc.AcceptInvite(ctx, personal(ph), tok, &domain.Credentials{STRANumber: "12345"})
 	fieldErr(t, err, "credentials.stra_number", "")
 	if _, err := e.svc.AcceptInvite(ctx, personal(ph), tok, &domain.Credentials{STRANumber: "1234567890"}); err != nil {

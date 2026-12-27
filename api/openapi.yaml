@@ -13856,7 +13856,7 @@ paths:
       operationId: confirmRepOrder
       summary: Approve a rep order with the pharmacist PIN
       description: >
-        Pharmacist only (counter staff enter, the pharmacist approves). `awaiting` becomes `sent`. 403 `pin_not_set`; 403 `pin_invalid` with `details.tries_left`; 429 `pin_locked` with `Retry-After` after 5 wrong tries (locked 15 minutes). Audited.
+        Pharmacist role only (an admin gets 403) (counter staff enter, the pharmacist approves). `awaiting` becomes `sent`. 403 `pin_not_set`; 403 `pin_invalid` with `details.tries_left`; 429 `pin_locked` with `Retry-After` after 5 wrong tries (locked 15 minutes). Audited.
       security:
         - bearerAuth: []
       parameters:
@@ -13910,7 +13910,7 @@ paths:
       operationId: setPharmacistPin
       summary: Set or change the pharmacist's PIN
       description: >
-        Pharmacist. 4 to 6 digits, stored as an argon2id hash per user and facility and never returned or logged. When a PIN exists `current_pin` must match (403 `pin_invalid`, 429 `pin_locked` share the lockout of the confirm endpoint).
+        Pharmacist role only: an admin gets 403, whatever the facility. 4 to 6 digits, stored as an argon2id hash per user and facility and never returned or logged. When a PIN exists `current_pin` must match (403 `pin_invalid`, 429 `pin_locked` share the lockout of the confirm endpoint).
       security:
         - bearerAuth: []
       requestBody:
@@ -13958,7 +13958,7 @@ paths:
       operationId: reportDeliveryProblem
       summary: Report a delivery problem
       description: >
-        Pharmacist, admin. One endpoint, the body varies by `type` (`short`, `wrong_product`, `damaged`, `short_expiry`, `wrong_price`, `cold_chain`). `short` needs `choice` (`credit`, `later`, `cancel`); `wrong_price` needs `charged_price`; the others need the `batch_id` of a batch that came from this order and put it in quarantine. 409 `delivery_not_booked` while the order is not yet received from; 422 `line_not_on_order`, `nothing_missing`, `choice_required`, `price_not_higher`, `batch_required`; 409 `batch_already_held`. The response carries the next steps and the message for the supplier. Audited.
+        Pharmacist, admin. One endpoint, the body varies by `type` (`short`, `wrong_product`, `damaged`, `short_expiry`, `wrong_price`, `cold_chain`). `short` needs `choice` (`credit`, `later`, `cancel`); `wrong_price` needs `charged_price`; the others need the `batch_id` of a batch that came from this order and put it in quarantine. 409 `delivery_not_booked` while the order is not yet received from; 422 `line_not_on_order`, `nothing_missing`, `choice_required`, `price_not_higher`, `batch_required`; 409 `batch_already_held`. `note` is 3 to 200 characters for every type except `short_expiry`, where it may be left out (422 otherwise). The response carries the next steps and the message for the supplier. Audited.
       security:
         - bearerAuth: []
       parameters:
@@ -14167,7 +14167,7 @@ paths:
       operationId: createControlledCount
       summary: Record a daily count of controlled stock
       description: >
-        Pharmacist only. A witness (another member: pharmacist, doctor or nurse) is required. Every controlled product needs a `counted`; `expected` is computed on the server inside the transaction. A difference needs a `reason` and is booked as a witnessed `adjust` movement, spread over the batches (newest first) so no batch goes below 0. Several counts a day are allowed. 422 `witness_required`, `witness_same_as_counter`, `witness_invalid`, `count_incomplete`, `difference_unexplained` (`details.product_id`). Audited.
+        Pharmacist role only (an admin gets 403). A witness (another member: pharmacist, doctor or nurse) is required. Every controlled product needs a `counted`; `expected` is computed on the server inside the transaction. A difference needs a `reason` and is booked as a witnessed `adjust` movement, spread over the batches (newest first) so no batch goes below 0. Several counts a day are allowed. 422 `witness_required`, `witness_same_as_counter`, `witness_invalid`, `count_incomplete`, `difference_unexplained` (`details.product_id`). Audited.
       security:
         - bearerAuth: []
       requestBody:
@@ -14240,7 +14240,7 @@ paths:
       operationId: signControlledForm
       summary: Record that an order form was signed
       description: >
-        Pharmacist only. Records that the paper form was signed in ink; `sipa` is copied from the caller's practitioner credentials at signing time. 404 `form_not_found`; 409 `po_already_sent`; 409 `form_already_signed`; 422 `sipa_missing`. Audited.
+        Pharmacist role only (an admin gets 403). Records that the paper form was signed in ink; `sipa` is copied from the caller's practitioner credentials at signing time. 404 `form_not_found`; 409 `po_already_sent`; 409 `form_already_signed`; 422 `sipa_missing`. Audited.
       security:
         - bearerAuth: []
       parameters:
@@ -18514,8 +18514,9 @@ components:
         credentials:
           type: object
           description: |
-            Optional practitioner credentials asked when joining as doctor (`str_number` 16 digits) or pharmacist
-            (`stra_number` at least 10 digits). 422 when they do not fit the invite's role.
+            Practitioner credentials: optional when joining as doctor (`str_number`, 16 digits, checked when sent), **required
+            when joining as pharmacist** (`stra_number`, at least 10 digits). 422 `validation_failed` when they do not fit the
+            invite's role or a pharmacist sends none; the invite is not consumed then.
           properties:
             str_number: { type: string }
             str_expiry: { type: string, format: date }
