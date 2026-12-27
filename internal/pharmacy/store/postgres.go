@@ -51,12 +51,13 @@ func (s *Postgres) FacilityKind(ctx context.Context, facilityID string) (string,
 	return kind, nil
 }
 
-// GetSettings reads the facility's settings row.
+// GetSettings reads the facility's pharmacy settings. They live in facility_settings, the row `PUT /facilities/current/settings`
+// writes, so the two endpoints can never disagree (they used to be two tables, and dispensing read the one the web does not write).
 func (s *Postgres) GetSettings(ctx context.Context, facilityID string) (string, bool, time.Time, bool, error) {
 	var billing string
 	var required bool
 	var at time.Time
-	err := s.pool.QueryRow(ctx, `SELECT pharmacy_billing, pharmacist_required, updated_at FROM pharmacy_settings WHERE facility_id = $1::uuid`, facilityID).Scan(&billing, &required, &at)
+	err := s.pool.QueryRow(ctx, `SELECT pharmacy_billing, pharmacist_required, updated_at FROM facility_settings WHERE facility_id = $1::uuid`, facilityID).Scan(&billing, &required, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, time.Time{}, false, nil
 	}
@@ -66,10 +67,11 @@ func (s *Postgres) GetSettings(ctx context.Context, facilityID string) (string, 
 	return billing, required, at, true, nil
 }
 
-// SaveSettings upserts the settings row.
+// SaveSettings upserts the billing and pharmacist-only columns of the facility's settings row; the payment methods and the
+// opt-in to receive prescriptions are left as they are.
 func (s *Postgres) SaveSettings(ctx context.Context, facilityID, userID, billing string, required bool) (time.Time, error) {
 	var at time.Time
-	err := s.pool.QueryRow(ctx, `INSERT INTO pharmacy_settings (facility_id, pharmacy_billing, pharmacist_required, updated_by)
+	err := s.pool.QueryRow(ctx, `INSERT INTO facility_settings (facility_id, pharmacy_billing, pharmacist_required, updated_by)
 		VALUES ($1::uuid, $2, $3, $4::uuid)
 		ON CONFLICT (facility_id) DO UPDATE SET pharmacy_billing = EXCLUDED.pharmacy_billing, pharmacist_required = EXCLUDED.pharmacist_required,
 			updated_by = EXCLUDED.updated_by, updated_at = now()

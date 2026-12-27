@@ -96,6 +96,41 @@ func TestPharmacyDirectory(t *testing.T) {
 	}
 }
 
+// A clinic of class pratama or utama is its own pharmacy: it lists itself first and can send a prescription to itself.
+func TestOwnPharmacyOfAClinic(t *testing.T) {
+	f := newFixture(t, 10)
+	p := f.pharmacies(t)
+	for name, want := range map[string]bool{"bersama": false, "pratama": true, "utama": true} {
+		f.exec(t, `UPDATE facilities SET clinic_class = $1 WHERE id = $2`, name, f.facA)
+		list, err := f.st.Directory(t.Context(), f.facA, domain.PharmacyQuery{Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, perr := f.st.Pharmacy(t.Context(), f.facA, f.facA)
+		if want {
+			if len(list) != 3 || list[0].ID != f.facA || list[0].Kind != "in_house" || !list[0].IsDefault || list[1].ID != p.p1 || list[1].IsDefault || perr != nil {
+				t.Errorf("%s: %+v %v", name, list, perr)
+			}
+			if q, _ := f.st.Directory(t.Context(), f.facA, domain.PharmacyQuery{Q: "sentosa", Limit: 50}); len(q) != 1 || q[0].ID != p.p2 {
+				t.Errorf("%s q: %+v", name, q)
+			}
+		} else if len(list) != 2 || list[0].ID != p.p1 || !errors.Is(perr, domain.ErrPharmacyNotFound) {
+			t.Errorf("%s: %+v %v", name, list, perr)
+		}
+	}
+	// Another clinic never lists, or reaches, this one.
+	if _, err := f.st.Pharmacy(t.Context(), f.facB, f.facA); !errors.Is(err, domain.ErrPharmacyNotFound) {
+		t.Errorf("another clinic's own pharmacy: %v", err)
+	}
+	// The prescription lands in the clinic's own queue.
+	f.exec(t, `UPDATE facilities SET clinic_class = 'pratama' WHERE id = $1`, f.facA)
+	rx := f.sendTo(t, f.facA, at)
+	rows, _, err := f.st.PharmacyList(t.Context(), domain.PharmacyFilter{PharmacyID: f.facA, Statuses: domain.DefaultQueue, Limit: 50, Now: at})
+	if err != nil || len(rows) != 1 || rows[0].ID != rx.ID || rows[0].PrescriberFacilityID != f.facA {
+		t.Errorf("own queue: %+v %v", rows, err)
+	}
+}
+
 func TestPharmacyFlowAndIsolation(t *testing.T) {
 	f := newFixture(t, 10)
 	ph := f.pharmacies(t)

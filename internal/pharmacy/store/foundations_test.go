@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
@@ -29,6 +30,33 @@ func TestSettingsRoundTripAndKind(t *testing.T) {
 	}
 	if k, err := e.st.FacilityKind(ctx, e.facA); err != nil || k != "clinic" {
 		t.Errorf("kind %q %v", k, err)
+	}
+}
+
+// The billing mode is one row, shared with PUT /facilities/current/settings: what that endpoint saves is what dispensing reads,
+// and saving through the pharmacy leaves the payment methods and the opt-in to receive prescriptions alone.
+func TestSettingsAreTheFacilitySettingsRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, `INSERT INTO facility_settings (facility_id, pharmacy_billing, pharmacist_required, accepts_prescriptions, accepted_payments)
+		VALUES ($1, 'combined', true, true, '{"cash": false, "qris": true, "card": false, "bpjs": false, "insurance": false}')`, e.facA); err != nil {
+		t.Fatal(err)
+	}
+	b, req, _, found, err := e.st.GetSettings(ctx, e.facA)
+	if err != nil || !found || b != "combined" || !req {
+		t.Fatalf("read the facility row: %q %v %v %v", b, req, found, err)
+	}
+	if _, err := e.st.SaveSettings(ctx, e.facA, e.user, "separate", false); err != nil {
+		t.Fatal(err)
+	}
+	var billing string
+	var accepts bool
+	var pay string
+	if err := e.pool.QueryRow(ctx, `SELECT pharmacy_billing, accepts_prescriptions, accepted_payments::text FROM facility_settings WHERE facility_id = $1`, e.facA).Scan(&billing, &accepts, &pay); err != nil {
+		t.Fatal(err)
+	}
+	if billing != "separate" || !accepts || !strings.Contains(pay, `"qris": true`) || !strings.Contains(pay, `"cash": false`) {
+		t.Errorf("row after save: %q %v %s", billing, accepts, pay)
 	}
 }
 
