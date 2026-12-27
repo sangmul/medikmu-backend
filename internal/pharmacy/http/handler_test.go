@@ -91,3 +91,19 @@ func TestPinAndTransitionErrors(t *testing.T) {
 		t.Errorf("not set: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// The order body names who received, reported and replied, not only their ids.
+func TestPOBodyCarriesNames(t *testing.T) {
+	o := domain.PurchaseOrder{
+		Reply:    &domain.Reply{ByUserID: "u1", ByName: "Apt. Sari", At: time.Now()},
+		Receipts: []domain.POReceipt{{ID: "r1", At: time.Now(), ByUserID: "u1", ByName: "Apt. Sari", WitnessID: "u2", WitnessName: "Ns. Dewi"}},
+		Problems: []domain.POProblem{{ID: "p1", At: time.Now(), ByUserID: "u1", ByName: "Apt. Sari"}},
+	}
+	b := poBody(o)
+	reply := b["reply"].(map[string]any)
+	rc := b["receipts"].([]map[string]any)[0]
+	pr := b["problems"].([]map[string]any)[0]
+	if reply["replied_by_name"] != "Apt. Sari" || reply["replied_by_user_id"] != "u1" || rc["received_by_name"] != "Apt. Sari" || rc["witness_name"] != "Ns. Dewi" || pr["reported_by_name"] != "Apt. Sari" {
+		t.Errorf("names missing: %v %v %v", reply, rc, pr)
+	}
+}

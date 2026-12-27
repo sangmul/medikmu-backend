@@ -36,12 +36,12 @@ func poBody(o domain.PurchaseOrder) map[string]any {
 			}
 			ls[i] = map[string]any{"product_id": l.ProductID, "can_supply": l.CanSupply, "price": price, "note": nilIf(l.Note)}
 		}
-		reply = map[string]any{"lines": ls, "delivery_date": nilIf(r.DeliveryDate), "delivery_time": nilIf(r.DeliveryTime), "courier": nilIf(r.Courier), "text": r.Text, "at": tsp(r.At)}
+		reply = map[string]any{"lines": ls, "delivery_date": nilIf(r.DeliveryDate), "delivery_time": nilIf(r.DeliveryTime), "courier": nilIf(r.Courier), "text": r.Text, "at": tsp(r.At), "replied_by_user_id": nilIf(r.ByUserID), "replied_by_name": nilIf(r.ByName)}
 		replyKind = o.ReplyKind
 	}
 	receipts := make([]map[string]any, len(o.Receipts))
 	for i, r := range o.Receipts {
-		receipts[i] = map[string]any{"id": r.ID, "at": ts(r.At), "delivery_note": nilIf(r.DeliveryNote), "by_user_id": nilIf(r.ByUserID), "witness_user_id": nilIf(r.WitnessID)}
+		receipts[i] = map[string]any{"id": r.ID, "at": ts(r.At), "delivery_note": nilIf(r.DeliveryNote), "by_user_id": nilIf(r.ByUserID), "received_by_name": nilIf(r.ByName), "witness_user_id": nilIf(r.WitnessID), "witness_name": nilIf(r.WitnessName)}
 	}
 	problems := make([]map[string]any, len(o.Problems))
 	for i, p := range o.Problems {
@@ -50,7 +50,7 @@ func poBody(o domain.PurchaseOrder) map[string]any {
 			qty = *p.Qty
 		}
 		problems[i] = map[string]any{"id": p.ID, "at": ts(p.At), "type": p.Type, "product_id": p.ProductID, "batch_id": nilIf(p.BatchID), "qty": qty,
-			"choice": nilIf(p.Choice), "note": nilIf(p.Note), "credit_id": nilIf(p.CreditID), "by_user_id": nilIf(p.ByUserID)}
+			"choice": nilIf(p.Choice), "note": nilIf(p.Note), "credit_id": nilIf(p.CreditID), "by_user_id": nilIf(p.ByUserID), "reported_by_name": nilIf(p.ByName)}
 	}
 	return map[string]any{"id": o.ID, "number": o.Number, "supplier": map[string]any{"id": o.SupplierID, "name": o.SupplierName, "whatsapp": nilIf(o.SupplierWA)},
 		"status": o.Status, "kind": o.Kind, "lines": lines, "subtotal": o.Subtotal(), "discount": o.Discount, "total": o.Total(), "created_at": ts(o.CreatedAt), "sent_at": tsPtr(o.SentAt),

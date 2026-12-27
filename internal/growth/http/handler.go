@@ -205,6 +205,7 @@ func (h *Handler) kiaGrowth(w http.ResponseWriter, r *http.Request) {
 	for i, x := range g.Indicators {
 		m := resultBody(x.Result, false)
 		m["suffix"] = x.Suffix
+		m["measured_on"] = x.MeasuredOn
 		inds[i] = m
 	}
 	var measured, next any

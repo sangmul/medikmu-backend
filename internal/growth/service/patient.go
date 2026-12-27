@@ -56,7 +56,8 @@ func sortRows(rows []Row) {
 // Indicator is one line of the Buku KIA growth screen.
 type Indicator struct {
 	domain.Result
-	Suffix string
+	Suffix     string
+	MeasuredOn string // the date of the measurement this value comes from, which can be older than Growth.MeasuredOn
 }
 
 // NextWeighing is the reminder under the indicators.
@@ -102,10 +103,11 @@ func (s *Service) Growth(ctx context.Context, w authctx.Principal, memberID stri
 	latest := rows[len(rows)-1].Date
 	g.MeasuredOn = &latest
 	seen := map[string]domain.Result{}
+	seenOn := map[string]string{}
 	for i := len(rows) - 1; i >= 0; i-- { // newest first
 		for _, r := range rows[i].Results {
 			if _, ok := seen[r.Indicator]; !ok {
-				seen[r.Indicator] = r
+				seen[r.Indicator], seenOn[r.Indicator] = r, rows[i].Date
 			}
 		}
 	}
@@ -114,7 +116,7 @@ func (s *Service) Growth(ctx context.Context, w authctx.Principal, memberID stri
 		if !ok {
 			continue
 		}
-		it := Indicator{Result: r}
+		it := Indicator{Result: r, MeasuredOn: seenOn[r.Indicator]}
 		if r.X > 0 {
 			it.Suffix = suffixOf(r.X)
 		}

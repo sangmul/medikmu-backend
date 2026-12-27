@@ -36,9 +36,14 @@ func TestOrderCarriesReceiptsAndProblems(t *testing.T) {
 	exec(`INSERT INTO po_receipts (facility_id, po_id, delivery_note, at) VALUES ($1, $2, 'OTHER', now())`, e.facA, other)
 	exec(`INSERT INTO delivery_problems (facility_id, po_id, type, product_id, qty, choice, by_user_id) VALUES ($1, $2, 'short', $3, 4, 'later', $4)`, e.facA, po, prod, e.user)
 
+	exec(`UPDATE purchase_orders SET reply = jsonb_build_object('lines', '[]'::jsonb, 'text', 'ok', 'at', now(), 'by_user_id', $2::text), reply_kind = 'full' WHERE id = $1`, po, e.user)
+
 	got, err := e.st.GetOrder(ctx, e.facA, po)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.Receipts[0].ByName != "Apoteker" || got.Problems[0].ByName != "Apoteker" || got.Reply == nil || got.Reply.ByUserID != e.user || got.Reply.ByName != "Apoteker" {
+		t.Errorf("names: receipt %q problem %q reply %+v", got.Receipts[0].ByName, got.Problems[0].ByName, got.Reply)
 	}
 	if len(got.Receipts) != 2 || got.Receipts[0].DeliveryNote != "SJ-1" || got.Receipts[1].DeliveryNote != "SJ-2" || got.Receipts[0].ByUserID != e.user {
 		t.Errorf("receipts (oldest first, own only): %+v", got.Receipts)

@@ -133,6 +133,8 @@ type Reply struct {
 	Courier      string
 	Text         string
 	At           time.Time
+	ByUserID     string // who recorded it; empty on replies stored before this was kept
+	ByName       string
 }
 
 // PurchaseOrder is an order to a supplier.
@@ -164,7 +166,9 @@ type POReceipt struct {
 	At           time.Time
 	DeliveryNote string
 	ByUserID     string
+	ByName       string
 	WitnessID    string
+	WitnessName  string
 }
 
 // POProblem is one reported delivery problem of an order.
@@ -179,6 +183,7 @@ type POProblem struct {
 	Note      string
 	CreditID  string
 	ByUserID  string
+	ByName    string
 }
 
 // Subtotal is the sum of qty * unit cost.

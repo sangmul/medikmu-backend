@@ -29,6 +29,11 @@ Always the same envelope; `code` is stable and machine-readable, `message` is us
 | 429 | rate limited |
 | 500 | `internal_error` (never leak internals) |
 
+`error.details` is an object. For 422 it maps a field name to a reason string. Other codes carry their own shape and the
+values may be numbers or arrays, so do not assume strings: `checks_stop` has `details.checks` (array of
+`{id, level, title, text}`), `insufficient_stock` has `details.shortages` (array of `{product_id, name, need, have}`) on the
+pharmacy endpoints or `details.have` and `details.unit` on single-medicine endpoints, `stock_changed` has `details.shortages`.
+
 ## Pagination
 Cursor-based: `?limit=20&cursor=<opaque>` → `{ "data": [...], "next_cursor": "..." | null }`.
 

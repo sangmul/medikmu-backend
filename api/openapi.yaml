@@ -7144,9 +7144,10 @@ paths:
                       allOf:
                         - $ref: "#/components/schemas/GrowthResult"
                         - type: object
-                          required: [suffix]
+                          required: [suffix, measured_on]
                           properties:
                             suffix: { type: string }
+                            measured_on: { type: string, format: date, description: "The date of the measurement this indicator was scored from. Each indicator uses its own newest value, so it can be older than the top-level `measured_on` (for example `wfh` needs a weight and a length taken together, so it can lag behind a later weight-only visit)." }
                   next_weighing:
                     type: object
                     nullable: true
@@ -11224,7 +11225,7 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: verified, in: query, schema: { type: boolean } }
-        - { $ref: "#/components/parameters/Limit" }
+        - { name: limit, in: query, description: "1 to 100 (default 20, the lowest cap of the pharmacy lists; most others allow 200 with default 50, and sales 100 with default 30). Above the maximum: 422 `validation_failed` with `details.limit`.", schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - { $ref: "#/components/parameters/Cursor" }
       responses:
         "200":
@@ -17604,14 +17605,15 @@ components:
       enum: [confirmed, checked_in, in_progress, completed, cancelled, no_show]
     BookingSummary:
       type: object
-      required: [id, code, status, visit_type, starts_at, reason, doctor, facility, family_member, check_in, can_cancel]
+      required: [id, code, status, visit_type, starts_at, reason, reason_note, doctor, facility, family_member, check_in, can_cancel]
       properties:
         id: { type: string, format: uuid }
         code: { type: string, example: AP-4821 }
         status: { $ref: "#/components/schemas/BookingStatus" }
         visit_type: { type: string, enum: [in_person, video] }
         starts_at: { type: string, format: date-time }
-        reason: { type: string }
+        reason: { type: string, description: "The label of the reason code (for example Vaccination)" }
+        reason_note: { type: string, description: "The free text the patient typed when booking, empty when none. Shown to the account owner only, like the rest of the booking." }
         doctor: { $ref: "#/components/schemas/BookingDoctor" }
         facility: { $ref: "#/components/schemas/BookingFacility" }
         family_member:
@@ -17849,9 +17851,17 @@ components:
       required: [family_member_id, next_visit, attention, new_lab_results, has_unread_notifications]
       properties:
         family_member_id: { type: string, format: uuid }
-        next_visit: { type: object, nullable: true, additionalProperties: true }
+        next_visit:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: |
+            Free-form object supplied by a home contributor module (the handler passes it through unchanged). No module contributes
+            yet, so it is always null today. Clients should treat it as optional and ignore unknown keys; a typed shape will be added here
+            (additively) when the first contributor ships.
         attention:
           type: array
+          description: Free-form items supplied by home contributor modules; always an empty array today (never null). Each item is an object whose keys depend on the contributor (the test fixture uses `kind`).
           items: { type: object, additionalProperties: true }
         new_lab_results: { type: integer }
         has_unread_notifications: { type: boolean }
@@ -17898,8 +17908,16 @@ components:
             message: { type: string }
             details:
               type: object
-              additionalProperties: { type: string }
-              description: Present on validation errors (field name to reason)
+              additionalProperties: true
+              description: |
+                Present on some errors. On validation errors (422) it maps a field name to a reason string. Other codes carry their own
+                shape, and the values need not be strings (numbers and arrays too):
+                - `checks_stop` (409): `details.checks`, an array of `{id, level, title, text}`.
+                - `insufficient_stock` (409): on the pharmacy (purchase-order and sale) endpoints `details.shortages`, an array of
+                  `{product_id, name, need, have}`; on the single-medicine endpoints (emergency and inpatient medication) `details.have` (integer) and `details.unit`.
+                - `stock_changed` (409): `details.shortages`, same array as above.
+                - `exceeds_returnable` (422): `details.product_id` and `details.max`.
+                Clients must not assume every value is a string.
     Practitioner:
       type: object
       required: [user_id, facility_id, full_name, specialty, title, bio, photo_file_id, photo_url, credentials, licence_verified, licence_verified_at]
@@ -17987,7 +18005,7 @@ components:
       properties:
         email: { type: string, format: email }
         phone: { type: string, description: "Optional. 9-15 digits; normalized to digits (a leading + is kept)" }
-        password: { type: string, minLength: 8, maxLength: 128 }
+        password: { type: string, minLength: 12, maxLength: 128, description: "12-128 characters, the same as change-password and reset-password. Shorter: 422 `validation_failed` with `details.password`." }
         full_name: { type: string, maxLength: 120 }
     RefreshRequest:
       type: object
@@ -20655,11 +20673,41 @@ components:
         created_at: { type: string, format: date-time }
         sent_at: { type: string, format: date-time, nullable: true }
         receipts: { type: array, items: { $ref: "#/components/schemas/PoReceiptRow" }, description: "Deliveries booked against the order, oldest first" }
-        reply: { type: object, nullable: true }
+        reply: { $ref: "#/components/schemas/PoReply" }
         reply_kind: { type: string, enum: [full, partial], nullable: true }
         problems: { type: array, items: { $ref: "#/components/schemas/PoProblemRow" }, description: "Reported delivery problems, oldest first" }
-        rep: { type: object, nullable: true }
+        rep:
+          type: object
+          nullable: true
+          description: The supplier's representative who took the order, on a `rep` order
+          properties:
+            name: { type: string }
+            phone: { type: string, nullable: true }
+            taken_at: { type: string, format: date-time }
+            delivery: { type: string, nullable: true }
+            note: { type: string, nullable: true }
         controlled: { type: object, nullable: true }
+    PoReply:
+      type: object
+      nullable: true
+      description: The supplier's reply as the pharmacist recorded it; null until one is recorded.
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              product_id: { type: string, format: uuid }
+              can_supply: { type: integer }
+              price: { type: integer, format: int64, nullable: true }
+              note: { type: string, nullable: true }
+        delivery_date: { type: string, format: date, nullable: true }
+        delivery_time: { type: string, nullable: true, example: "14:30" }
+        courier: { type: string, nullable: true }
+        text: { type: string }
+        at: { type: string, format: date-time }
+        replied_by_user_id: { type: string, format: uuid, nullable: true, description: "Null on a reply recorded before this was kept" }
+        replied_by_name: { type: string, nullable: true, description: "Display name of replied_by_user_id" }
     PoReceiptRow:
       type: object
       properties:
@@ -20667,7 +20715,9 @@ components:
         at: { type: string, format: date-time }
         delivery_note: { type: string, nullable: true }
         by_user_id: { type: string, format: uuid, nullable: true }
+        received_by_name: { type: string, nullable: true, description: "Display name of by_user_id" }
         witness_user_id: { type: string, format: uuid, nullable: true }
+        witness_name: { type: string, nullable: true, description: "Display name of witness_user_id" }
     PoProblemRow:
       type: object
       properties:
@@ -20681,6 +20731,7 @@ components:
         note: { type: string, nullable: true }
         credit_id: { type: string, format: uuid, nullable: true }
         by_user_id: { type: string, format: uuid, nullable: true }
+        reported_by_name: { type: string, nullable: true, description: "Display name of by_user_id" }
     PurchaseOrderSent:
       allOf:
         - { $ref: "#/components/schemas/PurchaseOrder" }
