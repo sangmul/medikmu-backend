@@ -181,3 +181,32 @@ func TestBPLevelAndLiveBirth(t *testing.T) {
 		t.Error("outcome statuses")
 	}
 }
+
+func TestANCOverdue(t *testing.T) {
+	const today = "2026-12-20"
+	cases := []struct {
+		name      string
+		week      int
+		visits    int
+		last, bkd string
+		want      bool
+	}{
+		{"booked yesterday in the first trimester", 6, 0, "", "2026-12-19", false},
+		{"first trimester, nothing for 6 weeks since booking", 10, 0, "", "2026-11-01", true},
+		{"first trimester, visit 41 days ago", 10, 1, "2026-11-09", "2026-10-01", false},
+		{"first trimester, visit 43 days ago", 10, 1, "2026-11-07", "2026-10-01", true},
+		{"week 20, two visits one week ago", 20, 2, "2026-12-13", "2026-08-01", false},
+		{"week 20, only one visit though recent", 20, 1, "2026-12-13", "2026-08-01", true},
+		{"week 30, three visits recent", 30, 3, "2026-12-10", "2026-06-01", false},
+		{"week 30, two visits recent", 30, 2, "2026-12-10", "2026-06-01", true},
+		{"week 30, late booker who caught up", 30, 4, "2026-12-15", "2026-11-20", false},
+		{"no dates", 8, 0, "", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := domain.ANCOverdue(c.week, c.visits, c.last, c.bkd, today); got != c.want {
+				t.Errorf("ANCOverdue = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

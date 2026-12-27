@@ -7326,6 +7326,42 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /immunizations/due:
+    get:
+      tags: [immunization]
+      operationId: listImmunizationsDue
+      summary: Children of this facility with a vaccine due or overdue
+      description: |
+        Roles admin, doctor, nurse. One row per child and dose, for patients up to 24 months old (the age the patient app uses too), using the
+        same schedule rules as `GET /patients/{patientId}/immunizations`, from the non-voided doses recorded at this facility. `due` is a dose
+        past its `due_on` and less than `overdue_after_months` (3) later; `overdue` is later than that. Doses that are `upcoming` or `blocked`
+        (an earlier dose or the minimum gap is missing) are not listed. Without `status` both are returned;
+        the order is by patient name, then schedule order, so the cursor is stable. `vaccine` is a schedule `code` (`mr1`) or a vaccine name
+        (`DPT-HB-Hib`, case-insensitive; every dose of that vaccine); anything else is 422. `before` keeps rows whose `due_on` is before that date.
+        `days_overdue` is the days from `due_on` to today (Asia/Jakarta), 0 on the day itself. Cursor paged. Audited (`immunization.read`,
+        scope `due`; counts only). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [due, overdue] } }
+        - { name: vaccine, in: query, schema: { type: string }, example: mr1 }
+        - { name: before, in: query, schema: { type: string, format: date } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: The rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ImmunizationDueRow" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /immunizations/{id}/void:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -7558,6 +7594,38 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /pregnancies:
+    get:
+      tags: [maternal]
+      operationId: listFacilityPregnancies
+      summary: Active pregnancies of this facility
+      description: |
+        Roles admin, doctor, nurse. Active pregnancies booked at this facility, nearest due date first (then id), cursor paged. Each row has the
+        estimated due date, the gestational `week` today (Asia/Jakarta), the number of antenatal visits, the date of the last one
+        (`last_anc_date`, null when none) and `anc_overdue`. A pregnancy is `anc_overdue` when it has fewer antenatal visits than the standard
+        asks for by the end of the previous trimester (2 in the first, 1 in the second, cumulative: 2 before week 14, 3 before week 28), or
+        when 42 days have passed since the last visit (since the booking date when there is none). `anc_overdue=true` keeps only those, so a
+        separate anc-overdue endpoint is not needed. Audited (`pregnancy.read`, scope `list`). `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: anc_overdue, in: query, schema: { type: boolean } }
+        - { $ref: "#/components/parameters/Limit" }
+        - { $ref: "#/components/parameters/Cursor" }
+      responses:
+        "200":
+          description: The rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/PregnancyListRow" } }
+                  next_cursor: { type: string, nullable: true }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /pregnancies/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -12233,6 +12301,47 @@ paths:
         - { name: date, in: query, schema: { type: string, format: date } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ErSummary" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/immunization-register.csv:
+    get:
+      tags: [immunization]
+      operationId: exportImmunizationRegister
+      summary: The immunization register as CSV
+      description: >-
+        Doctor, admin (like the emergency register). Doses given from `from` to `to`, both included, at most 366 days, oldest first. Voided
+        doses are left out. Header `Date,MRN,Patient,Birth date,Sex,Vaccine,Dose,Batch no,Expiry,Site,Vaccinator,Reaction`; `Reaction` is the severity only,
+        free-text notes are never exported. Medical-data export, audited as `immunization.export.register` (dates and row count). Cells that start with a
+        formula character are prefixed with an apostrophe. `Content-Disposition` attachment `immunization-register.csv`, `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /reports/antenatal-register.csv:
+    get:
+      tags: [maternal]
+      operationId: exportAntenatalRegister
+      summary: The antenatal register as CSV
+      description: >-
+        Doctor, admin (like the emergency register). Antenatal visits from `from` to `to`, both included, at most 366 days, oldest first.
+        Header `Date,MRN,Patient,Birth date,LMP,Due date,Gravida,Para,Visit no,Weeks,Weight kg,BP,LILA cm,Fundal cm,FHR,Hb,Td,Risks`; `Visit no` counts the
+        pregnancy's visits up to that one. Visit notes are never exported. Medical-data export, audited as `pregnancy.export.antenatal_register` (dates
+        and row count). Cells that start with a formula character are prefixed with an apostrophe. `Content-Disposition` attachment
+        `antenatal-register.csv`, `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: CSV, content: { text/csv: { schema: { type: string } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
@@ -17289,6 +17398,37 @@ components:
         after: { type: string, nullable: true, description: The dose that must come first. }
         min_gap_months: { type: integer, nullable: true }
         protects_against: { type: string }
+    ImmunizationDueRow:
+      type: object
+      required: [patient_id, patient_name, birth_date, age_months, code, vaccine, dose, state, due_on, days_overdue]
+      properties:
+        patient_id: { type: string, format: uuid }
+        patient_name: { type: string }
+        birth_date: { type: string, format: date }
+        age_months: { type: integer }
+        code: { type: string, example: mr1 }
+        vaccine: { type: string, example: Measles-rubella (MR) }
+        dose: { type: string, example: Dose 1 }
+        state: { type: string, enum: [due, overdue] }
+        due_on: { type: string, format: date }
+        days_overdue: { type: integer, description: "Days from `due_on` to today; 0 on the day itself." }
+    PregnancyListRow:
+      type: object
+      required: [id, patient_id, patient_name, lmp, due_date, week, trimester, gravida, para, risks, anc_visits, last_anc_date, anc_overdue]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        patient_name: { type: string }
+        lmp: { type: string, format: date }
+        due_date: { type: string, format: date, description: Estimated due date (EDD). }
+        week: { type: integer }
+        trimester: { type: integer }
+        gravida: { type: integer }
+        para: { type: integer }
+        risks: { type: array, items: { type: string } }
+        anc_visits: { type: integer }
+        last_anc_date: { type: string, format: date, nullable: true }
+        anc_overdue: { type: boolean }
     ImmunizationSummary:
       type: object
       required: [doses_given, doses_total, overdue_count, due_count]

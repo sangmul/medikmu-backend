@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/sangmul/medikmu-backend/internal/maternal/domain"
 	"github.com/sangmul/medikmu-backend/internal/maternal/service"
@@ -24,6 +25,8 @@ type Maternal interface {
 	AddNeonatal(ctx context.Context, a authctx.Principal, id string, in service.NeonatalInput) (domain.Neonatal, []domain.Alert, error)
 	SaveBirthCare(ctx context.Context, a authctx.Principal, id string, in service.BirthCareInput) (domain.BirthCare, error)
 	Due(ctx context.Context, a authctx.Principal) ([]service.DueItem, error)
+	ListActive(ctx context.Context, a authctx.Principal, q service.ListQuery) (service.ListPage, error)
+	ExportAntenatalRegister(ctx context.Context, a authctx.Principal, from, to string) ([]byte, error)
 	Today() string
 
 	Antenatal(ctx context.Context, a authctx.Principal, memberID string) (*service.PregnancyView, error)
@@ -49,6 +52,8 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route := func(p string, f http.HandlerFunc) { mux.Handle(p, auth(f)) }
 	route("POST /api/v1/patients/{patientId}/pregnancies", h.book)
 	route("GET /api/v1/patients/{patientId}/pregnancies", h.list)
+	route("GET /api/v1/pregnancies", h.listActive)
+	route("GET /api/v1/reports/antenatal-register.csv", h.exportANCRegister)
 	route("GET /api/v1/pregnancies/{id}", h.get)
 	route("POST /api/v1/pregnancies/{id}/visits", h.visit)
 	route("PUT /api/v1/pregnancies/{id}/outcome", h.outcome)
@@ -127,6 +132,57 @@ func neonatalBody(v domain.Neonatal, alerts []domain.Alert) map[string]any {
 func birthCareBody(b domain.BirthCare) map[string]any {
 	return map[string]any{"date": b.Date, "done": b.Done, "hepb0_batch_no": nilIfEmpty(b.Hepb0BatchNo), "birth_weight_g": b.BirthWeightG, "birth_length_cm": b.BirthLengthCm,
 		"birth_head_cm": b.BirthHeadCm, "screenings": b.Screenings, "note": b.Note, "by": b.By}
+}
+
+func (h *Handler) listActive(w http.ResponseWriter, r *http.Request) {
+	a, _ := authctx.From(r.Context())
+	qs := r.URL.Query()
+	q := service.ListQuery{Cursor: qs.Get("cursor")}
+	f := map[string]string{}
+	switch v := qs.Get("anc_overdue"); v {
+	case "", "false":
+	case "true":
+		q.OnlyOverdue = true
+	default:
+		f["anc_overdue"] = "must be true or false"
+	}
+	if v := qs.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			f["limit"] = "must be 1 to 100"
+		}
+		q.Limit = n
+	}
+	if len(f) > 0 {
+		writeError(w, &domain.ValidationError{Fields: f})
+		return
+	}
+	page, err := h.svc.ListActive(r.Context(), a, q)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	data := make([]map[string]any, len(page.Rows))
+	for i, it := range page.Rows {
+		p := it.Pregnancy
+		data[i] = map[string]any{"id": p.ID, "patient_id": p.PatientID, "patient_name": p.PatientName, "lmp": p.LMP, "due_date": domain.DueDate(p.LMP), "week": it.Week, "trimester": it.Trimester,
+			"gravida": p.Gravida, "para": p.Para, "risks": p.Risks, "anc_visits": it.Visits, "last_anc_date": nilIfEmpty(it.LastVisit), "anc_overdue": it.ANCOverdue}
+	}
+	respond(w, http.StatusOK, map[string]any{"data": data, "next_cursor": nilIfEmpty(page.Next)})
+}
+
+func (h *Handler) exportANCRegister(w http.ResponseWriter, r *http.Request) {
+	a, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	b, err := h.svc.ExportAntenatalRegister(r.Context(), a, q.Get("from"), q.Get("to"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="antenatal-register.csv"`)
+	_, _ = w.Write(b) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
 }
 
 func (h *Handler) book(w http.ResponseWriter, r *http.Request) {

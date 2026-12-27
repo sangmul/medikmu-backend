@@ -53,11 +53,12 @@ const pregCols = `p.id::text, p.facility_id::text, f.name, p.patient_id::text, p
 	p.created_by::text, p.created_at, p.updated_at`
 const pregFrom = ` FROM pregnancies p JOIN facilities f ON f.id = p.facility_id JOIN patients pt ON pt.id = p.patient_id`
 
-func scanPregnancy(row pgx.Row) (domain.Pregnancy, error) {
+func scanPregnancy(row pgx.Row, extra ...any) (domain.Pregnancy, error) {
 	var p domain.Pregnancy
 	var od, ok, on *string
-	if err := row.Scan(&p.ID, &p.FacilityID, &p.FacilityName, &p.PatientID, &p.PatientName, &p.LMP, &p.Gravida, &p.Para, &p.Risks, &p.PreWeightKg, &p.HeightCm,
-		&p.Status, &od, &ok, &on, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	dest := append([]any{&p.ID, &p.FacilityID, &p.FacilityName, &p.PatientID, &p.PatientName, &p.LMP, &p.Gravida, &p.Para, &p.Risks, &p.PreWeightKg, &p.HeightCm,
+		&p.Status, &od, &ok, &on, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt}, extra...)
+	if err := row.Scan(dest...); err != nil {
 		return domain.Pregnancy{}, err
 	}
 	if p.Risks == nil {
@@ -377,4 +378,69 @@ func (s *Postgres) GetBirthCare(ctx context.Context, facilityID, pregnancyID str
 		return nil, fmt.Errorf("decode birth care: %w", err)
 	}
 	return &b, nil
+}
+
+// ActivePregnancies returns the facility's active pregnancies with their antenatal visit count and last visit date.
+func (s *Postgres) ActivePregnancies(ctx context.Context, facilityID, afterLMP, afterID string, limit int) ([]domain.ActiveRow, error) {
+	if !ids(facilityID) {
+		return []domain.ActiveRow{}, nil
+	}
+	args := []any{facilityID}
+	cond := ""
+	if afterID != "" {
+		if !ids(afterID) || !domain.ValidDate(afterLMP) {
+			return []domain.ActiveRow{}, nil
+		}
+		args = append(args, afterLMP, afterID)
+		cond = ` AND (p.lmp, p.id) > ($2::date, $3::uuid)`
+	}
+	args = append(args, limit)
+	rows, err := s.pool.Query(ctx, `SELECT `+pregCols+`, count(v.id)::int, COALESCE(to_char(max(v.visit_date), 'YYYY-MM-DD'), '')
+		FROM pregnancies p JOIN facilities f ON f.id = p.facility_id JOIN patients pt ON pt.id = p.patient_id AND pt.facility_id = p.facility_id
+		LEFT JOIN anc_visits v ON v.pregnancy_id = p.id AND v.facility_id = p.facility_id
+		WHERE p.facility_id = $1 AND p.status = 'active' AND pt.archived_at IS NULL`+cond+
+		fmt.Sprintf(` GROUP BY p.id, f.name, pt.full_name ORDER BY p.lmp, p.id LIMIT $%d`, len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list active pregnancies: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.ActiveRow{}
+	for rows.Next() {
+		var r domain.ActiveRow
+		if r.Pregnancy, err = scanPregnancy(rows, &r.Visits, &r.LastVisit); err != nil {
+			return nil, fmt.Errorf("scan active pregnancy: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// maxRegisterRows bounds one export.
+const maxRegisterRows = 100000
+
+// AncRegister returns the antenatal visits of the facility from the first date to the second, with the patient's identity.
+func (s *Postgres) AncRegister(ctx context.Context, facilityID, from, to string) ([]domain.AncRegisterRow, error) {
+	if !ids(facilityID) {
+		return []domain.AncRegisterRow{}, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT to_char(v.visit_date, 'YYYY-MM-DD'), pt.mrn, pt.full_name, to_char(pt.birth_date, 'YYYY-MM-DD'), to_char(p.lmp, 'YYYY-MM-DD'),
+			p.gravida, p.para, p.risks, v.no::int, v.weeks, v.weight_kg::float8, v.lila_cm::float8, v.fundal_cm::float8, v.hb::float8, v.bp_sys, v.bp_dia, v.fhr, v.td
+		FROM (SELECT a.*, row_number() OVER (PARTITION BY a.pregnancy_id ORDER BY a.visit_date, a.created_at, a.id) AS no FROM anc_visits a WHERE a.facility_id = $1) v
+		JOIN pregnancies p ON p.id = v.pregnancy_id AND p.facility_id = v.facility_id
+		JOIN patients pt ON pt.id = v.patient_id AND pt.facility_id = v.facility_id
+		WHERE v.visit_date BETWEEN $2::date AND $3::date ORDER BY v.visit_date, pt.full_name, v.created_at, v.id LIMIT $4`, facilityID, from, to, maxRegisterRows)
+	if err != nil {
+		return nil, fmt.Errorf("antenatal register: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.AncRegisterRow{}
+	for rows.Next() {
+		var r domain.AncRegisterRow
+		if err := rows.Scan(&r.Date, &r.MRN, &r.PatientName, &r.BirthDate, &r.LMP, &r.Gravida, &r.Para, &r.Risks, &r.VisitNo, &r.Weeks, &r.WeightKg, &r.LilaCm,
+			&r.FundalCm, &r.Hb, &r.BPSys, &r.BPDia, &r.FHR, &r.Td); err != nil {
+			return nil, fmt.Errorf("scan antenatal register: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

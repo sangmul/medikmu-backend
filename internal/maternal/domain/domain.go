@@ -166,6 +166,29 @@ type Store interface {
 	SaveBirthCare(ctx context.Context, b BirthCare) (BirthCare, error)
 	// GetBirthCare returns nil when none was saved.
 	GetBirthCare(ctx context.Context, facilityID, pregnancyID string) (*BirthCare, error)
+
+	// ActivePregnancies returns the facility's active pregnancies (patients not archived) with their antenatal visit count and last visit
+	// date, ordered by (lmp, id) after the key (exclusive) when afterID is not empty, at most limit.
+	ActivePregnancies(ctx context.Context, facilityID, afterLMP, afterID string, limit int) ([]ActiveRow, error)
+	// AncRegister returns the antenatal visits from the first date to the second (both included), oldest first.
+	AncRegister(ctx context.Context, facilityID, from, to string) ([]AncRegisterRow, error)
+}
+
+// ActiveRow is an active pregnancy with its antenatal follow-up.
+type ActiveRow struct {
+	Pregnancy
+	Visits    int
+	LastVisit string // "" when none
+}
+
+// AncRegisterRow is one antenatal visit of the register with who it was for.
+type AncRegisterRow struct {
+	Date, MRN, PatientName, BirthDate, LMP string
+	Gravida, Para, VisitNo, Weeks          int
+	Risks                                  []string
+	WeightKg, LilaCm, FundalCm, Hb         *float64
+	BPSys, BPDia, FHR                      *int
+	Td                                     bool
 }
 
 // Link is one facility record of a family member.
