@@ -84,6 +84,9 @@ func defaultView(role, kind string) (string, bool) {
 			return domain.ViewHospital, true
 		case domain.KindPharmacy:
 			return domain.ViewPharmacy, true
+		case domain.KindSolo:
+			// The owner of a solo practice is its doctor (#164 will model that properly; until then the dashboard treats them as one).
+			return domain.ViewDoctor, true
 		}
 		return domain.ViewClinic, true
 	}
@@ -104,7 +107,12 @@ func chooseView(role, kind, asked string) (string, error) {
 			return asked, nil
 		}
 		return "", domain.ErrForbidden
-	case domain.ViewClinic, domain.ViewPharmacy, domain.ViewHospital:
+	case domain.ViewClinic:
+		if role == "admin" && kind == domain.KindSolo {
+			return asked, nil // the owner's default is the doctor view; the clinic numbers stay one parameter away
+		}
+		return "", domain.ErrForbidden
+	case domain.ViewPharmacy, domain.ViewHospital:
 		return "", domain.ErrForbidden
 	}
 	return "", &domain.ValidationError{Fields: map[string]string{"view": "unknown view"}}
@@ -139,7 +147,9 @@ func (s *Service) Stats(ctx context.Context, a authctx.Principal, q Query) (Resu
 		}
 	}
 	doctor := a.UserID
-	if view == domain.ViewDoctor && a.Role == "admin" {
+	if view == domain.ViewDoctor && a.Role == "admin" && fac.Kind == domain.KindSolo && (q.DoctorID == "" || q.DoctorID == a.UserID) {
+		doctor = a.UserID // the solo practice's owner looks at their own day
+	} else if view == domain.ViewDoctor && a.Role == "admin" {
 		if q.DoctorID == "" {
 			return Result{}, &domain.ValidationError{Fields: map[string]string{"doctor_id": "required for view=doctor"}}
 		}

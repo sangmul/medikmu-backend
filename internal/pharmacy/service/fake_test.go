@@ -219,5 +219,15 @@ func (f *fakeStore) StockSummary(context.Context, string, string, int) (domain.S
 	return domain.StockSummary{Products: 1}, nil
 }
 
+func (f *fakeStore) StockValuation(context.Context, string, string, int) (domain.StockValuation, error) {
+	return domain.StockValuation{}, nil
+}
+func (f *fakeStore) CountMovements(context.Context, string, time.Time, time.Time) ([]domain.CountMove, error) {
+	return nil, nil
+}
+func (f *fakeStore) ControlledBook(context.Context, string, time.Time, time.Time) (bool, *time.Time, error) {
+	return false, nil, nil
+}
+
 const batchID = "00000000-0000-4000-8000-0000000000b1"
 const witnessUser = "00000000-0000-4000-8000-0000000000f1"
