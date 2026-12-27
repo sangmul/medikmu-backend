@@ -5040,7 +5040,7 @@ paths:
         other check passed, so a rejected request keeps it.
         `destination.kind` `paper` gives status `signed`; `pharmacy` gives `sent_to_pharmacy` and needs a `pharmacy_id` the
         caller may send to: an id from `GET /pharmacies` (422 `pharmacy_not_found` for any other, including a pharmacy that
-        did not opt in). The safety check runs on the server; a stop-level issue blocks signing (422
+        did not opt in; the facility's own id is accepted only for a clinic of class `pratama` or `utama`). The safety check runs on the server; a stop-level issue blocks signing (422
         `safety_check_failed`, details keyed by line), warnings do not and are stored with the prescription. It is the same
         engine as `POST /prescriptions/check`; interactions between medicines are not checked.
         The number `RX-yy-nnnnnn` is allocated here, per facility and year, unique and gapless also under concurrency. A
@@ -5313,9 +5313,12 @@ paths:
       summary: Destinations for "Send to"
       description: |
         Roles doctor and admin. The caller's in-house pharmacy first (`kind: in_house`, the one with `is_default`), then outside
-        pharmacies. Only pharmacy facilities that opted in (`accepts_prescriptions` in the facility settings) appear, and never
-        the caller's own facility. A pharmacy owned by the same account as the clinic is "in house" until an organisation
-        concept exists. The paper-copy option is client side. No patient data, so no audit row.
+        pharmacies. Only pharmacy facilities that opted in (`accepts_prescriptions` in the facility settings) appear. A pharmacy
+        owned by the same account as the clinic is "in house" until an organisation concept exists. A clinic of class `pratama`
+        or `utama` has its own pharmacy: the clinic itself is then the first entry (`kind: in_house`, `is_default`, its own
+        facility id), so its prescriptions are filled by its own staff, and dispensing can add the medicine to the visit bill
+        (`pharmacy_billing`). A clinic of class `bersama`, a solo practice and a pharmacy never list themselves. The paper-copy
+        option is client side. No patient data, so no audit row.
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 100 }, description: "Part of the name" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
@@ -20454,6 +20457,10 @@ components:
         prescription_id: { type: string, format: uuid }
     PharmacySettings:
       type: object
+      description: |
+        `pharmacy_billing` and `pharmacist_required` are the same two values as in `FacilitySettings` (`GET|PUT /facilities/current/settings`):
+        one stored row, so a change through either endpoint shows in the other and in dispensing (`default_mode` of the dispense preview,
+        `pharmacist_required` on hand-over).
       required: [facility_id, pharmacy_mode, pharmacy_billing, pharmacist_required, updated_at]
       properties:
         facility_id: { type: string, format: uuid }

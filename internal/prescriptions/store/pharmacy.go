@@ -35,8 +35,14 @@ type queryer interface {
 
 // --- directory ---
 
-// Pharmacy returns a pharmacy facility the facility may send to: kind pharmacy, opted in to receive prescriptions, and
-// not the facility itself. ErrPharmacyNotFound otherwise.
+// ownPharmacy is the condition under which a facility is its own pharmacy: a clinic of class pratama or utama has an
+// in-house pharmacy inside the same facility (class bersama, solo doctors and pharmacies do not). It is the only case in
+// which a prescription is addressed to the facility that wrote it, which is what lets the dispense add the medicine to the
+// visit bill (the visit and the pharmacy are one facility).
+const ownPharmacy = `f.kind = 'clinic' AND f.clinic_class IN ('pratama', 'utama')`
+
+// Pharmacy returns a pharmacy the facility may send to: a pharmacy facility that opted in to receive prescriptions, or
+// the facility itself when it is a clinic with its own pharmacy. ErrPharmacyNotFound otherwise.
 func (s *Postgres) Pharmacy(ctx context.Context, facilityID, pharmacyID string) (domain.Pharmacy, error) {
 	if !uuidRe.MatchString(facilityID) || !uuidRe.MatchString(pharmacyID) {
 		return domain.Pharmacy{}, domain.ErrPharmacyNotFound
@@ -44,27 +50,37 @@ func (s *Postgres) Pharmacy(ctx context.Context, facilityID, pharmacyID string) 
 	var ph domain.Pharmacy
 	err := s.pool.QueryRow(ctx, `
 		SELECT f.id::text, f.name FROM facilities f
-		JOIN facility_settings st ON st.facility_id = f.id AND st.accepts_prescriptions
-		WHERE f.id = $2 AND f.kind = 'pharmacy' AND f.id <> $1`, facilityID, pharmacyID).Scan(&ph.ID, &ph.Name)
+		LEFT JOIN facility_settings st ON st.facility_id = f.id
+		WHERE f.id = $2 AND (
+			(f.kind = 'pharmacy' AND COALESCE(st.accepts_prescriptions, false) AND f.id <> $1)
+			OR (f.id = $1 AND `+ownPharmacy+`))`, facilityID, pharmacyID).Scan(&ph.ID, &ph.Name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Pharmacy{}, domain.ErrPharmacyNotFound
 	}
 	return ph, err
 }
 
-// Directory is the "Send to" list: pharmacies owned by the same account as the facility (in house) first, then the
-// others, by name. The first in-house pharmacy is the default. Only pharmacies that opted in appear.
+// Directory is the "Send to" list: the facility itself when it has its own pharmacy, then pharmacies owned by the same
+// account as the facility (in house), then the others, by name. The first in-house entry is the default. Only pharmacies
+// that opted in appear.
 func (s *Postgres) Directory(ctx context.Context, facilityID string, q domain.PharmacyQuery) ([]domain.PharmacyListing, error) {
 	if !uuidRe.MatchString(facilityID) {
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT f.id::text, f.name, f.address, COALESCE(f.phone, ''), COALESCE(f.created_by = c.created_by, false) AS in_house
-		FROM facilities f
-		JOIN facility_settings st ON st.facility_id = f.id AND st.accepts_prescriptions
-		JOIN facilities c ON c.id = $1
-		WHERE f.kind = 'pharmacy' AND f.id <> $1 AND ($2::text = '' OR f.name ILIKE '%' || $2 || '%' ESCAPE '\')
-		ORDER BY in_house DESC, f.name, f.id LIMIT $3`, facilityID, likeEscape(q.Q), q.Limit)
+		SELECT id, name, address, phone, in_house FROM (
+			SELECT f.id::text AS id, f.name, f.address, COALESCE(f.phone, '') AS phone, true AS in_house, 0 AS own
+			FROM facilities f
+			WHERE f.id = $1 AND `+ownPharmacy+`
+			UNION ALL
+			SELECT f.id::text, f.name, f.address, COALESCE(f.phone, ''), COALESCE(f.created_by = c.created_by, false), 1
+			FROM facilities f
+			JOIN facility_settings st ON st.facility_id = f.id AND st.accepts_prescriptions
+			JOIN facilities c ON c.id = $1
+			WHERE f.kind = 'pharmacy' AND f.id <> $1
+		) d
+		WHERE $2::text = '' OR name ILIKE '%' || $2 || '%' ESCAPE '\'
+		ORDER BY own, in_house DESC, name, id LIMIT $3`, facilityID, likeEscape(q.Q), q.Limit)
 	if err != nil {
 		return nil, err
 	}
