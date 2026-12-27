@@ -136,6 +136,9 @@ type Store interface {
 	RevokeByPatient(ctx context.Context, facilityID, patientID, byUserID string, now time.Time) (View, error)
 	// ActivePatients is Resolver's query: ErrFamilyMemberNotFound for a member the user does not own, empty for none.
 	ActivePatients(ctx context.Context, userID, memberID string) ([]PatientRef, error)
+	// AccountOf returns the account and family member an active link of the record points to; found is false when the record has
+	// no active link at the facility.
+	AccountOf(ctx context.Context, facilityID, patientID string) (userID, memberID string, found bool, err error)
 	// Linked reports whether the record has an active link.
 	Linked(ctx context.Context, facilityID, patientID string) (bool, error)
 	// CreateCode stores a clinic code hash for a record of the facility and retires the record's older unused codes.

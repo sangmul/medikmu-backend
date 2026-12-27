@@ -101,6 +101,9 @@ type BookingStore interface {
 	CountBookedSince(ctx context.Context, userID string, since time.Time) (int, error)
 	// HasBookingWith tells whether the account booked the family member with that doctor and the booking is not cancelled (chat's rule).
 	HasBookingWith(ctx context.Context, userID, familyMemberID, facilityID, doctorUserID string) (bool, error)
+	// HasVisitSince tells whether the facility has a not cancelled booking or visit of the patient (by record, or by family member
+	// for a booking from the app not yet checked in) starting at or after since (staff-initiated chat's rule).
+	HasVisitSince(ctx context.Context, facilityID, patientID, familyMemberID string, since time.Time) (bool, error)
 	// DuplicateBooking reports whether the family member already has an active booking with the doctor starting in [from, to).
 	DuplicateBooking(ctx context.Context, userID, familyMemberID, facilityID, doctorID string, from, to time.Time) (bool, error)
 	// QueueAhead counts the doctor's appointments of the same local day that start before `before`, were checked in and

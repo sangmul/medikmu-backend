@@ -7,9 +7,11 @@ import (
 
 	billingdomain "github.com/sangmul/medikmu-backend/internal/billing/domain"
 	billingservice "github.com/sangmul/medikmu-backend/internal/billing/service"
+	dashboarddomain "github.com/sangmul/medikmu-backend/internal/dashboard/domain"
 	documentsservice "github.com/sangmul/medikmu-backend/internal/documents/service"
 	facilitiesservice "github.com/sangmul/medikmu-backend/internal/facilities/service"
 	inpatientdomain "github.com/sangmul/medikmu-backend/internal/inpatient/domain"
+	inpatientservice "github.com/sangmul/medikmu-backend/internal/inpatient/service"
 	patientsdomain "github.com/sangmul/medikmu-backend/internal/patients/domain"
 	patientsservice "github.com/sangmul/medikmu-backend/internal/patients/service"
 	pharmacydomain "github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
@@ -207,4 +209,21 @@ func (b inpatientDoseBilling) Charge(ctx context.Context, a inpatientdomain.Acto
 		return "", inpatientdomain.ErrBillClosed
 	}
 	return id, err
+}
+
+// dashboardInpatient gives the hospital dashboard the admissions and discharges per day.
+type dashboardInpatient struct{ svc *inpatientservice.Service }
+
+var _ dashboarddomain.Inpatient = dashboardInpatient{}
+
+func (d dashboardInpatient) Flow(ctx context.Context, facilityID string, from, to time.Time, loc *time.Location) ([]dashboarddomain.FlowDay, error) {
+	days, err := d.svc.Flow(ctx, facilityID, from, to, loc)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]dashboarddomain.FlowDay, len(days))
+	for i, x := range days {
+		out[i] = dashboarddomain.FlowDay{Date: x.Date, Admitted: x.Admitted, Discharged: x.Discharged}
+	}
+	return out, nil
 }

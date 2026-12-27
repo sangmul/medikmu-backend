@@ -143,8 +143,8 @@ func TestChatEndToEnd(t *testing.T) {
 	if code, m := start("a", prof, memB); code != 404 || errCode(m) != "family_member_not_found" {
 		t.Fatalf("someone else's member: %d %v", code, m)
 	}
-	if code, m := start("doc", prof, memA); code != 403 {
-		t.Fatalf("staff cannot start: %d %v", code, m)
+	if code, m := start("doc", prof, memA); code != 422 {
+		t.Fatalf("staff must name a patient, not a family member: %d %v", code, m)
 	}
 	booking(userA, memA, docUser, "booked", 24)
 	code, conv := start("a", prof, memA)

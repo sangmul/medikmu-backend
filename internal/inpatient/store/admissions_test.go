@@ -404,3 +404,33 @@ func TestVitalsPaging(t *testing.T) {
 		t.Fatalf("page 2 = %d next=%q err=%v", len(p2), next, err)
 	}
 }
+
+func TestFlowCountsByLocalDay(t *testing.T) {
+	f := newFixture(t, 4)
+	ctx := context.Background()
+	a1, a2, a3 := f.admit(t, 0), f.admit(t, 1), f.admit(t, 2)
+	set := func(id, col, at string) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, `UPDATE admissions SET `+col+` = $2::timestamptz WHERE id = $1`, id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(a1.ID, "admitted_at", "2026-12-01T16:30:00Z") // 23:30 WIB on Dec 1
+	set(a2.ID, "admitted_at", "2026-12-01T17:30:00Z") // 00:30 WIB on Dec 2
+	set(a3.ID, "admitted_at", "2026-11-20T03:00:00Z") // outside the window
+	if _, err := f.pool.Exec(ctx, `UPDATE admissions SET status = 'discharged', discharged_at = $2::timestamptz WHERE id = $1`, a1.ID, "2026-12-02T03:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	from, to := time.Date(2026, 11, 26, 0, 0, 0, 0, time.FixedZone("WIB", 7*3600)), time.Date(2026, 12, 3, 0, 0, 0, 0, time.FixedZone("WIB", 7*3600))
+	got, err := f.st.Flow(ctx, f.fac, from, to, "Asia/Jakarta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.FlowDay{{Date: "2026-12-01", Admitted: 1}, {Date: "2026-12-02", Admitted: 1, Discharged: 1}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("flow = %+v, want %+v", got, want)
+	}
+	if o, err := f.st.Flow(ctx, f.other, from, to, "Asia/Jakarta"); err != nil || len(o) != 0 {
+		t.Fatalf("another facility sees %+v, %v", o, err)
+	}
+}

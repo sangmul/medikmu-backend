@@ -91,6 +91,25 @@ may need to integrate with **SatuSehat**. The web app already models these areas
 - **Admin actions are audited after the change is made**, not in the same transaction. If auditing fails the request
   returns an error although the change was applied. Reads of patient data are fail-closed (no audit, no data).
 
+## Staff-initiated chat (privacy rule)
+A doctor may open a chat with a patient (`POST /conversations` with `patient_id`), but never cold. All of these hold, checked in the chat
+service and not only in the handler:
+- the caller is a **doctor** with a directory profile at the facility (nurse, admin and other roles cannot: they could not read the chat afterwards);
+- the patient record belongs to the **caller's facility** and is **linked to a patient-app account**, so the family chose to connect it (no link:
+  422 `no_patient_account`; the same answer for a record of another facility, so existence is not revealed);
+- the patient has a **booking or visit at that facility that is not cancelled**, starting within the **last 90 days or in the future** (otherwise 403
+  `no_recent_booking`). A booking made in the app that is not checked in yet counts through its family member.
+The conversation is the same object the parent sees in the app. It is idempotent (one per doctor and family member), the patient gets a chat
+notification with ids only when it is created, and every success writes a `conversation.start` audit row with the patient record id and the
+conversation id (no text, no names). The patient-side rule (a booking with that doctor, a member the caller owns) is unchanged.
+
+## Immunization reports and exports
+The immunization register, KIPI export and coverage report are for doctor and admin. They export the dose severity, never the free-text reaction
+note; the KIPI export and the coverage report are audited (`immunization.export.kipi`, `immunization.report.coverage`) with dates and counts. The
+immunization FHIR bundle (`GET /compliance/satusehat/fhir-immunizations`) carries the NIK like the visit bundle, so it is admin-only, `no-store`,
+capped (93 days, 5,000 doses), skips patients without a NIK and is audited as `satusehat.export.immunizations` with counts. All CSV cells go through
+`internal/platform/csvsafe` (formula characters get an apostrophe prefix).
+
 ## Privacy features to plan for
 - Patient consent records (`consent`), with purpose and timestamp.
 - Patient right of access and export of their own data.

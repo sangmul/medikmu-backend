@@ -234,6 +234,17 @@ func (m *Memory) ActivePatients(ctx context.Context, userID, memberID string) ([
 	return out, nil
 }
 
+func (m *Memory) AccountOf(_ context.Context, facilityID, patientID string) (string, string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.links {
+		if l.Status == domain.StatusActive && l.PatientID == patientID && l.FacilityID == facilityID {
+			return l.UserID, l.FamilyMemberID, true, nil
+		}
+	}
+	return "", "", false, nil
+}
+
 func (m *Memory) Linked(_ context.Context, facilityID, patientID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -789,3 +789,28 @@ func (s *Postgres) AdmittedSince(ctx context.Context, facilityID string, t time.
 	}
 	return n, nil
 }
+
+// Flow counts admissions and discharges per local date of the zone tz in [from, to). Facility-scoped; counts only, no patient data.
+func (s *Postgres) Flow(ctx context.Context, facilityID string, from, to time.Time, tz string) ([]domain.FlowDay, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT d, sum(adm)::int, sum(dis)::int FROM (
+			SELECT to_char(admitted_at AT TIME ZONE $4, 'YYYY-MM-DD') AS d, 1 AS adm, 0 AS dis FROM admissions
+			 WHERE facility_id = $1::uuid AND admitted_at >= $2 AND admitted_at < $3
+			UNION ALL
+			SELECT to_char(discharged_at AT TIME ZONE $4, 'YYYY-MM-DD'), 0, 1 FROM admissions
+			 WHERE facility_id = $1::uuid AND discharged_at >= $2 AND discharged_at < $3
+		) x GROUP BY d ORDER BY d`, facilityID, from, to, tz)
+	if err != nil {
+		return nil, fmt.Errorf("admission flow: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.FlowDay
+	for rows.Next() {
+		var d domain.FlowDay
+		if err := rows.Scan(&d.Date, &d.Admitted, &d.Discharged); err != nil {
+			return nil, fmt.Errorf("scan admission flow: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

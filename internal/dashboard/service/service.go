@@ -26,6 +26,7 @@ type Service struct {
 	store   domain.Store
 	audit   audit.Recorder
 	revenue domain.Revenue
+	inpat   domain.Inpatient
 	now     func() time.Time
 
 	mu    sync.Mutex
@@ -43,6 +44,9 @@ type Option func(*Service)
 
 // WithRevenue adds the money collected today to the clinic view (without it the section is null).
 func WithRevenue(r domain.Revenue) Option { return func(s *Service) { s.revenue = r } }
+
+// WithInpatient adds the 7-day admissions and discharges chart to the hospital view (without it the section is null).
+func WithInpatient(i domain.Inpatient) Option { return func(s *Service) { s.inpat = i } }
 
 // WithClock replaces the clock (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -397,8 +401,21 @@ func (s *Service) hospital(ctx context.Context, fac string, w domain.Window) (ma
 	if lab.AvgWait != nil {
 		labWait = *lab.AvgWait
 	}
+	var flow any
+	if s.inpat != nil {
+		days, err := s.inpat.Flow(ctx, fac, w.From.AddDate(0, 0, -6), w.To, w.Loc)
+		if err != nil {
+			return nil, fmt.Errorf("admissions flow: %w", err)
+		}
+		series := make([]map[string]any, len(days))
+		for i, d := range days {
+			series[i] = map[string]any{"date": d.Date, "admitted": d.Admitted, "discharged": d.Discharged}
+		}
+		flow = series
+	}
 	return map[string]any{
-		"outpatient": map[string]any{"patients": cl.Visits, "doctors_on_duty": on, "avg_wait_minutes": wait},
+		"admissions_discharges": flow,
+		"outpatient":            map[string]any{"patients": cl.Visits, "doctors_on_duty": on, "avg_wait_minutes": wait},
 		"departments": []map[string]any{
 			{"name": "Outpatient clinics", "patients": cl.Visits, "on_duty": fmt.Sprintf("%d doctors", on), "avg_wait_minutes": wait},
 			{"name": "Laboratory", "patients": lab.Patients, "on_duty": nil, "avg_wait_minutes": labWait},

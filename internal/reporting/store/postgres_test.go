@@ -227,3 +227,43 @@ func TestEvidenceCounts(t *testing.T) {
 		t.Fatalf("facility B: %+v", other)
 	}
 }
+
+func TestFHIRImmunizationsData(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	withNIK := e.patient(t, e.facA, "Rendra", "3174010101200001", "2026-01-14", "private", "")
+	noNIK := e.patient(t, e.facA, "Tanpa NIK", "", "2026-02-01", "private", "")
+	foreign := e.patient(t, e.facB, "Asing", "3174010101200002", "2026-01-01", "private", "")
+	dose := func(fac, patient, code, custom, given string, void bool) string {
+		id := e.one(t, `INSERT INTO immunization_doses (facility_id, patient_id, code, custom_name, given_on, batch_no, expiry, site, vaccinator, consent_id, created_by)
+			VALUES ($1, $2, $3, NULLIF($4, ''), $5::date, 'B1', '2027-12-31', 'Left thigh', 'Bidan Sari', gen_random_uuid(), $6) RETURNING id::text`, fac, patient, code, custom, given, e.doctor)
+		if void {
+			e.exec(t, `UPDATE immunization_doses SET void_at = now(), void_by = $2, void_reason = 'wrong vial' WHERE id = $1`, id, e.doctor)
+		}
+		return id
+	}
+	d1 := dose(e.facA, withNIK, "dpt1", "", "2026-11-10", false)
+	d2 := dose(e.facA, withNIK, "custom", "Rabies", "2026-11-30", false) // last day is included
+	dose(e.facA, withNIK, "pcv1", "", "2026-11-11", true)                // voided
+	dose(e.facA, withNIK, "bcg", "", "2026-10-31", false)                // before the range
+	dose(e.facA, withNIK, "hb0", "", "2026-12-01", false)                // after the range
+	dose(e.facA, noNIK, "dpt1", "", "2026-11-10", false)                 // skipped
+	dose(e.facA, noNIK, "pcv1", "", "2026-11-12", false)                 // same skipped patient
+	dose(e.facB, foreign, "dpt1", "", "2026-11-10", false)               // another facility
+	d, err := e.st.FHIRImmunizations(ctx, e.facA, "2026-11-01", "2026-11-30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Patients) != 1 || d.Patients[0].NIK != "3174010101200001" || d.SkippedPatients != 1 {
+		t.Fatalf("patients: %+v skipped %d", d.Patients, d.SkippedPatients)
+	}
+	if len(d.Doses) != 2 || d.Doses[0].ID != d1 || d.Doses[1].ID != d2 || d.Doses[1].Custom != "Rabies" || d.Doses[0].Expiry != "2027-12-31" || d.Doses[0].Site != "Left thigh" {
+		t.Fatalf("doses in date order, not voided, in range: %+v", d.Doses)
+	}
+	if b, _ := e.st.FHIRImmunizations(ctx, e.facB, "2026-11-01", "2026-11-30"); len(b.Doses) != 1 || b.Patients[0].Name != "Asing" || b.SkippedPatients != 0 {
+		t.Fatalf("facility B: %+v", b)
+	}
+	if none, err := e.st.FHIRImmunizations(ctx, e.facA, "2025-01-01", "2025-01-31"); err != nil || len(none.Doses) != 0 || len(none.Patients) != 0 {
+		t.Fatalf("empty range: %+v %v", none, err)
+	}
+}

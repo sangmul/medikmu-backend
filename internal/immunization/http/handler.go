@@ -27,6 +27,9 @@ type Immunizations interface {
 	Card(ctx context.Context, actor authctx.Principal, memberID string) (pdf.File, error)
 	DueList(ctx context.Context, actor authctx.Principal, q service.DueQuery) (service.DuePage, error)
 	ExportRegister(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error)
+	Coverage(ctx context.Context, actor authctx.Principal, from, to string) (service.Coverage, error)
+	CoverageCSV(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error)
+	ExportKIPI(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error)
 }
 
 // Handler serves the endpoints.
@@ -47,6 +50,9 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("GET /api/v1/immunizations/schedule", h.schedule)
 	route("GET /api/v1/immunizations/due", h.dueList)
 	route("GET /api/v1/reports/immunization-register.csv", h.exportRegister)
+	route("GET /api/v1/reports/immunization-coverage", h.coverage)
+	route("GET /api/v1/reports/immunization-coverage.csv", h.coverageCSV)
+	route("GET /api/v1/reports/kipi.csv", h.exportKIPI)
 	route("GET /api/v1/patients/{patientId}/immunizations", h.list)
 	route("POST /api/v1/patients/{patientId}/immunizations", h.record)
 	route("POST /api/v1/immunizations/{id}/void", h.void)
@@ -299,13 +305,51 @@ func (h *Handler) exportRegister(w http.ResponseWriter, r *http.Request) {
 	actor, _ := authctx.From(r.Context())
 	q := r.URL.Query()
 	b, err := h.svc.ExportRegister(r.Context(), actor, q.Get("from"), q.Get("to"))
+	h.csv(w, "immunization-register.csv", b, err)
+}
+
+func (h *Handler) exportKIPI(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	b, err := h.svc.ExportKIPI(r.Context(), actor, q.Get("from"), q.Get("to"))
+	h.csv(w, "kipi.csv", b, err)
+}
+
+func (h *Handler) coverageCSV(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	b, err := h.svc.CoverageCSV(r.Context(), actor, q.Get("from"), q.Get("to"))
+	h.csv(w, "immunization-coverage.csv", b, err)
+}
+
+func (h *Handler) coverage(w http.ResponseWriter, r *http.Request) {
+	actor, _ := authctx.From(r.Context())
+	q := r.URL.Query()
+	c, err := h.svc.Coverage(r.Context(), actor, q.Get("from"), q.Get("to"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	data := make([]map[string]any, len(c.Rows))
+	for i, x := range c.Rows {
+		var pct any
+		if x.Percent != nil {
+			pct = *x.Percent
+		}
+		data[i] = map[string]any{"code": x.Code, "vaccine": x.Vaccine, "dose": x.Dose, "eligible": x.Eligible, "given": x.Given, "percent": pct}
+	}
+	respond(w, http.StatusOK, map[string]any{"from": c.From, "to": c.To, "data": data})
+}
+
+// csv writes a CSV attachment built by the service with formula-safe cells.
+func (h *Handler) csv(w http.ResponseWriter, name string, b []byte, err error) {
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="immunization-register.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	_, _ = w.Write(b) //nolint:gosec // a CSV attachment built by the service with formula-safe cells
 }
 

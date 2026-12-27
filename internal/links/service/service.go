@@ -87,6 +87,16 @@ func (s *Service) Linked(ctx context.Context, facilityID, patientID string) (boo
 	return s.store.Linked(ctx, facilityID, patientID)
 }
 
+// AccountOf returns the account and family member a record of the facility is linked to, and false when it has no active link.
+// Port of the chat module for staff-initiated chats: the caller (the chat service) has authorized the staff member and never
+// returns the ids to them.
+func (s *Service) AccountOf(ctx context.Context, facilityID, patientID string) (userID, memberID string, found bool, err error) {
+	if !uuidRe.MatchString(facilityID) || !uuidRe.MatchString(patientID) {
+		return "", "", false, nil
+	}
+	return s.store.AccountOf(ctx, facilityID, patientID)
+}
+
 // ClaimInput is POST /family-members/{id}/patient-links.
 type ClaimInput struct {
 	FacilityID string

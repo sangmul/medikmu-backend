@@ -18,6 +18,7 @@ import (
 // Chat is the subset of the service the HTTP layer needs.
 type Chat interface {
 	Start(ctx context.Context, a authctx.Principal, doctorID, memberID string) (domain.Conversation, bool, error)
+	StartAsStaff(ctx context.Context, a authctx.Principal, patientID string) (domain.Conversation, bool, error)
 	List(ctx context.Context, a authctx.Principal, in service.ListInput) (service.Page, error)
 	Get(ctx context.Context, a authctx.Principal, id string) (domain.Conversation, error)
 	SetStatus(ctx context.Context, a authctx.Principal, id, status string) (domain.Conversation, error)
@@ -132,9 +133,27 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DoctorID       string `json:"doctor_id"`
 		FamilyMemberID string `json:"family_member_id"`
+		PatientID      string `json:"patient_id"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Permintaan tidak valid.")
+		return
+	}
+	if !isPatient(a) {
+		if in.PatientID == "" {
+			writeError(w, &domain.ValidationError{Fields: map[string]string{"patient_id": "wajib diisi"}})
+			return
+		}
+		c, created, err := h.svc.StartAsStaff(r.Context(), a, in.PatientID)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		status := http.StatusOK
+		if created {
+			status = http.StatusCreated
+		}
+		respond(w, status, conversationBody(c, false))
 		return
 	}
 	f := map[string]string{}
@@ -321,6 +340,12 @@ func writeError(w http.ResponseWriter, err error) {
 		httpx.Error(w, http.StatusNotFound, "family_member_not_found", "Anggota keluarga tidak ditemukan.")
 	case errors.Is(err, domain.ErrChatNotAllowed):
 		httpx.Error(w, http.StatusForbidden, "chat_not_allowed", "Chat dengan dokter ini baru bisa dimulai setelah ada janji temu.")
+	case errors.Is(err, domain.ErrPatientNotFound):
+		httpx.Error(w, http.StatusNotFound, "patient_not_found", "Pasien tidak ditemukan.")
+	case errors.Is(err, domain.ErrNoPatientAccount):
+		httpx.Error(w, http.StatusUnprocessableEntity, "no_patient_account", "Pasien ini belum menghubungkan akun aplikasi Medikmu, jadi chat belum bisa dimulai.")
+	case errors.Is(err, domain.ErrNoRecentBooking):
+		httpx.Error(w, http.StatusForbidden, "no_recent_booking", "Chat hanya bisa dimulai dengan pasien yang punya janji temu atau kunjungan di fasilitas ini dalam 90 hari terakhir atau yang akan datang.")
 	case errors.Is(err, domain.ErrConversationArchived):
 		httpx.Error(w, http.StatusConflict, "conversation_archived", "Percakapan sudah diarsipkan. Buka kembali untuk mengirim pesan.")
 	case errors.Is(err, domain.ErrForbidden):

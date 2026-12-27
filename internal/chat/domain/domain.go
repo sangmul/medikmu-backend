@@ -18,6 +18,9 @@ var (
 	ErrConversationArchived = errors.New("conversation archived")
 	ErrMessageNotFound      = errors.New("message not found")
 	ErrInvalidCursor        = errors.New("invalid cursor")
+	ErrPatientNotFound      = errors.New("patient not found")
+	ErrNoPatientAccount     = errors.New("patient has no app account")
+	ErrNoRecentBooking      = errors.New("no recent booking or visit")
 )
 
 // ValidationError lists invalid fields (field name -> reason).
@@ -178,6 +181,25 @@ type Members interface {
 type Bookings interface {
 	HasBooking(ctx context.Context, userID, memberID, doctorProfileID string) (bool, error)
 }
+
+// StaffDoctors resolves the calling doctor's directory profile at their facility, for a staff-initiated chat.
+type StaffDoctors interface {
+	DoctorOf(ctx context.Context, facilityID, userID string) (Doctor, error)
+}
+
+// PatientAccounts resolves a facility's patient record to the app account and family member it is linked to. found is false
+// when the record has no active link.
+type PatientAccounts interface {
+	AccountOf(ctx context.Context, facilityID, patientID string) (userID, memberID string, found bool, err error)
+}
+
+// Visits tells whether the patient has a booking or visit at the facility that is not cancelled and starts at or after since.
+type Visits interface {
+	HasVisitSince(ctx context.Context, facilityID, patientID, memberID string, since time.Time) (bool, error)
+}
+
+// StaffStartWindow is how far back a past booking or visit still allows staff to open a chat; future ones always allow it.
+const StaffStartWindow = 90 * 24 * time.Hour
 
 // FileInfo is an uploaded, ready, unattached file of the sender.
 type FileInfo struct {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/immunization/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 // Page sizes of the due list.
@@ -166,14 +167,6 @@ loop:
 
 var registerHeader = []string{"Date", "MRN", "Patient", "Birth date", "Sex", "Vaccine", "Dose", "Batch no", "Expiry", "Site", "Vaccinator", "Reaction"}
 
-// safeCell stops a spreadsheet from running a cell as a formula.
-func safeCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 func sexLabel(s string) string {
 	switch s {
 	case "F":
@@ -197,11 +190,10 @@ func doseCells(code, custom string) (vaccine, dose string) {
 	return code, ""
 }
 
-// ExportRegister is GET /reports/immunization-register.csv: doses given from the first date to the second, both included, at most
-// 366 days (doctor, admin). Voided doses and reaction notes are left out. Audited.
-func (s *Service) ExportRegister(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error) {
+// exportRange checks the caller and the date range of an export: doctor and admin, both dates required, at most 366 days.
+func exportRange(actor authctx.Principal, from, to string) error {
 	if !actor.HasFacility() || !domain.CanExport(actor.Role) {
-		return nil, domain.ErrForbidden
+		return domain.ErrForbidden
 	}
 	f := map[string]string{}
 	if !validDate(from) {
@@ -214,7 +206,16 @@ func (s *Service) ExportRegister(ctx context.Context, actor authctx.Principal, f
 		f["to"] = "harus setelah from, maksimal 366 hari"
 	}
 	if len(f) > 0 {
-		return nil, &domain.ValidationError{Fields: f}
+		return &domain.ValidationError{Fields: f}
+	}
+	return nil
+}
+
+// ExportRegister is GET /reports/immunization-register.csv: doses given from the first date to the second, both included, at most
+// 366 days (doctor, admin). Voided doses and reaction notes are left out. Audited.
+func (s *Service) ExportRegister(ctx context.Context, actor authctx.Principal, from, to string) ([]byte, error) {
+	if err := exportRange(actor, from, to); err != nil {
+		return nil, err
 	}
 	rows, err := s.store.Register(ctx, actor.FacilityID, from, to)
 	if err != nil {
@@ -229,8 +230,8 @@ func (s *Service) ExportRegister(ctx context.Context, actor authctx.Principal, f
 		if r.Reaction != nil {
 			reaction = r.Reaction.Severity
 		}
-		_ = w.Write([]string{r.Date, safeCell(r.MRN), safeCell(r.PatientName), r.BirthDate, sexLabel(r.Sex), safeCell(vaccine), dose, safeCell(r.BatchNo), r.Expiry, r.Site,
-			safeCell(r.Vaccinator), reaction})
+		_ = w.Write([]string{r.Date, csvsafe.Cell(r.MRN), csvsafe.Cell(r.PatientName), r.BirthDate, sexLabel(r.Sex), csvsafe.Cell(vaccine), dose, csvsafe.Cell(r.BatchNo), r.Expiry, r.Site,
+			csvsafe.Cell(r.Vaccinator), reaction})
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {

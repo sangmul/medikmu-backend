@@ -78,6 +78,24 @@ type FHIRData struct {
 	SkippedPatients int
 }
 
+// FHIRDose is one dose given to a patient with a NIK in the immunization export. Free text (reaction notes, the vaccinator's name)
+// is not part of it.
+type FHIRDose struct {
+	ID, PatientID string
+	Code, Custom  string // schedule code, or "custom" with the vaccine name in Custom
+	Date          string // YYYY-MM-DD the dose was given
+	BatchNo       string
+	Expiry        string // YYYY-MM-DD or ""
+	Site          string
+}
+
+// FHIRImmunizationData is what the immunization bundle is built from.
+type FHIRImmunizationData struct {
+	Patients        []FHIRPatient
+	Doses           []FHIRDose
+	SkippedPatients int
+}
+
 // VisitRow counts completed visits of one doctor and payer.
 type VisitRow struct {
 	DoctorID, Doctor, Payer string
@@ -105,6 +123,9 @@ type Store interface {
 	// FHIR returns finished visits in [from, to) of patients with a NIK, their diagnoses with a code, and how many patients were
 	// left out for lack of a NIK. ErrTooMany when more than MaxVisits visits match.
 	FHIR(ctx context.Context, facilityID string, from, to time.Time) (FHIRData, error)
+	// FHIRImmunizations returns the not voided doses given from the first date to the second (both included, YYYY-MM-DD) to patients
+	// with a NIK, those patients, and how many patients were left out for lack of a NIK. ErrTooMany when more than MaxVisits doses match.
+	FHIRImmunizations(ctx context.Context, facilityID, from, to string) (FHIRImmunizationData, error)
 	// Visits counts completed visits in [from, to) by doctor and payer.
 	Visits(ctx context.Context, facilityID string, from, to time.Time) ([]VisitRow, error)
 	Evidence(ctx context.Context, facilityID string) (Evidence, error)

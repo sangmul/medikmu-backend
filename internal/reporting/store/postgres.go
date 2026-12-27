@@ -179,6 +179,60 @@ func (s *Postgres) FHIR(ctx context.Context, facilityID string, from, to time.Ti
 	return out, drows.Err()
 }
 
+// FHIRImmunizations implements domain.Store: not voided doses given in the range to patients with a NIK.
+func (s *Postgres) FHIRImmunizations(ctx context.Context, facilityID, from, to string) (domain.FHIRImmunizationData, error) {
+	var out domain.FHIRImmunizationData
+	const inRange = `d.facility_id = $1 AND d.void_at IS NULL AND d.given_on BETWEEN $2::date AND $3::date`
+	if err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT d.patient_id) FROM immunization_doses d JOIN patients p ON p.id = d.patient_id AND p.facility_id = d.facility_id
+		WHERE `+inRange+` AND NOT COALESCE(`+nikOK+`, false)`, facilityID, from, to).Scan(&out.SkippedPatients); err != nil {
+		return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunization skipped: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT d.id::text, d.patient_id::text, d.code, COALESCE(d.custom_name, ''), to_char(d.given_on, 'YYYY-MM-DD'), d.batch_no,
+			COALESCE(to_char(d.expiry, 'YYYY-MM-DD'), ''), d.site
+		FROM immunization_doses d JOIN patients p ON p.id = d.patient_id AND p.facility_id = d.facility_id
+		WHERE `+inRange+` AND `+nikOK+` ORDER BY d.given_on, d.created_at, d.id LIMIT $4`, facilityID, from, to, domain.MaxVisits+1)
+	if err != nil {
+		return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunizations: %w", err)
+	}
+	defer rows.Close()
+	patientIDs := map[string]bool{}
+	for rows.Next() {
+		var d domain.FHIRDose
+		if err := rows.Scan(&d.ID, &d.PatientID, &d.Code, &d.Custom, &d.Date, &d.BatchNo, &d.Expiry, &d.Site); err != nil {
+			return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunizations: %w", err)
+		}
+		out.Doses = append(out.Doses, d)
+		patientIDs[d.PatientID] = true
+	}
+	if err := rows.Err(); err != nil {
+		return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunizations: %w", err)
+	}
+	if len(out.Doses) > domain.MaxVisits {
+		return domain.FHIRImmunizationData{}, domain.ErrTooMany
+	}
+	if len(out.Doses) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(patientIDs))
+	for id := range patientIDs {
+		ids = append(ids, id)
+	}
+	prows, err := s.pool.Query(ctx, `SELECT p.id::text, p.nik, p.full_name, p.sex, to_char(p.birth_date, 'YYYY-MM-DD') FROM patients p
+		WHERE p.facility_id = $1 AND p.id = ANY($2::uuid[]) ORDER BY p.id`, facilityID, ids)
+	if err != nil {
+		return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunization patients: %w", err)
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var p domain.FHIRPatient
+		if err := prows.Scan(&p.ID, &p.NIK, &p.Name, &p.Sex, &p.BirthDate); err != nil {
+			return domain.FHIRImmunizationData{}, fmt.Errorf("fhir immunization patients: %w", err)
+		}
+		out.Patients = append(out.Patients, p)
+	}
+	return out, prows.Err()
+}
+
 // Visits implements domain.Store. A visit is BPJS when the patient has a BPJS number or the BPJS payment type.
 func (s *Postgres) Visits(ctx context.Context, facilityID string, from, to time.Time) ([]domain.VisitRow, error) {
 	rows, err := s.pool.Query(ctx, `SELECT doctor_id, doctor, payer, visits FROM (

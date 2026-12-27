@@ -11,6 +11,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/maternal/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 // Page sizes of the pregnancy list.
@@ -119,14 +120,6 @@ loop:
 
 var ancRegisterHeader = []string{"Date", "MRN", "Patient", "Birth date", "LMP", "Due date", "Gravida", "Para", "Visit no", "Weeks", "Weight kg", "BP", "LILA cm", "Fundal cm", "FHR", "Hb", "Td", "Risks"}
 
-// safeCell stops a spreadsheet from running a cell as a formula.
-func safeCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 func numCell(v *float64) string {
 	if v == nil {
 		return ""
@@ -176,9 +169,9 @@ func (s *Service) ExportAntenatalRegister(ctx context.Context, a authctx.Princip
 		if r.Td {
 			td = "Yes"
 		}
-		_ = w.Write([]string{r.Date, safeCell(r.MRN), safeCell(r.PatientName), r.BirthDate, r.LMP, domain.DueDate(r.LMP), strconv.Itoa(r.Gravida), strconv.Itoa(r.Para),
+		_ = w.Write([]string{r.Date, csvsafe.Cell(r.MRN), csvsafe.Cell(r.PatientName), r.BirthDate, r.LMP, domain.DueDate(r.LMP), strconv.Itoa(r.Gravida), strconv.Itoa(r.Para),
 			strconv.Itoa(r.VisitNo), strconv.Itoa(r.Weeks), numCell(r.WeightKg), bp, numCell(r.LilaCm), numCell(r.FundalCm), intCell(r.FHR), numCell(r.Hb), td,
-			safeCell(strings.Join(r.Risks, "; "))})
+			csvsafe.Cell(strings.Join(r.Risks, "; "))})
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {

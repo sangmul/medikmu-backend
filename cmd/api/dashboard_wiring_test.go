@@ -13,6 +13,8 @@ import (
 	dashboardhttp "github.com/sangmul/medikmu-backend/internal/dashboard/http"
 	dashboardservice "github.com/sangmul/medikmu-backend/internal/dashboard/service"
 	dashboardstore "github.com/sangmul/medikmu-backend/internal/dashboard/store"
+	inpatientservice "github.com/sangmul/medikmu-backend/internal/inpatient/service"
+	inpatientstore "github.com/sangmul/medikmu-backend/internal/inpatient/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
@@ -33,7 +35,8 @@ func TestDashboardEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	au := audit.NewPostgres(pool)
 	clock := time.Date(2026, 12, 2, 3, 12, 0, 0, time.UTC) // 10:12 WIB, a Wednesday
-	svc := dashboardservice.New(dashboardstore.New(pool), au, dashboardservice.WithClock(func() time.Time { return clock }), dashboardservice.WithRevenue(fakeRevenue{12400000, 11000000}))
+	svc := dashboardservice.New(dashboardstore.New(pool), au, dashboardservice.WithClock(func() time.Time { return clock }), dashboardservice.WithRevenue(fakeRevenue{12400000, 11000000}),
+		dashboardservice.WithInpatient(dashboardInpatient{inpatientservice.New(inpatientstore.New(pool), nil, au, inpatientservice.WithAdmissions(inpatientstore.New(pool), nil, nil))}))
 	principals := map[string]authctx.Principal{}
 	verify := func(token string) (authctx.Principal, error) {
 		if p, ok := principals[token]; ok {
@@ -408,7 +411,41 @@ func TestDashboardEndToEnd(t *testing.T) {
 	ho := order(hosp, hp, hdoc, "routine", false)
 	exec(`INSERT INTO lab_results (facility_id, order_id, patient_id, test_code, accession, status, flag, created_at, resulted_at)
 		VALUES ($1, $2, $3, 'CBC', 'AC-H1', 'resulted', 'normal', '2026-12-02T01:00:00Z', '2026-12-02T01:30:00Z')`, hosp, ho, hp)
+	stay := func(n, admitted, discharged string) {
+		status := "admitted"
+		if discharged != "" {
+			status = "discharged"
+		}
+		exec(`INSERT INTO admissions (facility_id, number, name, age_label, sex, source, diagnosis, doctor_name, bed_name, bed_ward, admitted_by_name, admitted_at, status, discharged_at)
+			VALUES ($1, $2, 'n', '1', 'F', 'direct', 'dx', 'dr', 'A-01', 'A', 'ns', $3::timestamptz, $4, NULLIF($5, '')::timestamptz)`, hosp, n, admitted, status, discharged)
+	}
+	stay("RI-1", "2026-12-01T16:30:00Z", "2026-12-02T01:00:00Z") // admitted 23:30 WIB on Dec 1, discharged on Dec 2
+	stay("RI-2", "2026-12-02T01:00:00Z", "")
+	stay("RI-3", "2026-11-25T16:59:00Z", "2026-11-25T17:30:00Z") // admitted 23:59 WIB on Nov 25 (before the window), discharged 00:30 WIB on Nov 26 (inside it)
+	stay("RI-4", "2026-11-26T00:10:00Z", "2026-11-26T05:00:00Z")
+	other := facility("RS Lain", "hospital", "Asia/Jakarta")
+	exec(`INSERT INTO admissions (facility_id, number, name, age_label, sex, source, diagnosis, doctor_name, bed_name, bed_ward, admitted_by_name, admitted_at)
+		VALUES ($1, 'RI-9', 'n', '1', 'F', 'direct', 'dx', 'dr', 'A-01', 'A', 'ns', '2026-12-02T01:00:00Z')`, other)
 	_, h, _ := get("hospAdmin", "", "")
+	flow, _ := h["admissions_discharges"].([]any)
+	if len(flow) != 7 {
+		t.Fatalf("admissions_discharges has %d days: %v", len(flow), h["admissions_discharges"])
+	}
+	for i, want := range []struct {
+		date       string
+		adm, disch float64
+	}{{"2026-11-26", 1, 2}, {"2026-11-27", 0, 0}, {"2026-11-28", 0, 0}, {"2026-11-29", 0, 0}, {"2026-11-30", 0, 0}, {"2026-12-01", 1, 0}, {"2026-12-02", 1, 1}} {
+		d := flow[i].(map[string]any)
+		if d["date"] != want.date || d["admitted"].(float64) != want.adm || d["discharged"].(float64) != want.disch {
+			t.Errorf("day %d = %v, want %+v", i, d, want)
+		}
+	}
+	if _, has := h["ambulances"]; has {
+		t.Errorf("ambulances have no source and must stay absent: %v", h)
+	}
+	if _, has := h["on_call"]; has {
+		t.Errorf("on_call has no source and must stay absent: %v", h)
+	}
 	deps := h["departments"].([]any)
 	if h["view"] != "hospital" || num(h, "outpatient", "patients") != 1 || num(h, "outpatient", "avg_wait_minutes") != 10 || len(deps) != 2 || h["wards"] != nil || h["triage"] != nil || h["emergency"] != nil || h["alerts"] != nil {
 		t.Errorf("hospital: %v", h)

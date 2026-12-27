@@ -25,6 +25,8 @@ type fakeStore struct {
 	readiness domain.Readiness
 	today     time.Time
 	rows      []domain.VisitRow
+	imm       domain.FHIRImmunizationData
+	gotDates  [2]string
 }
 
 func (f *fakeStore) Timezone(context.Context, string) (string, error) { return f.tz, nil }
@@ -35,6 +37,10 @@ func (f *fakeStore) Readiness(_ context.Context, _ string, today time.Time, _ in
 func (f *fakeStore) FHIR(_ context.Context, _ string, from, to time.Time) (domain.FHIRData, error) {
 	f.gotFrom, f.gotTo = from, to
 	return f.data, f.err
+}
+func (f *fakeStore) FHIRImmunizations(_ context.Context, _, from, to string) (domain.FHIRImmunizationData, error) {
+	f.gotDates = [2]string{from, to}
+	return f.imm, f.err
 }
 func (f *fakeStore) Visits(_ context.Context, _ string, from, to time.Time) ([]domain.VisitRow, error) {
 	f.gotFrom, f.gotTo = from, to
@@ -248,5 +254,87 @@ func TestNIKAndBabyRules(t *testing.T) {
 	}
 	if _, err := svc.Readiness(context.Background(), who("admin"), 0, ""); err != nil || st.today.Format("2006-01-02") != "2026-11-30" {
 		t.Fatalf("today is the facility's day: %v %v", st.today, err)
+	}
+}
+
+func TestFHIRImmunizations(t *testing.T) {
+	ctx := context.Background()
+	st := &fakeStore{imm: domain.FHIRImmunizationData{
+		Patients: []domain.FHIRPatient{{ID: "p1", NIK: "3174010101200001", Name: "Rendra Wijaya", Sex: "M", BirthDate: "2026-01-14"}},
+		Doses: []domain.FHIRDose{
+			{ID: "d1", PatientID: "p1", Code: "dpt1", Date: "2026-11-10", BatchNo: "B-77", Expiry: "2027-06-30", Site: "Left thigh"},
+			{ID: "d2", PatientID: "p1", Code: "custom", Custom: "Rabies", Date: "2026-11-12", BatchNo: "R-1", Site: "Left upper arm"},
+		},
+		SkippedPatients: 2,
+	}}
+	svc, r := newSvc(st)
+	bundle, skipped, err := svc.FHIRImmunizations(ctx, who("admin"), "2026-11-01", "2026-11-30")
+	if err != nil || skipped != 2 {
+		t.Fatalf("%v %d", err, skipped)
+	}
+	if st.gotDates != [2]string{"2026-11-01", "2026-11-30"} {
+		t.Errorf("dates passed to the store: %v", st.gotDates)
+	}
+	raw, _ := json.Marshal(bundle)
+	var got struct {
+		ResourceType string `json:"resourceType"`
+		Type         string `json:"type"`
+		Entry        []struct {
+			Resource map[string]any `json:"resource"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ResourceType != "Bundle" || got.Type != "collection" || len(got.Entry) != 3 {
+		t.Fatalf("bundle: %s", raw)
+	}
+	if got.Entry[0].Resource["resourceType"] != "Patient" || got.Entry[0].Resource["gender"] != "male" || !strings.Contains(string(raw), `"value":"3174010101200001"`) {
+		t.Errorf("patient: %v", got.Entry[0].Resource)
+	}
+	imm := got.Entry[1].Resource
+	vc := imm["vaccineCode"].(map[string]any)
+	if imm["resourceType"] != "Immunization" || imm["status"] != "completed" || imm["occurrenceDateTime"] != "2026-11-10" || imm["lotNumber"] != "B-77" || imm["expirationDate"] != "2027-06-30" ||
+		imm["patient"].(map[string]any)["reference"] != "Patient/p1" || imm["site"].(map[string]any)["text"] != "Left thigh" ||
+		vc["text"] != "DPT-HB-Hib, dose 1" || vc["coding"].([]any)[0].(map[string]any)["code"] != "dpt1" {
+		t.Errorf("immunization: %v", imm)
+	}
+	custom := got.Entry[2].Resource
+	if custom["vaccineCode"].(map[string]any)["text"] != "Rabies" || custom["vaccineCode"].(map[string]any)["coding"] != nil {
+		t.Errorf("custom vaccine: %v", custom)
+	}
+	if _, has := custom["expirationDate"]; has {
+		t.Errorf("empty expiry must be left out: %v", custom)
+	}
+	if len(r.actions) != 1 || r.actions[0] != "satusehat.export.immunizations" || r.meta[0]["immunizations"] != 2 || r.meta[0]["skipped_patients"] != 2 {
+		t.Errorf("audit = %v %v", r.actions, r.meta)
+	}
+	for k, v := range r.meta[0] {
+		if s, ok := v.(string); ok && strings.Contains(s, "Rendra") {
+			t.Errorf("audit metadata %s carries a name", k)
+		}
+	}
+
+	for _, role := range []string{"doctor", "nurse", "staff", "pharmacist", "finance"} {
+		if _, _, err := svc.FHIRImmunizations(ctx, who(role), "2026-11-01", "2026-11-30"); !errors.Is(err, domain.ErrForbidden) {
+			t.Errorf("%s: %v", role, err)
+		}
+	}
+	if _, _, err := svc.FHIRImmunizations(ctx, authctx.Principal{UserID: "u", Role: "admin"}, "2026-11-01", "2026-11-30"); !errors.Is(err, domain.ErrForbidden) {
+		t.Errorf("no facility: %v", err)
+	}
+	for _, c := range [][2]string{{"", "2026-11-30"}, {"2026-11-01", ""}, {"2026-11-30", "2026-11-01"}, {"2026-01-01", "2026-04-04"}} {
+		var ve *domain.ValidationError
+		if _, _, err := svc.FHIRImmunizations(ctx, who("admin"), c[0], c[1]); !errors.As(err, &ve) {
+			t.Errorf("%v: %v", c, err)
+		}
+	}
+	if len(r.actions) != 1 {
+		t.Errorf("rejected exports were audited: %v", r.actions)
+	}
+	st.err = domain.ErrTooMany
+	var ve *domain.ValidationError
+	if _, _, err := svc.FHIRImmunizations(ctx, who("admin"), "2026-11-01", "2026-11-02"); !errors.As(err, &ve) {
+		t.Errorf("too many doses: %v", err)
 	}
 }
