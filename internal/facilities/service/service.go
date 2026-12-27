@@ -410,7 +410,7 @@ func (s *Service) RevokeInvite(ctx context.Context, who authctx.Principal, id st
 }
 
 // AcceptInvite joins the caller to the invite's facility. The caller's account email must match the
-// invite email. Any failure to match returns ErrInviteInvalid, so tokens cannot be probed. Optional credentials are
+// invite email. Any failure to match returns ErrInviteInvalid, so tokens cannot be probed. Credentials (required for a pharmacist, optional otherwise) are
 // validated against the invited role before the invite is consumed, then saved (audited, IDs only).
 func (s *Service) AcceptInvite(ctx context.Context, who authctx.Principal, token string, creds *domain.Credentials) (domain.Invite, error) {
 	if who.UserID == "" {
@@ -432,6 +432,10 @@ func (s *Service) AcceptInvite(ctx context.Context, who authctx.Principal, token
 	}
 	if !strings.EqualFold(email, inv.Email) {
 		return domain.Invite{}, domain.ErrInviteInvalid
+	}
+	// A pharmacist hands out medicines under their own registration, so the STRA is not optional for them.
+	if creds == nil && inv.Role == domain.RolePharmacist {
+		creds = &domain.Credentials{}
 	}
 	if creds != nil {
 		if err := validateCredentials(*creds, inv.Role); err != nil {

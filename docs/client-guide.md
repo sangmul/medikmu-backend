@@ -55,7 +55,7 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 
 **Staff joins:**
 1. The invitee registers (or logs in) with **the invited email address**.
-2. `POST /invites/accept` `{token, credentials?}` (doctor: `str_number` 16 digits; pharmacist: `stra_number` at least 10; checked before the invite is used, 422 otherwise). Every failure is the same 400 `invite_invalid` (wrong email, used, revoked, expired).
+2. `POST /invites/accept` `{token, credentials}` (doctor: `str_number` 16 digits, optional; pharmacist: `stra_number` at least 10, **required**; checked before the invite is used, 422 otherwise). Every failure is the same 400 `invite_invalid` (wrong email, used, revoked, expired).
 3. `POST /auth/switch-facility` with the returned `facility_id`.
 
 **Removed staff:** their existing access token keeps working until it expires (at most 15 minutes) but cannot be refreshed.
