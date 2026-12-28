@@ -77,17 +77,21 @@ func stamp(t *time.Time) *string {
 
 func view(v service.View) map[string]any {
 	if !v.Connected {
-		return map[string]any{"connected": false, "enabled": false, "queue": map[string]int{"pending": 0, "sent": 0, "failed": 0}, "failures": []any{}}
+		return map[string]any{"connected": false, "enabled": false, "queue": map[string]int{"pending": 0, "sent": 0, "failed": 0}, "failures": []any{}, "recent": []any{}}
 	}
 	fs := make([]map[string]any, 0, len(v.Failures))
 	for _, f := range v.Failures {
 		fs = append(fs, map[string]any{"id": f.ID, "appointment_id": f.AppointmentID, "code": f.Code, "attempts": f.Attempts, "at": f.At.UTC().Format(time.RFC3339)})
 	}
+	rs := make([]map[string]any, 0, len(v.Recent))
+	for _, r := range v.Recent {
+		rs = append(rs, map[string]any{"appointment_id": r.AppointmentID, "encounter_id": r.EncounterID, "at": r.At.UTC().Format(time.RFC3339)})
+	}
 	return map[string]any{
 		"connected": true, "organization_id": v.OrganizationID, "client_id": v.ClientID, "has_secret": true, "enabled": v.Enabled,
 		"enabled_since": stamp(v.EnabledSince), "last_check_at": stamp(v.LastCheckAt), "last_check_ok": v.LastCheckOK,
 		"queue":    map[string]int{"pending": v.Queue.Pending, "sent": v.Queue.Sent, "failed": v.Queue.Failed},
-		"failures": fs,
+		"failures": fs, "recent": rs,
 	}
 }
 

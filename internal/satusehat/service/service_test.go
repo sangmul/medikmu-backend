@@ -119,6 +119,15 @@ func (f *fakeStore) QueueCounts(context.Context, string) (domain.Queue, error) {
 	return q, nil
 }
 func (f *fakeStore) Failures(context.Context, string, int) ([]domain.Failure, error) { return nil, nil }
+func (f *fakeStore) RecentSent(context.Context, string, int) ([]domain.Sent, error) {
+	var out []domain.Sent
+	for _, j := range f.jobs {
+		if j.status == domain.StatusSent {
+			out = append(out, domain.Sent{AppointmentID: j.AppointmentID, EncounterID: j.enc, At: t0})
+		}
+	}
+	return out, nil
+}
 func (f *fakeStore) RetryFailed(context.Context, string) (int, error) {
 	n := 0
 	for _, j := range f.jobs {
@@ -269,6 +278,9 @@ func TestSyncSendsVisit(t *testing.T) {
 	}
 	if sends != 1 {
 		t.Fatalf("want one send audit row, got %d", sends)
+	}
+	if v, err := s.View(ctx, adminP); err != nil || len(v.Recent) != 1 || v.Recent[0].EncounterID != "enc-9" || v.Recent[0].AppointmentID != "apt-1" {
+		t.Fatalf("recent: %+v %v", v.Recent, err)
 	}
 	// Sent once only, and the patient is looked up once.
 	if res, _ := s.SyncNow(ctx, adminP); res.Sent != 0 || gw.submits != 1 || gw.finds != 1 {
