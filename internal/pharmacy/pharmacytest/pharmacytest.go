@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // Env is the fixture.
@@ -40,7 +42,9 @@ func New(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -55,6 +59,7 @@ func New(t *testing.T) *Env {
 	}
 	t.Cleanup(pool.Close)
 	_, here, _, _ := runtime.Caller(0)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(here), "../../../migrations/*.up.sql"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -69,6 +74,7 @@ func New(t *testing.T) *Env {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	e := &Env{Pool: pool, Users: map[string]string{}}
 	for _, dst := range []*string{&e.FacA, &e.FacB} {
 		if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind) VALUES ('Klinik', 'clinic') RETURNING id::text`).Scan(dst); err != nil {

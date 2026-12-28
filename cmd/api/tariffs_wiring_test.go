@@ -19,6 +19,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/config"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 	"github.com/sangmul/medikmu-backend/internal/platform/idempotency"
 )
@@ -311,7 +312,7 @@ func TestBillingTariffsAndRecap(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"=a", "+a", "-a", "@a", "\ta", "ok"} {
-		got := billingservice.CSVSafe(s)
+		got := csvsafe.Cell(s)
 		if (s == "ok") != (got == s) {
 			t.Errorf("CSVSafe(%q) = %q", s, got)
 		}

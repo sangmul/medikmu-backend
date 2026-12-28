@@ -11,6 +11,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 const defaultBookLimit = 100
@@ -337,15 +338,8 @@ func (s *Service) CSV(r Sipnap) []byte {
 	w := csv.NewWriter(&b)
 	_ = w.Write([]string{"Date and time", "Product", "Type", "Quantity", "Balance", "Reference", "Pharmacist", "Witness"})
 	for _, x := range r.Rows {
-		_ = w.Write([]string{x.At.In(s.zone).Format("2006-01-02 15:04"), safeCell(x.Product), x.Type, strconv.Itoa(x.Qty), strconv.Itoa(x.Balance), safeCell(x.Ref), safeCell(x.Pharmacist), safeCell(x.Witness)})
+		_ = w.Write([]string{x.At.In(s.zone).Format("2006-01-02 15:04"), csvsafe.Cell(x.Product), x.Type, strconv.Itoa(x.Qty), strconv.Itoa(x.Balance), csvsafe.Cell(x.Ref), csvsafe.Cell(x.Pharmacist), csvsafe.Cell(x.Witness)})
 	}
 	w.Flush()
 	return b.Bytes()
-}
-
-func safeCell(v string) string {
-	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-		return "'" + v
-	}
-	return v
 }

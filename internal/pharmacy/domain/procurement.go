@@ -247,7 +247,8 @@ type ReorderLine struct {
 	Strength     string
 	SellableQty  int
 	MinStock     int
-	OnOrder      int
+	OnOrder      int // open quantity on draft, sent and partly received orders
+	OnOrderDraft int // the part of OnOrder that is still on a draft (not yet sent)
 	SuggestedQty int
 	UnitCost     int64
 }
@@ -269,7 +270,7 @@ type Reorder struct {
 type ReorderCandidate struct {
 	ProductID, Name, Strength, SupplierID, SupplierName string
 	Price                                               int64
-	MinStock, Sellable, OnOrder                         int
+	MinStock, Sellable, OnOrder, OnOrderDraft           int
 	LatestCost                                          *int64
 }
 
@@ -298,7 +299,7 @@ func SuggestReorder(cands []ReorderCandidate) Reorder {
 			out.Suggestions = append(out.Suggestions, ReorderGroup{SupplierID: c.SupplierID, SupplierName: c.SupplierName})
 		}
 		out.Suggestions[i].Lines = append(out.Suggestions[i].Lines, ReorderLine{ProductID: c.ProductID, Name: c.Name, Strength: c.Strength, SellableQty: c.Sellable, MinStock: c.MinStock,
-			OnOrder: c.OnOrder, SuggestedQty: qty, UnitCost: cost})
+			OnOrder: c.OnOrder, OnOrderDraft: c.OnOrderDraft, SuggestedQty: qty, UnitCost: cost})
 	}
 	return out
 }

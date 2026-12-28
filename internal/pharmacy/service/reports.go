@@ -9,6 +9,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 // ReportRange is the period of a report: a named period or explicit dates, all in the facility's timezone.
@@ -150,8 +151,8 @@ func (s *Service) ExportSalesCSV(ctx context.Context, who authctx.Principal, fro
 		if x.BPJS {
 			yes = "Yes"
 		}
-		return w.Write([]string{x.Number, x.At.In(s.zone).Format("2006-01-02 15:04"), source, safeCell(x.RxNumber), safeCell(x.Customer), x.Method, safeCell(x.Medicine), safeCell(x.Strength),
-			strconv.Itoa(x.Qty), strconv.FormatInt(x.UnitPrice, 10), strconv.FormatInt(x.LineTotal, 10), strconv.Itoa(x.Returned), yes, safeCell(x.BillingNote), safeCell(x.ServedBy)})
+		return w.Write([]string{x.Number, x.At.In(s.zone).Format("2006-01-02 15:04"), source, csvsafe.Cell(x.RxNumber), csvsafe.Cell(x.Customer), x.Method, csvsafe.Cell(x.Medicine), csvsafe.Cell(x.Strength),
+			strconv.Itoa(x.Qty), strconv.FormatInt(x.UnitPrice, 10), strconv.FormatInt(x.LineTotal, 10), strconv.Itoa(x.Returned), yes, csvsafe.Cell(x.BillingNote), csvsafe.Cell(x.ServedBy)})
 	})
 	w.Flush()
 	if err != nil {

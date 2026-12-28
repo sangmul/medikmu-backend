@@ -312,6 +312,10 @@ func TestDoctorTaxIDs(t *testing.T) {
 	if _, err := s.SetDoctorTaxID(ctx, admin, "d2", "12345"); code(err) != "invalid_tax_id" {
 		t.Errorf("short: %v", err)
 	}
+	var ve *domain.ValidationError
+	if _, err := s.SetDoctorTaxID(ctx, admin, "d2", "12345"); !errors.As(err, &ve) || ve.Fields["tax_id"] != "harus terdiri dari 15 atau 16 digit" {
+		t.Errorf("the details reason must be Indonesian like the message: %v", err)
+	}
 	if _, err := s.SetOwnTaxID(ctx, staff, "3174010101800002"); !errors.Is(err, domain.ErrForbidden) {
 		t.Errorf("staff sets own: %v", err)
 	}

@@ -35,6 +35,7 @@ type fakeStore struct {
 	controlledBatch   map[string]bool
 	lastMovementQuery domain.MovementQuery
 	received          []domain.ReceiveInput
+	sales             map[string]domain.Sale
 }
 
 func newFake() *fakeStore {
@@ -231,3 +232,11 @@ func (f *fakeStore) ControlledBook(context.Context, string, time.Time, time.Time
 
 const batchID = "00000000-0000-4000-8000-0000000000b1"
 const witnessUser = "00000000-0000-4000-8000-0000000000f1"
+
+// sales is read by SaleReceipt; set it to a sale to return.
+func (f *fakeStore) GetSale(_ context.Context, fac, id string) (domain.Sale, error) {
+	if s, ok := f.sales[id]; ok && fac != "" {
+		return s, nil
+	}
+	return domain.Sale{}, domain.ErrSaleNotFound
+}

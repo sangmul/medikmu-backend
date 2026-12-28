@@ -14,6 +14,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/billing/domain"
 	"github.com/sangmul/medikmu-backend/internal/billing/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool, string, string) {
@@ -32,7 +33,9 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool, string, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, _ := pgxpool.ParseConfig(url)
@@ -42,6 +45,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool, string, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, _ := filepath.Glob("../../../migrations/*.up.sql")
 	sort.Strings(files)
 	for _, f := range files {
@@ -53,6 +57,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool, string, string) {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	var fac, doc string
 	if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind) VALUES ('Klinik', 'clinic') RETURNING id`).Scan(&fac); err != nil {
 		t.Fatal(err)

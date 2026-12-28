@@ -7333,7 +7333,7 @@ paths:
     get:
       tags: [immunization]
       operationId: listImmunizationsDue
-      summary: Children of this facility with a vaccine due or overdue
+      summary: Vaccine doses due or overdue at this facility (one row per child and dose)
       description: |
         Roles admin, doctor, nurse. One row per child and dose, for patients up to 24 months old (the age the patient app uses too), using the
         same schedule rules as `GET /patients/{patientId}/immunizations`, from the non-voided doses recorded at this facility. `due` is a dose
@@ -7887,7 +7887,7 @@ paths:
       summary: Mothers and babies who need a visit (staff dashboard)
       description: |
         Roles admin, doctor, nurse. Delivered pregnancies of this facility from the last 56 days with a KF or KN visit due or missed, the
-        most missed first. Antenatal follow-up (missing antenatal visits) is not included yet. Audited (`pregnancy.read`).
+        most missed first. Antenatal follow-up (missing antenatal visits) is not in this list: use `GET /pregnancies?anc_overdue=true` for pregnancies behind on antenatal visits. Audited (`pregnancy.read`).
       security:
         - bearerAuth: []
       responses:
@@ -9864,7 +9864,7 @@ paths:
       operationId: setDoctorTaxId
       summary: Set a doctor's tax ID
       description: |
-        Role `admin`; the doctor must belong to the facility (404 `user_not_found`). Dots, dashes and spaces are stripped; 15 or 16 digits (422 `invalid_tax_id`); an empty string removes it. The value is stored encrypted and belongs to the person (MyTax uses the same one); the answer is the only place it is echoed, and it is never cached. 503 `encryption_not_configured` when the server has no `TAX_ENC_KEY`. Audited as `accounting.tax.taxid.update` (no value).
+        Role `admin`; the doctor must belong to the facility (404 `user_not_found`). Dots, dashes and spaces are stripped; 15 or 16 digits (422 `invalid_tax_id`, message and `details.tax_id` both in Indonesian); an empty string removes it. The value is stored encrypted and belongs to the person (MyTax uses the same one); the answer is the only place it is echoed, and it is never cached. 503 `encryption_not_configured` when the server has no `TAX_ENC_KEY`. Audited as `accounting.tax.taxid.update` (no value).
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -10209,7 +10209,8 @@ paths:
       operationId: createWsTicket
       summary: A single-use ticket to open the WebSocket
       description: |
-        Any signed-in user. Returns a ticket valid for 30 seconds and usable once, and the `wss` URL to connect to, so browsers never put the access token in a URL. Native clients may instead send `Authorization: Bearer` on the upgrade. 429 `rate_limited`. `Cache-Control: no-store`.
+        Any signed-in user. Returns a ticket valid for 30 seconds and usable once, and the `wss` URL to connect to, so browsers never put the access token in a URL. Native clients may instead send `Authorization: Bearer` on the upgrade. `Cache-Control: no-store`.
+        Limits (in memory, per API process): 60 tickets a minute per account with a burst of 30, and 300 a minute per client IP with a burst of 120 (several accounts can share an address). That fits a page-reload loop; a client that keeps going is answered 429 `rate_limited` with a `Retry-After` header (whole seconds, at least 1) saying when a token is available again. Open sockets are limited separately: 5 per user (see `GET /ws`).
         The socket, its frames, close codes and reconnect rules are described in `docs/realtime.md`.
       security:
         - bearerAuth: []
@@ -10225,7 +10226,13 @@ paths:
                   url: { type: string, example: "wss://api.medikmu.example/api/v1/ws?ticket=wst_9f2c1b0d7a4e5c6b8a3d" }
                   expires_in: { type: integer, example: 30 }
         "401": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error" }
+        "429":
+          description: Over the per-account or per-IP ticket limit
+          headers:
+            Retry-After: { description: Seconds to wait before asking again, schema: { type: integer, minimum: 1 } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
   /ws:
     get:
       tags: [realtime]
@@ -13796,7 +13803,7 @@ paths:
       summary: What to order, grouped by supplier
       description: >
         Admin, pharmacist. Active, non-controlled products whose sellable stock is below `min_stock`. `suggested_qty = min_stock*2 - sellable - on_order`
-        (on_order is what is still open on sent and partly received orders); a result of 0 or less is skipped. `unit_cost` is the latest batch cost, else
+        (`on_order` is what is still open on draft, sent and partly received orders, so a draft that was just created stops being suggested; `on_order_draft` is the part of it that is still on a draft, not yet sent to the supplier); a result of 0 or less is skipped. `unit_cost` is the latest batch cost, else
         `round(price*0.65)`. Products without a supplier are listed by name in `unassigned`.
       security:
         - bearerAuth: []
@@ -14652,7 +14659,7 @@ paths:
       operationId: getPharmacySaleReceipt
       summary: The data of a sale receipt
       description: >
-        Pharmacist, admin, staff, finance. Printing stays on the client. `footer_note` appears for a pharmacy that bills separately on a prescription sale not charged to the visit bill. `refunded` is the amount returned later.
+        Pharmacist, admin, staff, finance. Printing stays on the client. `footer_note` ("Konsultasi dan laboratorium dibayar di kasir klinik.") appears only for a pharmacy that sits inside a clinic or hospital (there is a cashier to point to) and bills separately, on a prescription sale not charged to the visit bill. A standalone pharmacy (facility kind `pharmacy`) never gets it. `refunded` is the amount returned later and `returns` lists those returns (newest last, same shape as in the sale detail), so a reprint shows them.
       security:
         - bearerAuth: []
       responses:
@@ -21033,7 +21040,8 @@ components:
                     strength: { type: string, nullable: true }
                     sellable_qty: { type: integer }
                     min_stock: { type: integer }
-                    on_order: { type: integer }
+                    on_order: { type: integer, description: "Open quantity on draft, sent and partly received orders" }
+                    on_order_draft: { type: integer, description: "The part of on_order still on a draft (not yet sent)" }
                     suggested_qty: { type: integer }
                     unit_cost: { type: integer, format: int64 }
         unassigned: { type: array, items: { type: string } }
@@ -21541,6 +21549,9 @@ components:
         paid: { type: integer, format: int64 }
         change: { type: integer, format: int64 }
         refunded: { type: integer, format: int64 }
+        returns:
+          type: array
+          items: { $ref: "#/components/schemas/SaleReturn" }
         bpjs_covered: { type: boolean }
         billing_note: { type: string, nullable: true }
         footer_note: { type: string, nullable: true }

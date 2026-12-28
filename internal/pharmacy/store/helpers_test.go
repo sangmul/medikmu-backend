@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sangmul/medikmu-backend/internal/pharmacy/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // env is a throwaway schema with every migration applied, two clinics (A, B) and one user per role in A.
@@ -39,7 +40,9 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -53,6 +56,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob("../../../migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -67,6 +71,7 @@ func newEnv(t *testing.T) *env {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	e := &env{st: store.New(pool), pool: pool}
 	for _, dst := range []*string{&e.facA, &e.facB} {
 		if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind) VALUES ('Klinik', 'clinic') RETURNING id::text`).Scan(dst); err != nil {

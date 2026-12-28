@@ -343,7 +343,7 @@ func run() error {
 		return chatSvc.CanReadFile(ctx, who, f.AttachedToID)
 	})
 	mounts = append(mounts, realtimehttp.New(hub, realtimeservice.NewTickets(nil, 0), realtimeChat{chatSvc}, authSvc.VerifyAccessToken,
-		realtimehttp.WithOrigins(cfg.CORSAllowedOrigins), realtimehttp.WithPublicBaseURL(cfg.PublicBaseURL), realtimehttp.WithTicketLimiter(httpx.NewLimiter(10, 5))).Mount)
+		realtimehttp.WithOrigins(cfg.CORSAllowedOrigins), realtimehttp.WithPublicBaseURL(cfg.PublicBaseURL), realtimehttp.WithTicketLimiter(httpx.NewLimiter(60, 30)), realtimehttp.WithTicketIPLimiter(httpx.NewLimiter(300, 120), cfg.TrustProxy)).Mount)
 	mounts = append(mounts, chathttp.New(chatSvc, authSvc.VerifyAccessToken, chathttp.WithSendLimiter(httpx.NewLimiter(30, 10))).Mount)
 	mounts = append(mounts, appointmentshttp.NewBookings(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithBookingIdempotency(idemStore)).Mount)
 	mounts = append(mounts, appointmentshttp.New(appointmentsSvc, authSvc.VerifyAccessToken, appointmentshttp.WithIdempotency(idemStore)).Mount)

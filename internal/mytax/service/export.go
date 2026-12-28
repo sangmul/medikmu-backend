@@ -9,6 +9,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/mytax/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 func assetsTotal(ws domain.Worksheet) (n int64) {
@@ -112,9 +113,7 @@ table{border-collapse:collapse;width:100%}td{border:1px solid #d5e0de;padding:5p
 
 // csvText quotes a text cell and neutralises spreadsheet formulas; numbers are written as they are.
 func csvText(v string) string {
-	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-		v = "'" + v
-	}
+	v = csvsafe.Cell(v)
 	if strings.ContainsAny(v, "\",\n") {
 		v = `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
 	}

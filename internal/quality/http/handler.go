@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 	"github.com/sangmul/medikmu-backend/internal/quality/domain"
 	"github.com/sangmul/medikmu-backend/internal/quality/service"
@@ -72,14 +72,6 @@ func badBody(w http.ResponseWriter, r *http.Request) {
 	writeError(w, r, &domain.ValidationError{Fields: map[string]string{"body": "invalid request"}})
 }
 
-// csvCell neutralises a cell a spreadsheet would read as a formula.
-func csvCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 func writeCSV(w http.ResponseWriter, name string, header []string, rows [][]string) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
@@ -89,7 +81,7 @@ func writeCSV(w http.ResponseWriter, name string, header []string, rows [][]stri
 	for _, row := range rows {
 		out := make([]string, len(row))
 		for i, c := range row {
-			out[i] = csvCell(c)
+			out[i] = csvsafe.Cell(c)
 		}
 		_ = cw.Write(out)
 	}

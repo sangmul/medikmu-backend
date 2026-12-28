@@ -460,11 +460,20 @@ func TestReorderSuggestions(t *testing.T) {
 	if l := ro.Suggestions[0].Lines[0]; l.SuggestedQty != 22 || l.UnitCost != 17000 || l.SellableQty != 8 {
 		t.Errorf("line: %+v", l)
 	}
-	// ordering it puts 22 on order once the order is sent: nothing more is suggested
-	o := f.draft(sup.ID, service.LineIn{ProductID: amox.ID, Qty: 22, UnitCost: 17000})
-	if ro, _ = f.svc.Reorder(ctx, f.ad); len(ro.Suggestions) != 1 { // a draft is not "on order" yet
-		t.Errorf("draft must not count: %+v", ro)
+	// an open draft counts as on order (so a created draft stops being suggested), and is reported apart as on_order_draft
+	f.draft(sup.ID, service.LineIn{ProductID: amox.ID, Qty: 10, UnitCost: 17000})
+	ro, _ = f.svc.Reorder(ctx, f.ad)
+	if len(ro.Suggestions) != 1 {
+		t.Fatalf("a partly covered need is still suggested: %+v", ro)
 	}
+	if l := ro.Suggestions[0].Lines[0]; l.OnOrder != 10 || l.OnOrderDraft != 10 || l.SuggestedQty != 12 {
+		t.Errorf("draft of 10: %+v", l)
+	}
+	o := f.draft(sup.ID, service.LineIn{ProductID: amox.ID, Qty: 12, UnitCost: 17000})
+	if ro, _ = f.svc.Reorder(ctx, f.ad); len(ro.Suggestions) != 0 {
+		t.Errorf("drafts covering the need must stop the suggestion: %+v", ro)
+	}
+	// sending moves a draft's quantity out of on_order_draft but keeps it on order
 	if _, err := f.svc.SendOrder(ctx, f.ph, o.ID); err != nil {
 		t.Fatal(err)
 	}

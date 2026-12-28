@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 	"github.com/sangmul/medikmu-backend/internal/records/domain"
 	"github.com/sangmul/medikmu-backend/internal/records/store"
 )
@@ -50,7 +51,9 @@ func newFixture(t *testing.T, maxConns int32) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -63,6 +66,7 @@ func newFixture(t *testing.T, maxConns int32) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob("../../../migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -77,6 +81,7 @@ func newFixture(t *testing.T, maxConns int32) *fixture {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	pool.Close()
 	cfg.MaxConns = maxConns
 	pool, err = pgxpool.NewWithConfig(ctx, cfg)

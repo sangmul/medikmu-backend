@@ -14,6 +14,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/accounting/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 // ---- dates ----
@@ -115,7 +116,7 @@ func NormalizeTaxID(v string) (string, bool) {
 func (s *Service) setTaxID(ctx context.Context, a authctx.Principal, userID, raw string) (string, error) {
 	v, ok := NormalizeTaxID(raw)
 	if !ok {
-		return "", &domain.ValidationError{Code: "invalid_tax_id", Fields: map[string]string{"tax_id": "must have 15 or 16 digits"}}
+		return "", &domain.ValidationError{Code: "invalid_tax_id", Fields: map[string]string{"tax_id": "harus terdiri dari 15 atau 16 digit"}}
 	}
 	if v == "" {
 		if err := s.store.DeleteTaxID(ctx, userID); err != nil {
@@ -487,7 +488,7 @@ func (s *Service) WithholdingCSV(ctx context.Context, a authctx.Principal, month
 	var b strings.Builder
 	b.WriteString("\ufeffDoctor,Tax ID,Fee,Held back,Slip\n")
 	for _, r := range w.Rows {
-		fmt.Fprintf(&b, "%s,%s,%d,%d,%s\n", csvCell(r.Name), csvCell(r.TaxID), r.Fee, r.Held, r.Slip)
+		fmt.Fprintf(&b, "%s,%s,%d,%d,%s\n", csvsafe.Cell(r.Name), csvsafe.Cell(r.TaxID), r.Fee, r.Held, r.Slip)
 	}
 	fmt.Fprintf(&b, "Total,,%d,%d,\n", w.Fee, w.Held)
 	return []byte(b.String()), "withholding-" + month + ".csv", nil

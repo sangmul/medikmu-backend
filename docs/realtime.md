@@ -7,7 +7,7 @@ write still go through REST (idempotent), so a dropped socket never loses a mess
 
 ## Connecting
 1. Browsers: `POST /api/v1/ws/tickets` (Bearer) returns `{ "ticket": "wst_…", "url": "wss://…/api/v1/ws?ticket=wst_…", "expires_in": 30 }`.
-   A ticket works once and for 30 seconds, so the long-lived token never appears in a URL. Rate limited per account.
+   A ticket works once and for 30 seconds, so the long-lived token never appears in a URL. Rate limited: 60 a minute per account (burst 30) and 300 a minute per client IP (burst 120); over the limit it answers 429 `rate_limited` with `Retry-After` (seconds).
 2. Native clients may send `Authorization: Bearer` on the upgrade instead.
 3. A request with an `Origin` header must carry one of `CORS_ALLOWED_ORIGINS`, else 403 `origin_not_allowed`. Requests without
    `Origin` (native apps) are allowed with a token.

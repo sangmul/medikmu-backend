@@ -15,6 +15,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/patients/domain"
 	"github.com/sangmul/medikmu-backend/internal/patients/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // newStore runs against a real Postgres (TEST_DATABASE_URL) in a throwaway schema with every
@@ -36,7 +37,9 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 
@@ -52,6 +55,7 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB 
 	}
 	t.Cleanup(pool.Close)
 
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob("../../../migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -66,6 +70,7 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB 
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	for _, dst := range []*string{&facA, &facB} {
 		if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind) VALUES ('Klinik', 'clinic') RETURNING id`).Scan(dst); err != nil {
 			t.Fatal(err)

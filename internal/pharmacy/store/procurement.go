@@ -17,7 +17,7 @@ import (
 // Reorder reads the active, non-controlled products under their minimum with what is already on order.
 func (s *Postgres) Reorder(ctx context.Context, facilityID, today string) ([]domain.ReorderCandidate, error) {
 	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.name, p.strength, COALESCE(p.supplier_id::text, ''), COALESCE(s.name, ''), p.price, p.min_stock,
-			COALESCE(b.sellable, 0)::int, COALESCE(oo.on_order, 0)::int, b.latest_cost
+			COALESCE(b.sellable, 0)::int, COALESCE(oo.on_order, 0)::int, COALESCE(oo.on_order_draft, 0)::int, b.latest_cost
 		FROM products p
 		LEFT JOIN suppliers s ON s.id = p.supplier_id
 		LEFT JOIN LATERAL (
@@ -25,8 +25,8 @@ func (s *Postgres) Reorder(ctx context.Context, facilityID, today string) ([]dom
 			       (array_agg(unit_cost ORDER BY received_at DESC, created_at DESC) FILTER (WHERE unit_cost IS NOT NULL))[1] AS latest_cost
 			FROM batches WHERE facility_id = p.facility_id AND product_id = p.id) b ON true
 		LEFT JOIN LATERAL (
-			SELECT sum(l.qty - l.received) AS on_order FROM purchase_order_lines l JOIN purchase_orders o ON o.id = l.po_id
-			WHERE o.facility_id = p.facility_id AND l.product_id = p.id AND o.status IN ('sent', 'partly')) oo ON true
+			SELECT sum(l.qty - l.received) AS on_order, sum(l.qty - l.received) FILTER (WHERE o.status = 'draft') AS on_order_draft FROM purchase_order_lines l JOIN purchase_orders o ON o.id = l.po_id
+			WHERE o.facility_id = p.facility_id AND l.product_id = p.id AND o.status IN ('draft', 'sent', 'partly')) oo ON true
 		WHERE p.facility_id = $1::uuid AND p.active AND NOT p.controlled AND COALESCE(b.sellable, 0) < p.min_stock
 		ORDER BY lower(COALESCE(s.name, '')), lower(p.name), p.id`, facilityID, today)
 	if err != nil {
@@ -36,7 +36,7 @@ func (s *Postgres) Reorder(ctx context.Context, facilityID, today string) ([]dom
 	var out []domain.ReorderCandidate
 	for rows.Next() {
 		var c domain.ReorderCandidate
-		if err := rows.Scan(&c.ProductID, &c.Name, &c.Strength, &c.SupplierID, &c.SupplierName, &c.Price, &c.MinStock, &c.Sellable, &c.OnOrder, &c.LatestCost); err != nil {
+		if err := rows.Scan(&c.ProductID, &c.Name, &c.Strength, &c.SupplierID, &c.SupplierName, &c.Price, &c.MinStock, &c.Sellable, &c.OnOrder, &c.OnOrderDraft, &c.LatestCost); err != nil {
 			return nil, fmt.Errorf("scan candidate: %w", err)
 		}
 		out = append(out, c)
