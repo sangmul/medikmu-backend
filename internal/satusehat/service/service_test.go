@@ -476,3 +476,14 @@ func TestVisitWithoutDoctorNIKFailsWithACode(t *testing.T) {
 		t.Fatalf("%+v", st2.find("job-apt-1"))
 	}
 }
+
+func TestBundlePeriodNeverEndsBeforeItStarts(t *testing.T) {
+	v := visit()
+	early := v.Start.Add(-20 * time.Minute)
+	v.End = &early
+	b, _ := json.Marshal(service.Bundle(service.Refs{OrgID: "org", PatientIHS: "P", PractitionerIHS: "D", LocationID: "L"}, v))
+	want := `"period":{"end":"` + v.Start.UTC().Format(time.RFC3339) + `","start":"` + v.Start.UTC().Format(time.RFC3339) + `"}`
+	if !strings.Contains(string(b), want) {
+		t.Fatalf("period not clamped, want %s in %s", want, b)
+	}
+}
