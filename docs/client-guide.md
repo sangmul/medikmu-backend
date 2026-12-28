@@ -44,6 +44,10 @@ facility; staff endpoints (`/patients`, `/team`, ...) need it, patient endpoints
 - `switch-facility` needs **both** the access token (`Authorization: Bearer`) and the `refresh_token` in the body; with either missing it
   answers 401 `unauthorized` or `invalid_token`. Body: `{"refresh_token": "...", "facility_id": "<uuid>"}`; an empty `facility_id` returns to the personal
   (patient) context. It rotates the refresh token like `refresh` does. A rejected switch (403) does **not** consume it.
+- **Solo practice owner (ADR 0010):** the creator of a `solo_doctor` facility holds two memberships there, `admin` and `doctor` (`GET /me` lists both with
+  the same `facility_id`; `active_facility_id` and `active_role` show what the current token acts as). Pass `"role": "doctor"` (or `"admin"`) to
+  `switch-facility` to choose; omitted means `admin`. The choice survives `refresh`. Acting as `doctor` the owner prescribes, signs, sets the signing PIN, is in
+  `GET /doctors` and the doctor dashboard; acting as `admin` they manage team, settings and billing. A facility picker should group memberships by `facility_id`.
 - A staff endpoint called without an active facility returns 403.
 
 ## Onboarding flows

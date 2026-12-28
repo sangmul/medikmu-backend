@@ -16,6 +16,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 	"github.com/sangmul/medikmu-backend/internal/platform/sms"
 )
@@ -141,7 +142,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (domain.TokenP
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
-	return s.startSession(ctx, user.ID, "")
+	return s.startSession(ctx, user.ID, "", "")
 }
 
 // Login verifies credentials and starts a session. If the user belongs to exactly one
@@ -217,11 +218,17 @@ func (s *Service) completeSignIn(ctx context.Context, user domain.User, key stri
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
+	// A user who belongs to exactly one facility starts in it (two roles there, as a solo owner, still count as one).
 	facilityID := ""
-	if len(memberships) == 1 {
-		facilityID = memberships[0].FacilityID
+	for i, m := range memberships {
+		if i == 0 {
+			facilityID = m.FacilityID
+		} else if m.FacilityID != facilityID {
+			facilityID = ""
+			break
+		}
 	}
-	pair, err := s.startSession(ctx, user.ID, facilityID)
+	pair, err := s.startSession(ctx, user.ID, facilityID, "")
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
@@ -240,7 +247,8 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (domain.Toke
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
-	pair, err := s.issue(ctx, old.UserID, old.FamilyID, old.FacilityID, now)
+	// The role the session chose is kept; if it is no longer held, the facility's default applies.
+	pair, err := s.issue(ctx, old.UserID, old.FamilyID, old.FacilityID, old.Role, false, now)
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
@@ -260,13 +268,23 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 	return s.store.RevokeFamily(ctx, t.FamilyID, s.now())
 }
 
-// SwitchFacility moves the session to another facility the user belongs to and returns new tokens.
-// An empty facilityID switches to the personal (patient) context.
+// SwitchFacility is SwitchFacilityAs with the facility's default role.
 func (s *Service) SwitchFacility(ctx context.Context, userID, refreshToken, facilityID string) (domain.TokenPair, error) {
+	return s.SwitchFacilityAs(ctx, userID, refreshToken, facilityID, "")
+}
+
+// SwitchFacilityAs moves the session to another facility the user belongs to and returns new tokens.
+// An empty facilityID switches to the personal (patient) context. role picks which of the user's roles in the facility the
+// session acts as; only the owner of a solo practice holds two (ADR 0010). Empty means the facility's default (admin when held).
+// A role the user does not hold is ErrForbidden; a role without a facility is a validation error.
+func (s *Service) SwitchFacilityAs(ctx context.Context, userID, refreshToken, facilityID, role string) (domain.TokenPair, error) {
+	if facilityID == "" && role != "" {
+		return domain.TokenPair{}, &domain.ValidationError{Fields: map[string]string{"role": "peran hanya berlaku bersama facility_id"}}
+	}
 	// Check membership before consuming the refresh token, so a rejected switch
 	// does not burn the caller's session.
 	if facilityID != "" {
-		if _, ok, err := s.roleIn(ctx, userID, facilityID); err != nil {
+		if _, ok, err := s.resolveRole(ctx, userID, facilityID, role, true); err != nil {
 			return domain.TokenPair{}, err
 		} else if !ok {
 			return domain.TokenPair{}, domain.ErrForbidden
@@ -281,7 +299,7 @@ func (s *Service) SwitchFacility(ctx context.Context, userID, refreshToken, faci
 		_ = s.store.RevokeFamily(ctx, old.FamilyID, now)
 		return domain.TokenPair{}, domain.ErrInvalidToken
 	}
-	return s.issue(ctx, userID, old.FamilyID, facilityID, now)
+	return s.issue(ctx, userID, old.FamilyID, facilityID, role, true, now)
 }
 
 // Me returns the current user and memberships.
@@ -295,6 +313,9 @@ func (s *Service) Me(ctx context.Context, userID string) (domain.Me, error) {
 		return domain.Me{}, err
 	}
 	me := domain.Me{User: user, Memberships: memberships}
+	if p, ok := authctx.From(ctx); ok && p.UserID == userID {
+		me.ActiveFacilityID, me.ActiveRole = p.FacilityID, p.Role
+	}
 	if user.AvatarFileID != "" && s.cfg.Avatars != nil {
 		if url, err := s.cfg.Avatars.URL(ctx, userID, user.AvatarFileID); err == nil {
 			me.AvatarURL = url
@@ -351,9 +372,9 @@ func (s *Service) consume(ctx context.Context, token string, now time.Time) (dom
 	return t, nil
 }
 
-func (s *Service) startSession(ctx context.Context, userID, facilityID string) (domain.TokenPair, error) {
+func (s *Service) startSession(ctx context.Context, userID, facilityID, role string) (domain.TokenPair, error) {
 	familyID, now := newID(), s.now()
-	pair, err := s.issue(ctx, userID, familyID, facilityID, now)
+	pair, err := s.issue(ctx, userID, familyID, facilityID, role, true, now)
 	if err != nil {
 		return domain.TokenPair{}, err
 	}
@@ -363,18 +384,22 @@ func (s *Service) startSession(ctx context.Context, userID, facilityID string) (
 	return pair, nil
 }
 
-// issue creates an access token and a new refresh token in the given family.
-func (s *Service) issue(ctx context.Context, userID, familyID, facilityID string, now time.Time) (domain.TokenPair, error) {
-	role := ""
+// issue creates an access token and a new refresh token in the given family. want is the role the session asks to act as
+// ("" = the facility's default); with strict a role the user does not hold is ErrForbidden, otherwise it falls back to the default.
+func (s *Service) issue(ctx context.Context, userID, familyID, facilityID, want string, strict bool, now time.Time) (domain.TokenPair, error) {
+	role, remember := "", ""
 	if facilityID != "" {
-		r, ok, err := s.roleIn(ctx, userID, facilityID)
+		r, ok, err := s.resolveRole(ctx, userID, facilityID, want, strict)
 		if err != nil {
 			return domain.TokenPair{}, err
 		}
 		if !ok {
 			return domain.TokenPair{}, domain.ErrForbidden
 		}
-		role = r
+		role = r.role
+		if r.several {
+			remember = role // only a real choice is stored; a single role is re-read at every refresh
+		}
 	}
 
 	access, err := s.signAccess(userID, facilityID, role, familyID, now)
@@ -390,6 +415,7 @@ func (s *Service) issue(ctx context.Context, userID, familyID, facilityID string
 		FamilyID:   familyID,
 		TokenHash:  hash,
 		FacilityID: facilityID,
+		Role:       remember,
 		ExpiresAt:  now.Add(s.cfg.RefreshTTL),
 	}); err != nil {
 		return domain.TokenPair{}, err
@@ -401,17 +427,50 @@ func (s *Service) issue(ctx context.Context, userID, familyID, facilityID string
 	}, nil
 }
 
-func (s *Service) roleIn(ctx context.Context, userID, facilityID string) (string, bool, error) {
+// resolved is the role a session acts as in a facility.
+type resolved struct {
+	role    string
+	several bool // the user holds more than one role there
+}
+
+// resolveRole picks the role a session acts as in a facility. A user holds one role per facility, except the owner of a solo
+// practice (admin and doctor). want "" gives the default: admin when held, otherwise the first role. A want the user does not
+// hold is not found when strict, and the default otherwise. ok is false when the user is not a member at all.
+func (s *Service) resolveRole(ctx context.Context, userID, facilityID, want string, strict bool) (resolved, bool, error) {
 	memberships, err := s.store.Memberships(ctx, userID)
 	if err != nil {
-		return "", false, err
+		return resolved{}, false, err
 	}
+	var roles []string
 	for _, m := range memberships {
 		if m.FacilityID == facilityID {
-			return m.Role, true, nil
+			roles = append(roles, m.Role)
 		}
 	}
-	return "", false, nil
+	if len(roles) == 0 {
+		return resolved{}, false, nil
+	}
+	r := resolved{role: roles[0], several: len(roles) > 1}
+	for _, x := range roles {
+		if x == domain.RoleAdmin {
+			r.role = x
+		}
+	}
+	if want != "" {
+		held := false
+		for _, x := range roles {
+			if x == want {
+				held = true
+			}
+		}
+		switch {
+		case held:
+			r.role = want
+		case strict:
+			return resolved{}, false, nil
+		}
+	}
+	return r, true, nil
 }
 
 // accountKey keys login throttling and auth events: the e-mail hash, or an ID-based hash for an account with no e-mail.
