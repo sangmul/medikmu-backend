@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -20,7 +21,9 @@ var (
 	ErrSessionNotFound  = errors.New("session not found")
 	ErrInvalidPin       = errors.New("invalid signing pin")
 	ErrSigningPinNotSet = errors.New("signing pin is not set")
-	ErrPhoneNotVerified = errors.New("phone is not verified")
+	// ErrSigningRoleRequired: the session acts as a role that cannot hold a signing PIN (for example a solo owner acting as admin). It still matches ErrForbidden.
+	ErrSigningRoleRequired = fmt.Errorf("the signing pin needs a clinical role: %w", ErrForbidden)
+	ErrPhoneNotVerified    = errors.New("phone is not verified")
 )
 
 // SigningLockedError means signing is locked after too many wrong PINs.
