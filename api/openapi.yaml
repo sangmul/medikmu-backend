@@ -1635,8 +1635,10 @@ paths:
       operationId: getHome
       summary: Home summary for one family member (patient context)
       description: |
-        Aggregates through other modules' services. Until those modules register their sources, `next_visit` is null,
-        `attention` is empty and `new_lab_results` is 0; `has_unread_notifications` is real.
+        Aggregates through other modules' services. `next_visit` is the family member's earliest upcoming booking that is still
+        confirmed, checked in or in progress (null when there is none). `attention` lists prescriptions that are ready to collect
+        (`kind: medicine`, `tone: success`, `ref_id` the prescription id). A part whose source fails is left out rather than failing
+        the call. `new_lab_results` is 0 until the lab module contributes; `has_unread_notifications` is real.
       security:
         - bearerAuth: []
       parameters:
@@ -18299,12 +18301,12 @@ components:
           nullable: true
           additionalProperties: true
           description: |
-            Free-form object supplied by a home contributor module (the handler passes it through unchanged). No module contributes
-            yet, so it is always null today. Clients should treat it as optional and ignore unknown keys; a typed shape will be added here
-            (additively) when the first contributor ships.
+            Free-form object supplied by a home contributor module (the handler passes it through unchanged). Today the bookings
+            module fills `id`, `starts_at`, `reason`, `doctor_name`, `clinic_name`, `status`, `visit_type` and `check_in_open`; null when
+            nothing is upcoming. Clients should treat it as optional and ignore unknown keys.
         attention:
           type: array
-          description: Free-form items supplied by home contributor modules; always an empty array today (never null). Each item is an object whose keys depend on the contributor (the test fixture uses `kind`).
+          description: "Free-form items supplied by home contributor modules (never null). Today one item per prescription ready to collect, with `kind`, `title`, `subtitle` (the pharmacy), `badge`, `tone` and `ref_id`."
           items: { type: object, additionalProperties: true }
         new_lab_results: { type: integer }
         has_unread_notifications: { type: boolean }
