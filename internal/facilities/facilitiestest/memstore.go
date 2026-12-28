@@ -105,11 +105,12 @@ func (m *MemStore) UpdateFacility(_ context.Context, f domain.Facility) (domain.
 	if !ok {
 		return domain.Facility{}, domain.ErrNotFound
 	}
-	// Kind, class, creator and verification status are immutable here; hospital and pharmacy fields are not edited.
+	// Kind, class, creator and verification status are immutable here.
 	cur.Name, cur.Phone, cur.Address, cur.Email, cur.City, cur.PostalCode = f.Name, f.Phone, f.Address, f.Email, f.City, f.PostalCode
 	cur.OperatingPermitNumber, cur.PICName, cur.PICSIPNumber = f.OperatingPermitNumber, f.PICName, f.PICSIPNumber
 	cur.Services, cur.LogoFileID = f.Services, f.LogoFileID
 	cur.Timezone = f.Timezone
+	cur.Specialties, cur.HospitalClass, cur.Beds = f.Specialties, f.HospitalClass, f.Beds
 	cur.UpdatedAt = cur.UpdatedAt.Add(time.Second)
 	m.facilities[f.ID] = cur
 	cur.Documents = append([]domain.Document(nil), m.docs[f.ID]...)
@@ -256,6 +257,17 @@ func (m *MemStore) InviteByHash(_ context.Context, hash string) (domain.Invite, 
 	defer m.mu.Unlock()
 	for _, e := range m.invites {
 		if e.TokenHash == hash {
+			return e.Invite, nil
+		}
+	}
+	return domain.Invite{}, domain.ErrNotFound
+}
+
+func (m *MemStore) PendingInviteByHash(_ context.Context, hash string, now time.Time) (domain.Invite, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.invites {
+		if e.TokenHash == hash && e.acceptedAt == nil && e.revokedAt == nil && e.ExpiresAt.After(now) {
 			return e.Invite, nil
 		}
 	}

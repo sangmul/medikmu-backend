@@ -411,3 +411,86 @@ func TestAudit_FailClosed(t *testing.T) {
 		t.Fatalf("List must fail when audit fails, returned %+v", page)
 	}
 }
+
+func TestPatch_PartialUpdate(t *testing.T) {
+	e, ctx := newEnv(), context.Background()
+	in := adult()
+	in.Allergies = []string{"Penicillin"}
+	p, err := e.svc.Create(ctx, who(facA, "doctor"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := adult()
+	other.NIK, other.FullName = "3174012345678901", "Pasien Lain"
+	if _, err := e.svc.Create(ctx, who(facA, "doctor"), other); err != nil {
+		t.Fatal(err)
+	}
+	str := func(s string) *string { return &s }
+
+	tests := []struct {
+		name    string
+		patch   service.Patch
+		wantErr string // validation field; empty: success
+		check   func(t *testing.T, got domain.Patient)
+	}{
+		{"add a NIK only", service.Patch{NIK: str("3174 0123 4567 8902")}, "", func(t *testing.T, got domain.Patient) {
+			if got.NIK != "3174012345678902" || got.FullName != "Siti Aminah" || got.Phone != "081234567890" || got.BPJSNumber != "0001234567890" || len(got.Allergies) != 1 {
+				t.Fatalf("other fields must be kept: %+v", got)
+			}
+		}},
+		{"bad NIK", service.Patch{NIK: str("123")}, "nik", nil},
+		{"clear email and list", service.Patch{Email: str(""), Allergies: []string{}}, "", func(t *testing.T, got domain.Patient) {
+			if got.Email != "" || len(got.Allergies) != 0 {
+				t.Fatalf("not cleared: %+v", got)
+			}
+		}},
+		{"payment change is validated against the kept BPJS number", service.Patch{PaymentType: str("private")}, "bpjs_number", nil},
+		{"payment and number together", service.Patch{PaymentType: str("private"), BPJSNumber: str("")}, "", nil},
+		{"short name", service.Patch{FullName: str("Al")}, "full_name", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := e.svc.Patch(ctx, who(facA, "nurse"), p.ID, tc.patch)
+			if tc.wantErr != "" {
+				var ve *domain.ValidationError
+				if !errors.As(err, &ve) || ve.Fields[tc.wantErr] == "" {
+					t.Fatalf("want validation error on %q, got %v", tc.wantErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != p.ID || got.MRN != p.MRN {
+				t.Fatalf("identity changed: %+v", got)
+			}
+			if tc.check != nil {
+				tc.check(t, got)
+			}
+		})
+	}
+
+	// Duplicate NIK within the facility is a conflict; the same NIK in another facility is not.
+	if _, err := e.svc.Patch(ctx, who(facA, "nurse"), p.ID, service.Patch{NIK: str("3174012345678901")}); !errors.Is(err, domain.ErrNIKTaken) {
+		t.Fatalf("duplicate NIK: want ErrNIKTaken, got %v", err)
+	}
+	// Tenant isolation: facility B cannot see or change facility A's patient.
+	if _, err := e.svc.Patch(ctx, who(facB, "doctor"), p.ID, service.Patch{Notes: str("x")}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("cross-facility: want ErrNotFound, got %v", err)
+	}
+	if _, err := e.svc.Patch(ctx, who(facA, "doctor"), "not-a-uuid", service.Patch{}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("bad id: want ErrNotFound, got %v", err)
+	}
+	if _, err := e.svc.Patch(ctx, who(facA, "finance"), p.ID, service.Patch{Notes: str("x")}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("role without write access: want ErrForbidden, got %v", err)
+	}
+	updates := 0
+	for _, a := range e.audit.Actions() {
+		if a == "patient.update" {
+			updates++
+		}
+	}
+	if updates != 3 { // the three successful patches
+		t.Fatalf("want 3 patient.update audit rows, got %d (%v)", updates, e.audit.Actions())
+	}
+}

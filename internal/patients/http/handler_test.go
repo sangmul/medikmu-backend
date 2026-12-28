@@ -312,3 +312,46 @@ func TestAuditTrailFromHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchEndpoint(t *testing.T) {
+	e := newEnv(t)
+	tok := e.tokenFor(t, "dokter@example.com", facA, authdomain.RoleDoctor)
+	other := e.tokenFor(t, "dokter2@example.com", facB, authdomain.RoleDoctor)
+
+	rec := e.do("POST", "/api/v1/patients", tok, `{"full_name":"Siti Aminah","sex":"F","birth_date":"1990-04-12","phone":"0812-3456-7890","payment_type":"private","consent":true}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var created struct{ ID string }
+	decode(t, rec, &created)
+	rec = e.do("POST", "/api/v1/patients", tok, `{"full_name":"Pasien Lain","sex":"M","birth_date":"1990-04-12","nik":"3174012345678901","phone":"0812-3456-7891","payment_type":"private","consent":true}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create 2: %d %s", rec.Code, rec.Body)
+	}
+	path := "/api/v1/patients/" + created.ID
+
+	tests := []struct {
+		name, token, body string
+		status            int
+		contains          string
+	}{
+		{"add a NIK only", tok, `{"nik":"3174012345678902"}`, 200, `"nik":"3174012345678902"`},
+		{"other fields kept", tok, `{"notes":"alergi"}`, 200, `"full_name":"Siti Aminah"`},
+		{"duplicate NIK", tok, `{"nik":"3174012345678901"}`, 409, "nik_taken"},
+		{"invalid NIK", tok, `{"nik":"12"}`, 422, "validation_failed"},
+		{"unknown field", tok, `{"mrn":"RM-9"}`, 400, "invalid_request"},
+		{"other facility", other, `{"notes":"x"}`, 404, "patient_not_found"},
+		{"no token", "", `{"notes":"x"}`, 401, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := e.do("PATCH", path, tc.token, tc.body)
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Fatalf("got %d %s", rec.Code, rec.Body)
+			}
+			if tc.status == 200 && rec.Header().Get("Cache-Control") != "no-store" {
+				t.Error("patient data must be Cache-Control: no-store")
+			}
+		})
+	}
+}

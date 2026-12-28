@@ -99,10 +99,11 @@ type FacilityInput struct {
 	Timezone              string // update: IANA name; empty keeps the current one
 
 	// Create only.
-	Specialties       []string
+	Specialties       []string // on update: nil keeps the stored list, an empty slice clears it
 	FacilityCode      string
-	HospitalClass     string
+	HospitalClass     string // on update: empty keeps the stored class
 	Beds              int
+	BedsSet           bool // on update: Beds was sent (0 is a valid count); otherwise the stored count stays
 	Departments       []string
 	AdminContactName  string
 	AdminContactEmail string
@@ -226,6 +227,29 @@ func (s *Service) UpdateSettings(ctx context.Context, who authctx.Principal, in 
 	if !s.isAdmin(who) {
 		return domain.Settings{}, domain.ErrForbidden
 	}
+	return s.saveSettings(ctx, who, in)
+}
+
+// PatchSettings changes only the settings the patch carries and validates the result exactly like UpdateSettings.
+// Admin only; audited.
+func (s *Service) PatchSettings(ctx context.Context, who authctx.Principal, p domain.SettingsPatch) (domain.Settings, error) {
+	if !s.isAdmin(who) {
+		return domain.Settings{}, domain.ErrForbidden
+	}
+	if p.Empty() {
+		return domain.Settings{}, &domain.ValidationError{Fields: map[string]string{"body": "kirim minimal satu pengaturan"}}
+	}
+	cur, ok, err := s.store.Settings(ctx, who.FacilityID)
+	if err != nil {
+		return domain.Settings{}, err
+	}
+	if !ok {
+		cur = domain.DefaultSettings()
+	}
+	return s.saveSettings(ctx, who, p.Apply(cur))
+}
+
+func (s *Service) saveSettings(ctx context.Context, who authctx.Principal, in domain.Settings) (domain.Settings, error) {
 	fac, err := s.store.FacilityByID(ctx, who.FacilityID)
 	if err != nil {
 		return domain.Settings{}, err
@@ -407,6 +431,48 @@ func (s *Service) RevokeInvite(ctx context.Context, who authctx.Principal, id st
 		return err
 	}
 	return s.record(ctx, audit.Entry{FacilityID: who.FacilityID, ActorID: who.UserID, Action: "invite.revoke", Resource: "invite", ResourceID: id})
+}
+
+// InvitePreview is what an unauthenticated holder of an invite token may learn before signing in.
+type InvitePreview struct {
+	Valid        bool
+	Role         string
+	FacilityName string
+	EmailHint    string // masked, e.g. d***@example.com
+}
+
+// PreviewInvite answers whether a token can still be accepted, so a client can check it before creating an account.
+// An unknown, used, expired or revoked token all yield the same empty, not-valid answer (no error), so tokens cannot
+// be probed; only the role, the facility name and a masked e-mail are ever returned. No account is needed, so it
+// writes no audit row; the HTTP route is rate limited per client.
+func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePreview, error) {
+	if token == "" {
+		return InvitePreview{}, nil
+	}
+	inv, err := s.store.PendingInviteByHash(ctx, hashToken(token), s.now())
+	if errors.Is(err, domain.ErrNotFound) {
+		return InvitePreview{}, nil
+	}
+	if err != nil {
+		return InvitePreview{}, err
+	}
+	f, err := s.store.FacilityByID(ctx, inv.FacilityID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return InvitePreview{}, nil
+	}
+	if err != nil {
+		return InvitePreview{}, err
+	}
+	return InvitePreview{Valid: true, Role: inv.Role, FacilityName: f.Name, EmailHint: maskEmail(inv.Email)}, nil
+}
+
+// maskEmail keeps the first character of the local part: dokter@example.com becomes d***@example.com.
+func maskEmail(e string) string {
+	local, host, ok := strings.Cut(e, "@")
+	if !ok || local == "" {
+		return "***"
+	}
+	return string([]rune(local)[:1]) + "***@" + host
 }
 
 // AcceptInvite joins the caller to the invite's facility. The caller's account email must match the
@@ -634,6 +700,38 @@ func validateUpdate(in FacilityInput, cur domain.Facility) (domain.Facility, err
 	validateCommon(in, &f, fields)
 	if cur.Kind == domain.KindClinic && cur.ClinicClass != domain.ClassBersama && strings.TrimSpace(in.OperatingPermitNumber) == "" {
 		fields["operating_permit_number"] = "nomor izin praktik klinik wajib diisi"
+	}
+	// Specialties, hospital class and beds keep their stored value unless the request carries them; what it carries is
+	// validated exactly as on create.
+	f.Specialties, f.HospitalClass, f.Beds = cur.Specialties, cur.HospitalClass, cur.Beds
+	if in.Specialties != nil {
+		if list, msg := cleanList(in.Specialties, 30); msg != "" {
+			fields["specialties"] = msg
+		} else if len(list) > 0 && !(cur.Kind == domain.KindClinic && cur.ClinicClass == domain.ClassUtama) {
+			fields["specialties"] = "hanya untuk klinik utama"
+		} else {
+			f.Specialties = list
+		}
+	}
+	if in.HospitalClass != "" {
+		switch {
+		case cur.Kind != domain.KindHospital:
+			fields["hospital_class"] = "data rumah sakit hanya untuk rumah sakit"
+		case in.HospitalClass != "A" && in.HospitalClass != "B" && in.HospitalClass != "C" && in.HospitalClass != "D":
+			fields["hospital_class"] = "pilih A, B, C, atau D"
+		default:
+			f.HospitalClass = in.HospitalClass
+		}
+	}
+	if in.BedsSet {
+		switch {
+		case cur.Kind != domain.KindHospital && in.Beds != 0:
+			fields["beds"] = "data rumah sakit hanya untuk rumah sakit"
+		case in.Beds < 0 || in.Beds > 10000:
+			fields["beds"] = "jumlah tempat tidur 0-10000"
+		default:
+			f.Beds = in.Beds
+		}
 	}
 	f.Timezone = cur.Timezone
 	if tz := strings.TrimSpace(in.Timezone); tz != "" {

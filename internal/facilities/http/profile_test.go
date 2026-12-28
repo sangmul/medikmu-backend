@@ -82,3 +82,46 @@ func TestAcceptInvite_CredentialsValidated(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestPatchSettingsAndUpdateSpecialties(t *testing.T) {
+	e := newEnv(t)
+	tok, uid := e.user("owner", "owner@example.com")
+	rec := e.do("POST", "/api/v1/facilities", tok, `{"name":"Klinik Utama","kind":"clinic","clinic_class":"utama","operating_permit_number":"IZ-1"}`)
+	var fac struct {
+		ID string `json:"id"`
+	}
+	decode(t, rec, &fac)
+	admin := e.switchTo("owner", uid, fac.ID, domain.RoleAdmin)
+
+	tests := []struct {
+		name, body string
+		code       int
+		contains   string
+	}{
+		{"one field", `{"pharmacist_required":true}`, 200, `"pharmacist_required":true`},
+		{"keeps the rest", `{"accepted_payments":{"qris":false}}`, 200, `"cash":true`},
+		{"validated", `{"pharmacy_billing":"weird"}`, 422, "validation_failed"},
+		{"unknown field", `{"bogus":1}`, 400, "invalid_request"},
+		{"empty", `{}`, 422, "body"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := e.do("PATCH", "/api/v1/facilities/current/settings", admin, tc.body)
+			if rec.Code != tc.code || !contains(rec.Body.String(), tc.contains) {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+	if rec := e.do("PATCH", "/api/v1/facilities/current/settings", tok, `{"pharmacist_required":true}`); rec.Code != 403 {
+		t.Fatalf("no active facility: %d", rec.Code)
+	}
+
+	rec = e.do("PUT", "/api/v1/facilities/current", admin, `{"name":"Klinik Utama","operating_permit_number":"IZ-1","specialties":["Anak","Bedah"]}`)
+	if rec.Code != 200 || !contains(rec.Body.String(), `"specialties":["Anak","Bedah"]`) {
+		t.Fatalf("put specialties: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("PUT", "/api/v1/facilities/current", admin, `{"name":"Klinik Utama","operating_permit_number":"IZ-1","beds":5}`)
+	if rec.Code != 422 || !contains(rec.Body.String(), "beds") {
+		t.Fatalf("beds on a clinic: %d %s", rec.Code, rec.Body)
+	}
+}

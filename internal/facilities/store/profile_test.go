@@ -34,12 +34,12 @@ func TestProfileRoundTripAndPharmacyKind(t *testing.T) {
 		t.Fatalf("pharmacy kind: %v", err)
 	}
 
-	got.Name, got.City, got.Services = "Klinik Utama 2", "Jakarta", []string{"UGD"}
+	got.Name, got.City, got.Services, got.Specialties = "Klinik Utama 2", "Jakarta", []string{"UGD"}, []string{"Anak", "Bedah"}
 	if _, err := st.UpdateFacility(ctx, got); err != nil {
 		t.Fatal(err)
 	}
 	again, _ := st.FacilityByID(ctx, f.ID)
-	if again.Name != "Klinik Utama 2" || again.City != "Jakarta" || again.ClinicClass != "utama" || len(again.Services) != 1 {
+	if again.Name != "Klinik Utama 2" || again.City != "Jakarta" || again.ClinicClass != "utama" || len(again.Services) != 1 || !reflect.DeepEqual(again.Specialties, []string{"Anak", "Bedah"}) {
 		t.Fatalf("update: %+v", again)
 	}
 }
@@ -123,5 +123,23 @@ func TestTimezoneDefaultAndUpdate(t *testing.T) {
 	got, _ := st.FacilityByID(ctx, f.ID)
 	if got.Timezone != "Asia/Jayapura" {
 		t.Fatalf("timezone not saved: %q", got.Timezone)
+	}
+}
+
+func TestUpdateFacilityHospitalClassAndBeds(t *testing.T) {
+	st, pool := newStore(t)
+	ctx := context.Background()
+	owner := addUser(t, pool, "Owner", "owner@example.com")
+	h, err := st.CreateFacility(ctx, domain.Facility{Name: "RS Sehat", Kind: "hospital", HospitalClass: "C", Beds: 50, CreatedBy: owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.HospitalClass, h.Beds = "B", 0
+	if _, err := st.UpdateFacility(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.FacilityByID(ctx, h.ID)
+	if got.HospitalClass != "B" || got.Beds != 0 {
+		t.Fatalf("hospital fields: %+v", got)
 	}
 }

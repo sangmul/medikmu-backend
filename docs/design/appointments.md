@@ -77,7 +77,7 @@ Web / staff (active facility):
 - `GET /appointment-requests`, `POST /appointment-requests/{id}/approve|decline`
 
 Mobile / patient (personal context):
-- `GET /doctors?specialty=&q=` (public directory, only `listed_publicly`), `GET /doctors/{facilityId}/{userId}`
+- `GET /directory/doctors?specialty=&q=` (public directory, only `listed_publicly`; the path as built, since `GET /doctors` is the staff list), `GET /directory/doctors/{id}`
 - `GET /doctors/{facilityId}/{userId}/slots?date=`
 - `POST /bookings` `{doctor, family_member_id, visit_type, starts_at, reason}` with `Idempotency-Key` → `{code, ...}`
 - `GET /bookings` (mine), `PATCH /bookings/{id}/cancel`, `POST /visits/{id}/check-in`

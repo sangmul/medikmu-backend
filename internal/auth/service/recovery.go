@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 )
 
@@ -273,6 +274,28 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 		return err
 	}
 	s.event(ctx, userID, accountKey(user), domain.EventPasswordChange)
+	return nil
+}
+
+// VerifyPassword checks the caller's account password without creating a session (the web idle auto-lock). It shares
+// the login failure counters (recheckPassword), so wrong guesses lock the account exactly as at sign-in and cannot be
+// used to brute force it. Both outcomes are audited with IDs only: the password is never recorded.
+func (s *Service) VerifyPassword(ctx context.Context, who authctx.Principal, password string) error {
+	if who.UserID == "" {
+		return domain.ErrForbidden
+	}
+	if _, err := s.recheckPassword(ctx, who.UserID, password); err != nil {
+		if errors.Is(err, domain.ErrWrongPassword) {
+			if aerr := s.record(ctx, who, "auth.password.verify", "user", who.UserID, map[string]any{"result": "failed"}); aerr != nil {
+				return fmt.Errorf("audit auth.password.verify: %w", aerr)
+			}
+			return domain.ErrPasswordInvalid
+		}
+		return err
+	}
+	if err := s.record(ctx, who, "auth.password.verify", "user", who.UserID, map[string]any{"result": "ok"}); err != nil {
+		return fmt.Errorf("audit auth.password.verify: %w", err)
+	}
 	return nil
 }
 

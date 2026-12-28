@@ -247,3 +247,33 @@ func TestResendInviteEndpoint(t *testing.T) {
 		t.Fatalf("4th resend: %d", rec.Code)
 	}
 }
+
+func TestPreviewInviteEndpoint(t *testing.T) {
+	e := newEnv(t)
+	tok, uid := e.user("owner", "owner@example.com")
+	rec := e.do("POST", "/api/v1/facilities", tok, `{"name":"Klinik Sehat","kind":"clinic","clinic_class":"bersama"}`)
+	var f struct {
+		ID string `json:"id"`
+	}
+	decode(t, rec, &f)
+	admin := e.switchTo("owner", uid, f.ID, "admin")
+	rec = e.do("POST", "/api/v1/invites", admin, `{"email":"dokter@example.com","role":"doctor"}`)
+	var created struct{ Token string }
+	decode(t, rec, &created)
+
+	tests := []struct {
+		name, token, want string
+	}{
+		{"valid", created.Token, `{"valid":true,"role":"doctor","facility_name":"Klinik Sehat","email_hint":"d***@example.com"}`},
+		{"unknown", "nope", `{"valid":false}`},
+		{"missing", "", `{"valid":false}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := e.do("GET", "/api/v1/invites/preview?token="+tc.token, "", "") // no bearer token
+			if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != tc.want {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}

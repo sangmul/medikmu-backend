@@ -111,8 +111,17 @@ func (s *Service) Update(ctx context.Context, who authctx.Principal, userID stri
 		return domain.Doctor{}, domain.ErrForbidden
 	}
 	// Existence first (a user of another facility is a 404, not a validation error).
-	if _, err := s.store.Get(ctx, who.FacilityID, userID); err != nil {
+	cur, err := s.store.Get(ctx, who.FacilityID, userID)
+	if err != nil {
 		return domain.Doctor{}, err
+	}
+	// The effective numbers include those the doctor registered at invite acceptance or in /me/practitioner; a request
+	// that leaves them blank does not lose them, so bookable validation sees them.
+	if strings.TrimSpace(in.STRNumber) == "" {
+		in.STRNumber, in.STRExpiry = cur.STRNumber, cmpDefault(in.STRExpiry, cur.STRExpiry)
+	}
+	if strings.TrimSpace(in.SIPNumber) == "" {
+		in.SIPNumber, in.SIPExpiry = cur.SIPNumber, cmpDefault(in.SIPExpiry, cur.SIPExpiry)
 	}
 	p, fields := validate(in)
 	if p.Bookable && s.hours != nil {
@@ -217,4 +226,11 @@ func clip(s string, max int) string {
 		return string(r[:max])
 	}
 	return s
+}
+
+func cmpDefault(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
 }

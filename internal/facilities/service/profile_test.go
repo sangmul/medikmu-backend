@@ -289,3 +289,139 @@ func TestUpdateCurrent_Timezone(t *testing.T) {
 		fieldErr(t, err, "timezone", "")
 	}
 }
+
+func TestUpdateCurrent_SpecialtiesHospitalClassBeds(t *testing.T) {
+	e := newFilesEnv()
+	ctx := context.Background()
+	owner := e.store.AddUser("Dr. Owner", "owner@example.com")
+	utama, err := e.svc.CreateFacility(ctx, personal(owner), service.FacilityInput{Name: "Klinik Utama", Kind: "clinic", ClinicClass: "utama",
+		OperatingPermitNumber: "IZ-1", Specialties: []string{"Anak"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hospital, err := e.svc.CreateFacility(ctx, personal(owner), service.FacilityInput{Name: "RS Sehat", Kind: "hospital", HospitalClass: "C", Beds: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bersama, err := e.svc.CreateFacility(ctx, personal(owner), clinic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminU := inFacility(owner, utama.ID, domain.RoleAdmin)
+	adminH := inFacility(owner, hospital.ID, domain.RoleAdmin)
+	adminB := inFacility(owner, bersama.ID, domain.RoleAdmin)
+
+	// Absent fields keep what is stored.
+	got, err := e.svc.UpdateCurrent(ctx, adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1"})
+	if err != nil || len(got.Specialties) != 1 {
+		t.Fatalf("keep specialties: %v %+v", err, got.Specialties)
+	}
+	got, err = e.svc.UpdateCurrent(ctx, adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1",
+		Specialties: []string{" Anak ", "Bedah", "anak"}})
+	if err != nil || len(got.Specialties) != 2 || got.Specialties[1] != "Bedah" {
+		t.Fatalf("replace specialties: %v %+v", err, got.Specialties)
+	}
+	got, err = e.svc.UpdateCurrent(ctx, adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1", Specialties: []string{}})
+	if err != nil || len(got.Specialties) != 0 {
+		t.Fatalf("clear specialties: %v %+v", err, got.Specialties)
+	}
+
+	tests := []struct {
+		name  string
+		who   authctx.Principal
+		in    service.FacilityInput
+		field string // empty: must succeed
+	}{
+		{"specialties on a bersama clinic", adminB, service.FacilityInput{Name: "Klinik Sehat Bersama", Specialties: []string{"Anak"}}, "specialties"},
+		{"too many specialties", adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1", Specialties: make([]string, 31)}, "specialties"},
+		{"bad hospital class", adminH, service.FacilityInput{Name: "RS Sehat", HospitalClass: "Z"}, "hospital_class"},
+		{"hospital class on a clinic", adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1", HospitalClass: "A"}, "hospital_class"},
+		{"negative beds", adminH, service.FacilityInput{Name: "RS Sehat", Beds: -1, BedsSet: true}, "beds"},
+		{"too many beds", adminH, service.FacilityInput{Name: "RS Sehat", Beds: 10001, BedsSet: true}, "beds"},
+		{"beds on a clinic", adminU, service.FacilityInput{Name: "Klinik Utama", OperatingPermitNumber: "IZ-1", Beds: 5, BedsSet: true}, "beds"},
+		{"hospital class and beds", adminH, service.FacilityInput{Name: "RS Sehat", HospitalClass: "B", Beds: 120, BedsSet: true}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := e.svc.UpdateCurrent(ctx, tc.who, tc.in)
+			if tc.field != "" {
+				fieldErr(t, err, tc.field, "")
+				return
+			}
+			if err != nil || got.HospitalClass != "B" || got.Beds != 120 {
+				t.Fatalf("%v %+v", err, got)
+			}
+		})
+	}
+	// Omitted beds/class keep the stored hospital values.
+	got, err = e.svc.UpdateCurrent(ctx, adminH, service.FacilityInput{Name: "RS Sehat Baru"})
+	if err != nil || got.HospitalClass != "B" || got.Beds != 120 {
+		t.Fatalf("keep hospital fields: %v %+v", err, got)
+	}
+	// Zero beds is a real value when sent.
+	if got, err = e.svc.UpdateCurrent(ctx, adminH, service.FacilityInput{Name: "RS Sehat Baru", BedsSet: true}); err != nil || got.Beds != 0 {
+		t.Fatalf("zero beds: %v %+v", err, got)
+	}
+}
+
+func TestPatchSettings(t *testing.T) {
+	e := newFilesEnv()
+	ctx := context.Background()
+	owner := e.store.AddUser("Dr. Owner", "owner@example.com")
+	bersama, _ := e.svc.CreateFacility(ctx, personal(owner), clinic())
+	utama, err := e.svc.CreateFacility(ctx, personal(owner), service.FacilityInput{Name: "Klinik Utama", Kind: "clinic", ClinicClass: "utama", OperatingPermitNumber: "IZ-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminB := inFacility(owner, bersama.ID, domain.RoleAdmin)
+	adminU := inFacility(owner, utama.ID, domain.RoleAdmin)
+	yes, no, combined, weird := true, false, "combined", "weird"
+
+	// One field changes; everything else keeps its default.
+	got, err := e.svc.PatchSettings(ctx, adminU, domain.SettingsPatch{PharmacistRequired: &yes})
+	def := domain.DefaultSettings()
+	if err != nil || !got.PharmacistRequired || got.PharmacyBilling != def.PharmacyBilling || got.AcceptedPayments != def.AcceptedPayments {
+		t.Fatalf("patch one field: %v %+v", err, got)
+	}
+	got, err = e.svc.PatchSettings(ctx, adminU, domain.SettingsPatch{PharmacyBilling: &combined, PayQRIS: &yes})
+	if err != nil || got.PharmacyBilling != "combined" || !got.AcceptedPayments.QRIS || !got.AcceptedPayments.Cash || !got.PharmacistRequired {
+		t.Fatalf("patch merge: %v %+v", err, got)
+	}
+
+	tests := []struct {
+		name  string
+		who   authctx.Principal
+		patch domain.SettingsPatch
+		field string
+		code  string
+	}{
+		{"unknown billing", adminU, domain.SettingsPatch{PharmacyBilling: &weird}, "pharmacy_billing", ""},
+		{"combined on bersama", adminB, domain.SettingsPatch{PharmacyBilling: &combined}, "pharmacy_billing", "not_applicable"},
+		{"accepts prescriptions on a clinic", adminU, domain.SettingsPatch{AcceptsPrescriptions: &yes}, "accepts_prescriptions", "not_applicable"},
+		{"all payments off", adminU, domain.SettingsPatch{PayCash: &no, PayQRIS: &no, PayCard: &no, PayBPJS: &no, PayInsured: &no}, "accepted_payments", "no_payment_method"},
+		{"empty patch", adminU, domain.SettingsPatch{}, "body", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.svc.PatchSettings(ctx, tc.who, tc.patch)
+			fieldErr(t, err, tc.field, tc.code)
+		})
+	}
+	nurse := inFacility(e.store.AddUser("N", "n@example.com"), utama.ID, domain.RoleNurse)
+	if _, err := e.svc.PatchSettings(ctx, nurse, domain.SettingsPatch{PharmacistRequired: &no}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("nurse: want ErrForbidden, got %v", err)
+	}
+	// The other facility is untouched and the change was audited.
+	if st, _ := e.svc.Settings(ctx, adminB); st.PharmacyBilling != "separate" || st.PharmacistRequired {
+		t.Fatalf("leaked across facilities: %+v", st)
+	}
+	n := 0
+	for _, a := range e.audit.Actions() {
+		if a == "facility.settings.update" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 settings audit rows, got %d", n)
+	}
+}

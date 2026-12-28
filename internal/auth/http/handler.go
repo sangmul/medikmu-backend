@@ -34,6 +34,7 @@ type Auth interface {
 	VerifyOTP(ctx context.Context, in service.VerifyInput) (service.VerifyResult, error)
 	ResetPassword(ctx context.Context, token, newPassword string) error
 	ChangePassword(ctx context.Context, userID, sessionID, current, newPassword string) error
+	VerifyPassword(ctx context.Context, who authctx.Principal, password string) error
 	SendEmailVerification(ctx context.Context, userID string) (service.OTPSent, error)
 	RequestEmailChange(ctx context.Context, userID, newEmail, password string) (service.OTPSent, error)
 
@@ -108,6 +109,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	protected := httpx.RequireAuth(h.auth.VerifyAccessToken)
 	mux.Handle("POST /api/v1/auth/switch-facility", protected(http.HandlerFunc(h.switchFacility)))
 	mux.Handle("POST /api/v1/auth/verify-otp", limited(h.verifyOTP))
+	mux.Handle("POST /api/v1/auth/verify-password", protected(limited(h.verifyPassword)))
 	mux.Handle("POST /api/v1/auth/change-password", protected(http.HandlerFunc(h.changePassword)))
 	mux.Handle("POST /api/v1/auth/email-verification/send", protected(http.HandlerFunc(h.sendEmailVerification)))
 	mux.Handle("POST /api/v1/me/email/change-request", protected(http.HandlerFunc(h.requestEmailChange)))
@@ -554,6 +556,24 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type verifyPasswordRequest struct {
+	Password string `json:"password"`
+}
+
+func (h *Handler) verifyPassword(w http.ResponseWriter, r *http.Request) {
+	p, _ := authctx.From(r.Context())
+	var req verifyPasswordRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := h.auth.VerifyPassword(h.withClient(r), p, req.Password); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	noStore(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) sendEmailVerification(w http.ResponseWriter, r *http.Request) {
 	p, _ := authctx.From(r.Context())
 	sent, err := h.auth.SendEmailVerification(h.withClient(r), p.UserID)
@@ -640,6 +660,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		}
 	case errors.Is(err, domain.ErrWrongPassword):
 		httpx.Error(w, http.StatusForbidden, "invalid_credentials", "Kata sandi saat ini salah.")
+	case errors.Is(err, domain.ErrPasswordInvalid):
+		httpx.Error(w, http.StatusForbidden, "password_invalid", "Kata sandi salah.")
 	case errors.Is(err, domain.ErrOTPInvalid):
 		httpx.Error(w, http.StatusBadRequest, "otp_invalid", "Kode salah.")
 	case errors.Is(err, domain.ErrOTPExpired):

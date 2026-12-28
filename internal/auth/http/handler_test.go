@@ -307,6 +307,18 @@ func TestRecoveryEndpoints(t *testing.T) {
 		t.Fatalf("bad token: %d %s", rec.Code, rec.Body)
 	}
 
+	// verify-password: bearer required, wrong -> 403 password_invalid, right -> 204 and no new session
+	if rec := e.do(t, "POST", "/api/v1/auth/verify-password", "", `{"password":"correct-horse"}`); rec.Code != 401 {
+		t.Fatalf("verify anonymous: %d", rec.Code)
+	}
+	rec = e.do(t, "POST", "/api/v1/auth/verify-password", reg.AccessToken, `{"password":"nope"}`)
+	if rec.Code != 403 || errCode(t, rec) != "password_invalid" {
+		t.Fatalf("verify wrong: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do(t, "POST", "/api/v1/auth/verify-password", reg.AccessToken, `{"password":"correct-horse"}`); rec.Code != 204 || rec.Body.Len() != 0 {
+		t.Fatalf("verify right: %d %s", rec.Code, rec.Body)
+	}
+
 	// change-password: auth required, wrong current -> 403, weak -> 422, ok -> 204
 	if rec := e.do(t, "POST", "/api/v1/auth/change-password", "", `{}`); rec.Code != 401 {
 		t.Fatalf("anonymous: %d", rec.Code)
