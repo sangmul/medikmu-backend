@@ -54,7 +54,7 @@ func TestRoutes(t *testing.T) {
 	now := time.Date(2026, 12, 28, 1, 2, 3, 0, time.UTC)
 	ok := true
 	f := &fakeSvc{view: service.View{Connected: true, Connection: domain.Connection{OrganizationID: "org-1", ClientID: "cid", Enabled: true, EnabledSince: &now, LastCheckOK: &ok},
-		Queue: domain.Queue{Pending: 1, Sent: 2, Failed: 1}, Failures: []domain.Failure{{ID: "j1", AppointmentID: "a1", Code: "rejected", Attempts: 1, At: now}}}}
+		Queue: domain.Queue{Pending: 1, Sent: 2, Failed: 1}, Failures: []domain.Failure{{ID: "j1", AppointmentID: "a1", Code: "rejected", Attempts: 1, At: now}}, Recent: []domain.Sent{{AppointmentID: "a2", EncounterID: "enc-77", At: now}}}}
 
 	for _, r := range [][2]string{{"GET", "/api/v1/compliance/satusehat/connection"}, {"PUT", "/api/v1/compliance/satusehat/connection"},
 		{"POST", "/api/v1/compliance/satusehat/connection/test"}, {"POST", "/api/v1/compliance/satusehat/queue/retry"}, {"POST", "/api/v1/compliance/satusehat/queue/sync"}} {
@@ -68,7 +68,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("put: %d %s %+v", rec.Code, rec.Body, f.in)
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, "hunter2") || !strings.Contains(body, `"has_secret":true`) || !strings.Contains(body, `"pending":1`) || !strings.Contains(body, `"code":"rejected"`) {
+	if strings.Contains(body, "hunter2") || !strings.Contains(body, `"has_secret":true`) || !strings.Contains(body, `"pending":1`) || !strings.Contains(body, `"code":"rejected"`) || !strings.Contains(body, `"encounter_id":"enc-77"`) {
 		t.Fatalf("response: %s", body)
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {

@@ -60,6 +60,12 @@ type Failure struct {
 	At                      time.Time
 }
 
+// Sent is a visit the platform accepted: the id it gave the Encounter and when.
+type Sent struct {
+	AppointmentID, EncounterID string
+	At                         time.Time
+}
+
 // Job is one visit to send.
 type Job struct {
 	ID, FacilityID, AppointmentID string
@@ -94,6 +100,8 @@ type Store interface {
 	MarkFailed(ctx context.Context, jobID, code string) error
 	QueueCounts(ctx context.Context, facilityID string) (Queue, error)
 	Failures(ctx context.Context, facilityID string, limit int) ([]Failure, error)
+	// RecentSent lists the latest accepted visits, newest first.
+	RecentSent(ctx context.Context, facilityID string, limit int) ([]Sent, error)
 	RetryFailed(ctx context.Context, facilityID string) (int, error)
 	FacilitiesWithWork(ctx context.Context) ([]string, error)
 }

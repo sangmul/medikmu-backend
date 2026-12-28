@@ -235,6 +235,13 @@ func TestEnqueueAndSend(t *testing.T) {
 	if q, _ := e.st.QueueCounts(ctx, e.facA); q != (domain.Queue{Sent: 1}) {
 		t.Fatalf("%+v", q)
 	}
+	recent, err := e.st.RecentSent(ctx, e.facA, 10)
+	if err != nil || len(recent) != 1 || recent[0].AppointmentID != good || recent[0].EncounterID != "enc-1" || recent[0].At.IsZero() {
+		t.Fatalf("recent: %+v %v", recent, err)
+	}
+	if other, _ := e.st.RecentSent(ctx, e.facB, 10); len(other) != 0 {
+		t.Fatal("recent leaked to another facility")
+	}
 	ids, _ := e.st.FacilitiesWithWork(ctx)
 	if len(ids) != 1 || ids[0] != e.facA {
 		t.Fatalf("%v", ids)

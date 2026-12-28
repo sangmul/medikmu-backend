@@ -116,6 +116,7 @@ type View struct {
 	domain.Connection
 	Queue    domain.Queue
 	Failures []domain.Failure
+	Recent   []domain.Sent
 }
 
 // Input is what an admin saves. An empty ClientSecret keeps the stored one.
@@ -199,7 +200,11 @@ func (s *Service) View(ctx context.Context, who authctx.Principal) (View, error)
 	if err != nil {
 		return View{}, err
 	}
-	return View{Connected: true, Connection: c, Queue: q, Failures: f}, nil
+	r, err := s.store.RecentSent(ctx, who.FacilityID, 10)
+	if err != nil {
+		return View{}, err
+	}
+	return View{Connected: true, Connection: c, Queue: q, Failures: f, Recent: r}, nil
 }
 
 func (s *Service) credentials(ctx context.Context, facilityID string) (domain.Credentials, domain.Connection, error) {

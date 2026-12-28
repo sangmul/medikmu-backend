@@ -15572,7 +15572,7 @@ components:
   schemas:
     SatusehatConnection:
       type: object
-      required: [connected, enabled, queue, failures]
+      required: [connected, enabled, queue, failures, recent]
       properties:
         connected: { type: boolean }
         organization_id: { type: string }
@@ -15589,6 +15589,16 @@ components:
             pending: { type: integer }
             sent: { type: integer }
             failed: { type: integer }
+        recent:
+          type: array
+          description: The latest 10 visits SATUSEHAT accepted, newest first. `encounter_id` is the id the platform gave the Encounter.
+          items:
+            type: object
+            required: [appointment_id, encounter_id, at]
+            properties:
+              appointment_id: { type: string, format: uuid }
+              encounter_id: { type: string }
+              at: { type: string, format: date-time }
         failures:
           type: array
           items:

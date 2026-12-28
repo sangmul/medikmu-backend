@@ -207,6 +207,25 @@ func (s *Postgres) Failures(ctx context.Context, facilityID string, limit int) (
 	return out, rows.Err()
 }
 
+// RecentSent implements domain.Store.
+func (s *Postgres) RecentSent(ctx context.Context, facilityID string, limit int) ([]domain.Sent, error) {
+	rows, err := s.pool.Query(ctx, `SELECT appointment_id::text, COALESCE(encounter_ihs, ''), sent_at FROM satusehat_outbox
+		WHERE facility_id = $1 AND status = 'sent' AND sent_at IS NOT NULL ORDER BY sent_at DESC, id LIMIT $2`, facilityID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("satusehat recent: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Sent
+	for rows.Next() {
+		var r domain.Sent
+		if err := rows.Scan(&r.AppointmentID, &r.EncounterID, &r.At); err != nil {
+			return nil, fmt.Errorf("satusehat recent: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // RetryFailed implements domain.Store.
 func (s *Postgres) RetryFailed(ctx context.Context, facilityID string) (int, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE satusehat_outbox SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE facility_id = $1 AND status = 'failed'`, facilityID)
