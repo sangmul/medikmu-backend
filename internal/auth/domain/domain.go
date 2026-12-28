@@ -52,6 +52,7 @@ type RefreshToken struct {
 	FamilyID   string
 	TokenHash  string
 	FacilityID string // empty when no facility is active
+	Role       string // role the session acts as in FacilityID; empty = the default for the facility (see ADR 0010)
 	ExpiresAt  time.Time
 	UsedAt     *time.Time
 	RevokedAt  *time.Time
@@ -68,7 +69,10 @@ type TokenPair struct {
 type Me struct {
 	User        User
 	Memberships []Membership
-	AvatarURL   string // short-lived download URL; empty when there is no avatar
+	// ActiveFacilityID and ActiveRole are the facility and role of the calling token; empty in the personal context.
+	ActiveFacilityID string
+	ActiveRole       string
+	AvatarURL        string // short-lived download URL; empty when there is no avatar
 }
 
 // Sentinel errors. Handlers map these to HTTP statuses; messages never reveal which check failed.

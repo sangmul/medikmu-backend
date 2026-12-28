@@ -124,6 +124,13 @@ func (s *Postgres) CreateFacility(ctx context.Context, f domain.Facility) (domai
 		f.CreatedBy, created.ID); err != nil {
 		return domain.Facility{}, fmt.Errorf("add creator as admin: %w", err)
 	}
+	if created.Kind == domain.KindSoloDoctor {
+		// The owner of a solo practice is also its doctor (ADR 0010).
+		if _, err := tx.Exec(ctx, `INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, 'doctor')`,
+			f.CreatedBy, created.ID); err != nil {
+			return domain.Facility{}, fmt.Errorf("add creator as doctor: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Facility{}, fmt.Errorf("commit: %w", err)
 	}
@@ -251,10 +258,12 @@ func decodePayments(raw []byte) (domain.PaymentMethods, error) {
 
 func (s *Postgres) Members(ctx context.Context, facilityID string) ([]domain.Member, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT m.user_id, u.full_name, COALESCE(u.email, ''), m.role, m.created_at
+		SELECT m.user_id, u.full_name, COALESCE(u.email, ''),
+		       array_agg(m.role ORDER BY (m.role <> 'admin'), m.role), min(m.created_at)
 		FROM memberships m JOIN users u ON u.id = m.user_id
 		WHERE m.facility_id = $1
-		ORDER BY m.created_at, m.user_id`, facilityID)
+		GROUP BY m.user_id, u.full_name, u.email
+		ORDER BY min(m.created_at), m.user_id`, facilityID)
 	if err != nil {
 		return nil, fmt.Errorf("query members: %w", err)
 	}
@@ -262,9 +271,10 @@ func (s *Postgres) Members(ctx context.Context, facilityID string) ([]domain.Mem
 	var out []domain.Member
 	for rows.Next() {
 		var m domain.Member
-		if err := rows.Scan(&m.UserID, &m.FullName, &m.Email, &m.Role, &m.JoinedAt); err != nil {
+		if err := rows.Scan(&m.UserID, &m.FullName, &m.Email, &m.Roles, &m.JoinedAt); err != nil {
 			return nil, fmt.Errorf("scan member: %w", err)
 		}
+		m.Role = m.Roles[0]
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -281,15 +291,17 @@ func (s *Postgres) RemoveMember(ctx context.Context, facilityID, userID string) 
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM facilities WHERE id = $1 FOR UPDATE`, facilityID); err != nil {
 		return fmt.Errorf("lock facility: %w", err)
 	}
-	var role string
-	err = tx.QueryRow(ctx, `SELECT role FROM memberships WHERE facility_id = $1 AND user_id = $2`, facilityID, userID).Scan(&role)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrNotFound
-	}
+	var rows int
+	var isAdmin bool
+	err = tx.QueryRow(ctx, `SELECT count(*), COALESCE(bool_or(role = 'admin'), false) FROM memberships WHERE facility_id = $1 AND user_id = $2`,
+		facilityID, userID).Scan(&rows, &isAdmin)
 	if err != nil {
 		return fmt.Errorf("find member: %w", err)
 	}
-	if role == domain.RoleAdmin {
+	if rows == 0 {
+		return domain.ErrNotFound
+	}
+	if isAdmin {
 		var admins int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE facility_id = $1 AND role = 'admin'`, facilityID).Scan(&admins); err != nil {
 			return fmt.Errorf("count admins: %w", err)

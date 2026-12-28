@@ -25,7 +25,7 @@ type Auth interface {
 	LoginTwoFactor(ctx context.Context, in service.LoginTwoFactorInput) (domain.TokenPair, string, error)
 	Refresh(ctx context.Context, refreshToken string) (domain.TokenPair, error)
 	Logout(ctx context.Context, refreshToken string) error
-	SwitchFacility(ctx context.Context, userID, refreshToken, facilityID string) (domain.TokenPair, error)
+	SwitchFacilityAs(ctx context.Context, userID, refreshToken, facilityID, role string) (domain.TokenPair, error)
 	Me(ctx context.Context, userID string) (domain.Me, error)
 	UpdateAccount(ctx context.Context, userID string, in service.AccountUpdate) (domain.Me, error)
 	VerifyAccessToken(token string) (authctx.Principal, error)
@@ -145,6 +145,7 @@ type refreshRequest struct {
 type switchFacilityRequest struct {
 	RefreshToken string `json:"refresh_token"`
 	FacilityID   string `json:"facility_id"` // empty = personal context
+	Role         string `json:"role"`        // which of the user's roles in the facility to act as; empty = the default
 }
 
 type tokenPairResponse struct {
@@ -164,18 +165,20 @@ type membershipResponse struct {
 }
 
 type meResponse struct {
-	ID            string               `json:"id"`
-	Email         *string              `json:"email"` // null for an account created by phone without an e-mail
-	Phone         string               `json:"phone,omitempty"`
-	PhoneVerified bool                 `json:"phone_verified"`
-	EmailVerified bool                 `json:"email_verified"`
-	HasPassword   bool                 `json:"has_password"`
-	FullName      string               `json:"full_name"`
-	Locale        string               `json:"locale"`
-	AvatarFileID  *string              `json:"avatar_file_id"`
-	AvatarURL     *string              `json:"avatar_url"`
-	CreatedAt     string               `json:"created_at"`
-	Memberships   []membershipResponse `json:"memberships"`
+	ID               string               `json:"id"`
+	Email            *string              `json:"email"` // null for an account created by phone without an e-mail
+	Phone            string               `json:"phone,omitempty"`
+	PhoneVerified    bool                 `json:"phone_verified"`
+	EmailVerified    bool                 `json:"email_verified"`
+	HasPassword      bool                 `json:"has_password"`
+	FullName         string               `json:"full_name"`
+	Locale           string               `json:"locale"`
+	AvatarFileID     *string              `json:"avatar_file_id"`
+	AvatarURL        *string              `json:"avatar_url"`
+	CreatedAt        string               `json:"created_at"`
+	ActiveFacilityID *string              `json:"active_facility_id"`
+	ActiveRole       *string              `json:"active_role"`
+	Memberships      []membershipResponse `json:"memberships"`
 }
 
 type profileRequest struct {
@@ -270,7 +273,7 @@ func (h *Handler) switchFacility(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := authctx.From(r.Context())
-	pair, err := h.auth.SwitchFacility(r.Context(), p.UserID, req.RefreshToken, req.FacilityID)
+	pair, err := h.auth.SwitchFacilityAs(r.Context(), p.UserID, req.RefreshToken, req.FacilityID, req.Role)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -331,6 +334,9 @@ func writeMe(w http.ResponseWriter, me domain.Me) {
 	}
 	if me.AvatarURL != "" {
 		resp.AvatarURL = &me.AvatarURL
+	}
+	if me.ActiveFacilityID != "" {
+		resp.ActiveFacilityID, resp.ActiveRole = &me.ActiveFacilityID, &me.ActiveRole
 	}
 	for _, m := range me.Memberships {
 		resp.Memberships = append(resp.Memberships, toMembership(m))

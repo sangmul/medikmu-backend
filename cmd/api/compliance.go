@@ -43,7 +43,13 @@ func (t complianceTeam) Members(ctx context.Context, facilityID string) ([]compl
 	}
 	out := make([]compliancedomain.Member, len(ms))
 	for i, m := range ms {
-		out[i] = compliancedomain.Member{UserID: m.UserID, FullName: m.FullName, Role: m.Role}
+		role := m.Role
+		for _, r := range m.Roles {
+			if r == "doctor" {
+				role = r // a solo owner is permit-checked as the doctor they are
+			}
+		}
+		out[i] = compliancedomain.Member{UserID: m.UserID, FullName: m.FullName, Role: role}
 	}
 	return out, nil
 }

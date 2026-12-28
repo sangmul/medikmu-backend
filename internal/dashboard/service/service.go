@@ -89,7 +89,7 @@ func defaultView(role, kind string) (string, bool) {
 		case domain.KindPharmacy:
 			return domain.ViewPharmacy, true
 		case domain.KindSolo:
-			// The owner of a solo practice is its doctor (#164 will model that properly; until then the dashboard treats them as one).
+			// The owner of a solo practice is its doctor too (ADR 0010: a second, doctor membership).
 			return domain.ViewDoctor, true
 		}
 		return domain.ViewClinic, true
@@ -151,8 +151,15 @@ func (s *Service) Stats(ctx context.Context, a authctx.Principal, q Query) (Resu
 		}
 	}
 	doctor := a.UserID
-	if view == domain.ViewDoctor && a.Role == "admin" && fac.Kind == domain.KindSolo && (q.DoctorID == "" || q.DoctorID == a.UserID) {
-		doctor = a.UserID // the solo practice's owner looks at their own day
+	selfDoctor := false
+	if view == domain.ViewDoctor && a.Role == "admin" && (q.DoctorID == "" || q.DoctorID == a.UserID) {
+		// An admin who also holds the doctor membership (the owner of a solo practice, ADR 0010) looks at their own day.
+		if selfDoctor, err = s.store.IsDoctor(ctx, a.FacilityID, a.UserID); err != nil {
+			return Result{}, err
+		}
+	}
+	if selfDoctor {
+		doctor = a.UserID
 	} else if view == domain.ViewDoctor && a.Role == "admin" {
 		if q.DoctorID == "" {
 			return Result{}, &domain.ValidationError{Fields: map[string]string{"doctor_id": "required for view=doctor"}}

@@ -127,6 +127,12 @@ paths:
         Rotates the refresh token and returns tokens scoped to the chosen facility.
         An empty `facility_id` switches to the personal (patient) context.
         A rejected switch (403) does not consume the refresh token.
+
+        The owner of a `solo_doctor` facility holds two memberships there (`admin` and `doctor`, see ADR 0010). The token carries one role: pass `role`
+        to choose which one the session acts as (`admin` for team, settings and billing; `doctor` for prescribing, signing, the schedule and the
+        doctor dashboard). Without `role` the session acts as the first role listed for that facility in `GET /me` (`admin` if held, so existing clients
+        behave as before). The chosen role is kept across `/auth/refresh`. A `role` the user does not hold in that facility answers 403;
+        `role` without `facility_id` answers 422. Everyone else holds one role per facility and may omit `role`.
       security:
         - bearerAuth: []
       requestBody:
@@ -1048,6 +1054,7 @@ paths:
       description: |
         Any signed-in account can start a solo practice, clinic or hospital. No active facility is needed.
         Afterwards call `/auth/switch-facility` with the new `id` to work inside it.
+        For a `solo_doctor` facility the creator gets two memberships, `admin` and `doctor` (ADR 0010); choose the acting role with `role` on `/auth/switch-facility`.
         An account may create at most 5 facilities (`facility_limit`, 409).
       security:
         - bearerAuth: []
@@ -2101,6 +2108,7 @@ paths:
         Requires the current password (a wrong one counts toward login throttling). Stored as an argon2id hash; never an
         authentication factor and never logged. Rejects all-same digits, runs (123456, 654321) and repeated blocks (121212, 123123)
         with 422 `invalid_pin`. Records `signing_pin_changed` and an audit entry, and invalidates unused signing tokens.
+        The owner of a solo practice sets it while acting as `doctor` (the session role chosen on `/auth/switch-facility`); as `admin` it is 403.
       security:
         - bearerAuth: []
       requestBody:
@@ -2453,7 +2461,7 @@ paths:
         Roles: admin, doctor, nurse, staff (pharmacist and finance get 403). Every member with role `doctor`
         is returned, ordered by name; a doctor without a profile row yet appears with the profile defaults
         (`specialty: general_practice`, `slot_minutes: 30`, `bookable: false`). Licence numbers are not in the list.
-        Pending invites are not listed (they have no user id yet).
+        Pending invites are not listed (they have no user id yet). The owner of a `solo_doctor` facility is listed because they hold a `doctor` membership.
       security:
         - bearerAuth: []
       parameters:
@@ -18291,6 +18299,12 @@ components:
           type: string
           format: uuid
           description: Omit or leave empty for the personal (patient) context
+        role:
+          allOf:
+            - $ref: "#/components/schemas/Role"
+          description: >-
+            Which of the user's roles in `facility_id` the session acts as. Only a solo-practice owner holds two (`admin` and `doctor`).
+            Omit to get the default (`admin` when held, otherwise the only role).
     TokenPair:
       type: object
       required: [access_token, refresh_token, expires_in]
@@ -18326,8 +18340,17 @@ components:
         avatar_url: { type: string, nullable: true, description: Short-lived signed URL; do not store it }
         created_at: { type: string, format: date-time }
         full_name: { type: string }
+        active_facility_id: { type: string, format: uuid, nullable: true, description: Facility of the calling token; null in the personal context }
+        active_role:
+          type: string
+          enum: [admin, doctor, nurse, pharmacist, finance, staff]
+          nullable: true
+          description: Role of the calling token in `active_facility_id`; null in the personal context
         memberships:
           type: array
+          description: >-
+            One entry per membership. The owner of a `solo_doctor` facility has two entries with the same `facility_id` (`admin` and `doctor`);
+            group by `facility_id` for a facility picker and offer the role choice from the entries of that facility.
           items:
             $ref: "#/components/schemas/Membership"
     ForgotPasswordRequest:
@@ -18815,12 +18838,16 @@ components:
             sipa_expiry: { type: string, format: date }
     Member:
       type: object
-      required: [user_id, full_name, email, role, joined_at]
+      required: [user_id, full_name, email, role, roles, joined_at]
       properties:
         user_id: { type: string, format: uuid }
         full_name: { type: string }
         email: { type: string, format: email }
         role: { $ref: "#/components/schemas/Role" }
+        roles:
+          type: array
+          items: { $ref: "#/components/schemas/Role" }
+          description: Every role the person holds here. One entry, except the owner of a `solo_doctor` facility (`admin` and `doctor`); `role` is then `admin`.
         joined_at: { type: string, format: date-time }
     InviteRequest:
       type: object
