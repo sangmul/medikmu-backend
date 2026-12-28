@@ -9,12 +9,12 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/auditlog/domain"
 	"github.com/sangmul/medikmu-backend/internal/auditlog/service"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 )
 
@@ -145,8 +145,8 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 	_ = cw.Write([]string{"When", "Who", "Role", "Action", "Resource", "Resource ID", "Patient ID", "IP"})
 	err = job.Run(func(e domain.Entry) error {
 		return cw.Write([]string{
-			csvCell(e.At.UTC().Format(time.RFC3339)), csvCell(e.Actor.Name), csvCell(e.Actor.Role), csvCell(e.Action),
-			csvCell(e.ResourceType), csvCell(e.ResourceID), csvCell(e.PatientID), csvCell(e.IP),
+			csvsafe.Cell(e.At.UTC().Format(time.RFC3339)), csvsafe.Cell(e.Actor.Name), csvsafe.Cell(e.Actor.Role), csvsafe.Cell(e.Action),
+			csvsafe.Cell(e.ResourceType), csvsafe.Cell(e.ResourceID), csvsafe.Cell(e.PatientID), csvsafe.Cell(e.IP),
 		})
 	})
 	cw.Flush()
@@ -157,15 +157,6 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 		// The status is already sent; the truncated file is the signal. Log the cause (no row content).
 		slog.Error("audit export interrupted", "error", err, "facility_id", who.FacilityID)
 	}
-}
-
-// csvCell neutralises spreadsheet formulas: a cell starting with = + - @ (or a tab/CR) gets a leading apostrophe.
-// Quoting of commas and quotes is done by encoding/csv.
-func csvCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
 }
 
 type eventRequest struct {

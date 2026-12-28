@@ -238,7 +238,7 @@ func TestPharmacyDispenseEndToEnd(t *testing.T) {
 	// The receipt, and who may read it.
 	code, rc := do("GET", "/api/v1/pharmacy/sales/"+sale["id"].(string)+"/receipt", apt, "")
 	ph1, _ := rc["pharmacy"].(map[string]any)
-	if code != 200 || rc["total"] != float64(43000) || ph1["name"] != "Apotek Klinik Sehat Bersama" || ph1["license_no"] != "SIA-0123/2026" || rc["footer_note"] == nil || rc["refunded"] != float64(0) {
+	if code != 200 || rc["total"] != float64(43000) || ph1["name"] != "Apotek Klinik Sehat Bersama" || ph1["license_no"] != "SIA-0123/2026" || rc["footer_note"] != nil || rc["refunded"] != float64(0) || len(rc["returns"].([]any)) != 0 { // a standalone pharmacy has no clinic cashier to point to
 		t.Fatalf("receipt: %d %v", code, rc)
 	}
 	if code, _ := do("GET", "/api/v1/pharmacy/sales/"+sale["id"].(string)+"/receipt", front, ""); code != 403 && code != 404 {

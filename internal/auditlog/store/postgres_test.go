@@ -15,6 +15,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/auditlog/store"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // newStore runs against a real Postgres (TEST_DATABASE_URL) in a throwaway schema with every migration applied.
@@ -34,7 +35,9 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -47,6 +50,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, _ := filepath.Glob("../../../migrations/*.up.sql")
 	sort.Strings(files)
 	for _, f := range files {
@@ -58,6 +62,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	return store.New(pool), pool
 }
 

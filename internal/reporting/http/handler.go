@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 	"github.com/sangmul/medikmu-backend/internal/platform/httpx"
 	"github.com/sangmul/medikmu-backend/internal/reporting/domain"
 	"github.com/sangmul/medikmu-backend/internal/reporting/service"
@@ -109,14 +109,6 @@ func (h *Handler) bundle(w http.ResponseWriter, r *http.Request, bundle map[stri
 	}
 }
 
-// csvCell neutralises a cell a spreadsheet would read as a formula.
-func csvCell(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
-}
-
 func (h *Handler) visits(w http.ResponseWriter, r *http.Request) {
 	a, _ := authctx.From(r.Context())
 	q := r.URL.Query()
@@ -137,7 +129,7 @@ func (h *Handler) visits(w http.ResponseWriter, r *http.Request) {
 		cw := csv.NewWriter(w)
 		_ = cw.Write([]string{"Month", "Doctor", "Payer", "Visits"})
 		for _, row := range rep.Rows {
-			_ = cw.Write([]string{rep.Month, csvCell(row.Doctor), row.Payer, strconv.Itoa(row.Visits)})
+			_ = cw.Write([]string{rep.Month, csvsafe.Cell(row.Doctor), row.Payer, strconv.Itoa(row.Visits)})
 		}
 		_ = cw.Write([]string{rep.Month, "Total", "", strconv.Itoa(rep.Total)})
 		cw.Flush()

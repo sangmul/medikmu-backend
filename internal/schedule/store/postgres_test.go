@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 	"github.com/sangmul/medikmu-backend/internal/schedule/domain"
 	"github.com/sangmul/medikmu-backend/internal/schedule/slots"
 	"github.com/sangmul/medikmu-backend/internal/schedule/store"
@@ -36,7 +37,9 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -50,6 +53,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 	}
 	t.Cleanup(pool.Close)
 
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob("../../../migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -64,6 +68,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	return store.New(pool), pool
 }
 

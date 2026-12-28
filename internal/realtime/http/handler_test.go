@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -363,4 +364,46 @@ func TestIdleSocketIsDropped(t *testing.T) {
 	if r.hub.Count("doctor") != 1 {
 		t.Error("a live socket stays open")
 	}
+}
+
+// Reloading a page asks for a ticket each time; a reload loop must fit in the burst, but the limit stays bounded per
+// account and per IP, and an answer says when to come back.
+func TestTicketLimits(t *testing.T) {
+	status := func(r *rig, token string) (int, string) {
+		req, _ := http.NewRequest("POST", r.srv.URL+"/api/v1/ws/tickets", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		return res.StatusCode, res.Header.Get("Retry-After")
+	}
+	t.Run("account", func(t *testing.T) {
+		// 6 a minute with a burst of 4: slow enough that no token comes back during the test.
+		r := newRig(t, WithTicketLimiter(httpx.NewLimiter(6, 4)))
+		for i := 0; i < 4; i++ {
+			if code, _ := status(r, "parent"); code != 201 {
+				t.Fatalf("request %d inside the burst: %d", i+1, code)
+			}
+		}
+		code, retry := status(r, "parent")
+		if n, err := strconv.Atoi(retry); code != 429 || err != nil || n < 1 {
+			t.Fatalf("over the burst: %d Retry-After %q", code, retry)
+		}
+		if code, _ := status(r, "doctor"); code != 201 {
+			t.Errorf("another account shares the bucket: %d", code)
+		}
+	})
+	t.Run("ip", func(t *testing.T) {
+		r := newRig(t, WithTicketLimiter(httpx.NewLimiter(600, 100)), WithTicketIPLimiter(httpx.NewLimiter(6, 3), false))
+		for i, tok := range []string{"parent", "doctor", "stranger"} {
+			if code, _ := status(r, tok); code != 201 {
+				t.Fatalf("request %d: %d", i+1, code)
+			}
+		}
+		if code, retry := status(r, "parent"); code != 429 || retry == "" {
+			t.Errorf("the address is over its limit: %d Retry-After %q", code, retry)
+		}
+	})
 }

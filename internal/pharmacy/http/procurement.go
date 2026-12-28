@@ -87,7 +87,7 @@ func (h *Handler) reorderSuggestions(w http.ResponseWriter, r *http.Request) {
 	for i, g := range ro.Suggestions {
 		lines := make([]map[string]any, len(g.Lines))
 		for j, l := range g.Lines {
-			lines[j] = map[string]any{"product_id": l.ProductID, "name": l.Name, "strength": nilIf(l.Strength), "sellable_qty": l.SellableQty, "min_stock": l.MinStock, "on_order": l.OnOrder,
+			lines[j] = map[string]any{"product_id": l.ProductID, "name": l.Name, "strength": nilIf(l.Strength), "sellable_qty": l.SellableQty, "min_stock": l.MinStock, "on_order": l.OnOrder, "on_order_draft": l.OnOrderDraft,
 				"suggested_qty": l.SuggestedQty, "unit_cost": l.UnitCost}
 		}
 		groups[i] = map[string]any{"supplier_id": g.SupplierID, "supplier_name": g.SupplierName, "lines": lines}

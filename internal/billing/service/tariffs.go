@@ -14,6 +14,7 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/billing/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/audit"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 // Tariffs holds the fee, tariff and recap use cases (#40).
@@ -379,7 +380,7 @@ func (t *Tariffs) RecapCSV(ctx context.Context, a authctx.Principal, in RecapInp
 	_ = w.Write([]string{"Doctor", "Visits paid", "Consultation", "Lab", "Medicines", "Letters and other", "Collected", "Covered by BPJS", "Still open"})
 	line := func(r domain.RecapRow) {
 		n := func(v int64) string { return strconv.FormatInt(v, 10) }
-		_ = w.Write([]string{CSVSafe(r.DoctorName), strconv.Itoa(r.Visits), n(r.Consultation), n(r.Lab), n(r.Medicines), n(r.Other), n(r.Collected), n(r.Covered), n(r.Open)})
+		_ = w.Write([]string{csvsafe.Cell(r.DoctorName), strconv.Itoa(r.Visits), n(r.Consultation), n(r.Lab), n(r.Medicines), n(r.Other), n(r.Collected), n(r.Covered), n(r.Open)})
 	}
 	for _, row := range r.Rows {
 		line(row)
@@ -393,12 +394,4 @@ func (t *Tariffs) RecapCSV(ctx context.Context, a authctx.Principal, in RecapInp
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-// CSVSafe stops a spreadsheet from running a cell as a formula: a leading = + - @ tab or CR gets a quote in front.
-func CSVSafe(s string) string {
-	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
-		return "'" + s
-	}
-	return s
 }

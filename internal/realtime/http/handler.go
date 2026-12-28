@@ -40,6 +40,8 @@ type Handler struct {
 	origins      map[string]bool
 	publicBase   string
 	ticketLimit  *httpx.Limiter
+	ticketIP     *httpx.Limiter
+	trustProxy   bool
 	heartbeat    time.Duration
 	idle         time.Duration
 	frameLimit   int
@@ -68,6 +70,26 @@ func WithPublicBaseURL(u string) Option {
 
 // WithTicketLimiter limits ticket requests per account.
 func WithTicketLimiter(l *httpx.Limiter) Option { return func(h *Handler) { h.ticketLimit = l } }
+
+// WithTicketIPLimiter also limits ticket requests per client IP, so many accounts cannot be used to get around the account limit.
+// It should be looser than the account limit because several people can share one address (an office, a clinic's Wi-Fi).
+// trustProxy has the meaning it has for httpx.Limiter.Middleware.
+func WithTicketIPLimiter(l *httpx.Limiter, trustProxy bool) Option {
+	return func(h *Handler) { h.ticketIP, h.trustProxy = l, trustProxy }
+}
+
+// tooMany answers 429 with Retry-After in whole seconds, rounded up (never 0).
+func tooMany(w http.ResponseWriter, retry time.Duration) {
+	secs := int(retry.Seconds())
+	if time.Duration(secs)*time.Second < retry {
+		secs++
+	}
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	httpx.Error(w, http.StatusTooManyRequests, "rate_limited", "Terlalu banyak permintaan. Coba lagi nanti.")
+}
 
 // WithTiming changes the heartbeat interval and the idle limit (tests).
 func WithTiming(heartbeat, idle time.Duration) Option {
@@ -100,8 +122,13 @@ func (h *Handler) issue(w http.ResponseWriter, r *http.Request) {
 	a, _ := authctx.From(r.Context())
 	if h.ticketLimit != nil {
 		if ok, retry := h.ticketLimit.Allow(a.UserID); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
-			httpx.Error(w, http.StatusTooManyRequests, "rate_limited", "Terlalu banyak permintaan. Coba lagi nanti.")
+			tooMany(w, retry)
+			return
+		}
+	}
+	if h.ticketIP != nil {
+		if ok, retry := h.ticketIP.Allow(httpx.ClientIP(r, h.trustProxy)); !ok {
+			tooMany(w, retry)
 			return
 		}
 	}

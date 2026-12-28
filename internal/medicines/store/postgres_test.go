@@ -14,6 +14,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/medicines/domain"
 	"github.com/sangmul/medikmu-backend/internal/medicines/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
@@ -32,7 +33,9 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -45,6 +48,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, _ := filepath.Glob("../../../migrations/*.up.sql")
 	sort.Strings(files)
 	for _, f := range files {
@@ -56,6 +60,7 @@ func newStore(t *testing.T) (*store.Postgres, *pgxpool.Pool) {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	return store.New(pool), pool
 }
 

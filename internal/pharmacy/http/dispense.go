@@ -163,6 +163,6 @@ func (h *Handler) saleReceipt(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{
 		"pharmacy": map[string]any{"name": rc.Pharmacy.Name, "address": rc.Pharmacy.Address, "phone": rc.Pharmacy.Phone, "license_no": nilIf(rc.Pharmacy.License)},
 		"number":   s.Number, "at": ts(s.At), "rx_number": nilIf(s.RxNumber), "customer": s.Customer, "served_by": s.ServedByName, "method": s.Method,
-		"items": items, "fees": fees, "value": s.Value, "total": s.Total, "paid": s.Paid, "change": s.Change, "refunded": s.Refunded, "bpjs_covered": s.BPJSCovered,
+		"items": items, "fees": fees, "value": s.Value, "total": s.Total, "paid": s.Paid, "change": s.Change, "refunded": s.Refunded, "returns": returnsBody(s.Returns), "bpjs_covered": s.BPJSCovered,
 		"billing_note": nilIf(s.BillingNote), "footer_note": nilIf(rc.FooterNote)})
 }

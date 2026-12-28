@@ -15,6 +15,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/accounting/domain"
 	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
+	"github.com/sangmul/medikmu-backend/internal/platform/csvsafe"
 )
 
 var (
@@ -232,14 +233,6 @@ func (s *Service) Earnings(ctx context.Context, a authctx.Principal, month, doct
 	return EarningsResult{One: &e, Month: month}, nil
 }
 
-// csvCell neutralises spreadsheet formulas in text.
-func csvCell(v string) string {
-	if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-		return "'" + v
-	}
-	return v
-}
-
 func rp(n int64) string { return strconv.FormatInt(n, 10) }
 
 func pctText(b int) string {
@@ -267,7 +260,7 @@ func (s *Service) Statement(ctx context.Context, a authctx.Principal, month, doc
 	var buf bytes.Buffer
 	buf.WriteString("\ufeff")
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"Doctor", csvCell(e.DoctorName)})
+	_ = w.Write([]string{"Doctor", csvsafe.Cell(e.DoctorName)})
 	_ = w.Write([]string{"Month", start.Month().String() + " " + strconv.Itoa(start.Year())})
 	_ = w.Write([]string{"Consultation share", pctText(e.Rules.ConsultBP)})
 	_ = w.Write([]string{"Procedure share", pctText(e.Rules.ProcedureBP)})
@@ -276,7 +269,7 @@ func (s *Service) Statement(ctx context.Context, a authctx.Principal, month, doc
 	_ = w.Write(nil)
 	_ = w.Write([]string{"Date", "Bill", "Patient", "What", "Consultation share", "Procedure share", "Your share"})
 	for _, v := range e.Visits {
-		_ = w.Write([]string{v.Date, csvCell(v.Number), csvCell(v.Patient), csvCell(v.What), rp(v.Consult), rp(v.Procedure), rp(v.Share)})
+		_ = w.Write([]string{v.Date, csvsafe.Cell(v.Number), csvsafe.Cell(v.Patient), csvsafe.Cell(v.What), rp(v.Consult), rp(v.Procedure), rp(v.Share)})
 	}
 	_ = w.Write([]string{"Earned", "", "", "", "", "", rp(e.Earned.Earned)})
 	_ = w.Write([]string{"Tax held back (estimate)", "", "", "", "", "", rp(-e.Tax)})

@@ -248,7 +248,11 @@ type Receipt struct {
 
 // SaleReceipt returns what a receipt prints. Printing is the client's.
 func (s *Service) SaleReceipt(ctx context.Context, who authctx.Principal, id string) (Receipt, error) {
-	if err := s.access(ctx, who, PH, AD, ST, FI); err != nil {
+	if err := allow(who, PH, AD, ST, FI); err != nil {
+		return Receipt{}, err
+	}
+	kind, err := s.enabled(ctx, who)
+	if err != nil {
 		return Receipt{}, err
 	}
 	if !uuidRe.MatchString(id) {
@@ -268,7 +272,8 @@ func (s *Service) SaleReceipt(ctx context.Context, who authctx.Principal, id str
 	if err != nil {
 		return Receipt{}, err
 	}
-	if sale.Source == domain.SourcePrescription && sale.Method != domain.MethodVisitBill && (!found || billing == domain.BillingSeparate) {
+	// Only a pharmacy that sits in a clinic or hospital has a cashier to point to; a standalone pharmacy never prints the note.
+	if kind != domain.KindPharmacy && sale.Source == domain.SourcePrescription && sale.Method != domain.MethodVisitBill && (!found || billing == domain.BillingSeparate) {
 		out.FooterNote = "Konsultasi dan laboratorium dibayar di kasir klinik."
 	}
 	if err := s.audit.Record(ctx, audit.Entry{FacilityID: who.FacilityID, ActorID: who.UserID, ActorRole: who.Role, Action: "pharmacy.receipt_read", Resource: "sale", ResourceID: sale.ID}); err != nil {

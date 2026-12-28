@@ -13,6 +13,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/compliance/domain"
 	"github.com/sangmul/medikmu-backend/internal/compliance/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // newStore runs against a real Postgres (TEST_DATABASE_URL) in a throwaway schema with every migration applied.
@@ -32,7 +33,9 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -45,6 +48,7 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB,
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, _ := filepath.Glob("../../../migrations/*.up.sql")
 	sort.Strings(files)
 	for _, f := range files {
@@ -56,6 +60,7 @@ func newStore(t *testing.T) (st *store.Postgres, pool *pgxpool.Pool, facA, facB,
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	for _, dst := range []*string{&facA, &facB} {
 		if err := pool.QueryRow(ctx, `INSERT INTO facilities (name, kind) VALUES ('Klinik', 'clinic') RETURNING id`).Scan(dst); err != nil {
 			t.Fatal(err)

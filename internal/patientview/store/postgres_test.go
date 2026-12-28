@@ -14,6 +14,7 @@ import (
 
 	"github.com/sangmul/medikmu-backend/internal/patientview/domain"
 	"github.com/sangmul/medikmu-backend/internal/patientview/store"
+	"github.com/sangmul/medikmu-backend/internal/platform/dbtest"
 )
 
 // newPool runs against a real Postgres (TEST_DATABASE_URL) in a throwaway schema with every migration applied.
@@ -33,7 +34,9 @@ func newPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		unlock := dbtest.Lock(ctx, t, url)
 		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		unlock()
 		admin.Close()
 	})
 	cfg, err := pgxpool.ParseConfig(url)
@@ -47,6 +50,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	unlock := dbtest.Lock(ctx, t, url) // migrations (pg_trgm) must not run in parallel with other test processes
 	files, err := filepath.Glob("../../../migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations found: %v", err)
@@ -61,6 +65,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+	unlock()
 	return pool
 }
 
