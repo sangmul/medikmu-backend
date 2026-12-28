@@ -24,6 +24,7 @@ type Patients interface {
 	Create(ctx context.Context, who authctx.Principal, in service.CreateInput) (domain.Patient, error)
 	Get(ctx context.Context, who authctx.Principal, id string) (domain.Patient, error)
 	Update(ctx context.Context, who authctx.Principal, id string, in service.Input) (domain.Patient, error)
+	Patch(ctx context.Context, who authctx.Principal, id string, p service.Patch) (domain.Patient, error)
 	Archive(ctx context.Context, who authctx.Principal, id string) error
 	List(ctx context.Context, who authctx.Principal, q string, cursor *domain.Cursor, limit int) (domain.Page, error)
 }
@@ -46,6 +47,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/patients", auth(http.HandlerFunc(h.create)))
 	mux.Handle("GET /api/v1/patients/{id}", auth(http.HandlerFunc(h.get)))
 	mux.Handle("PUT /api/v1/patients/{id}", auth(http.HandlerFunc(h.update)))
+	mux.Handle("PATCH /api/v1/patients/{id}", auth(http.HandlerFunc(h.patch)))
 	mux.Handle("DELETE /api/v1/patients/{id}", auth(http.HandlerFunc(h.archive)))
 }
 
@@ -238,6 +240,39 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.svc.Update(r.Context(), who, r.PathValue("id"), req.input())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writePHI(w, http.StatusOK, toResponse(p))
+}
+
+type patchRequest struct {
+	FullName         *string  `json:"full_name"`
+	Sex              *string  `json:"sex"`
+	BirthDate        *string  `json:"birth_date"`
+	BirthPlace       *string  `json:"birth_place"`
+	NIK              *string  `json:"nik"`
+	GuardianName     *string  `json:"guardian_name"`
+	GuardianRelation *string  `json:"guardian_relation"`
+	Phone            *string  `json:"phone"`
+	Email            *string  `json:"email"`
+	Address          *string  `json:"address"`
+	PaymentType      *string  `json:"payment_type"`
+	BPJSNumber       *string  `json:"bpjs_number"`
+	Allergies        []string `json:"allergies"`
+	Conditions       []string `json:"conditions"`
+	Notes            *string  `json:"notes"`
+}
+
+func (h *Handler) patch(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	var req patchRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_request", "Permintaan tidak valid.")
+		return
+	}
+	p, err := h.svc.Patch(r.Context(), who, r.PathValue("id"), service.Patch(req))
 	if err != nil {
 		writeError(w, r, err)
 		return

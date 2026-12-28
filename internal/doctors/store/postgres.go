@@ -2,7 +2,9 @@
 //
 // Doctors are the memberships with role 'doctor' joined to the auth-owned `users` table (same deliberate shortcut
 // as the facilities store) and left-joined to doctor_profiles, so a doctor without a profile row still appears with
-// the profile defaults. A removed member's profile row is kept but hidden, because every query starts at memberships.
+// the profile defaults. The STR/SIP number and expiry read through to the person-level practitioner_credentials (written
+// at invite acceptance and by /me/practitioner) whenever the facility profile has none of its own, so there is one
+// source of truth for a doctor who has not typed them again. A removed member's profile row is kept but hidden, because every query starts at memberships.
 package store
 
 import (
@@ -31,12 +33,13 @@ const from = `
 	FROM memberships m
 	JOIN users u ON u.id = m.user_id
 	LEFT JOIN doctor_profiles dp ON dp.facility_id = m.facility_id AND dp.user_id = m.user_id
+	LEFT JOIN practitioner_credentials pc ON pc.user_id = m.user_id
 	WHERE m.facility_id = $1 AND m.role = 'doctor'`
 
 const cols = `m.user_id::text, u.full_name, COALESCE(u.email, ''), m.created_at,
 	COALESCE(dp.phone, ''), COALESCE(dp.specialty, 'general_practice'), COALESCE(dp.title, ''), COALESCE(dp.bio, ''),
-	COALESCE(dp.str_number, ''), COALESCE(to_char(dp.str_expiry, 'YYYY-MM-DD'), ''),
-	COALESCE(dp.sip_number, ''), COALESCE(to_char(dp.sip_expiry, 'YYYY-MM-DD'), ''),
+	COALESCE(NULLIF(dp.str_number, ''), pc.str_number, ''), COALESCE(to_char(COALESCE(dp.str_expiry, pc.str_expiry), 'YYYY-MM-DD'), ''),
+	COALESCE(NULLIF(dp.sip_number, ''), pc.sip_number, ''), COALESCE(to_char(COALESCE(dp.sip_expiry, pc.sip_expiry), 'YYYY-MM-DD'), ''),
 	COALESCE(dp.slot_minutes, 30)::int, COALESCE(dp.fee_in_person_idr, 0), COALESCE(dp.fee_video_idr, 0),
 	COALESCE(dp.bookable, false), COALESCE(dp.listed_publicly, false), dp.updated_at`
 

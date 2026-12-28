@@ -81,6 +81,7 @@ var (
 	ErrForbidden          = errors.New("forbidden")
 
 	ErrWrongPassword        = errors.New("current password is wrong") // authenticated re-check failed (403)
+	ErrPasswordInvalid      = errors.New("password invalid")          // POST /auth/verify-password: the password does not match (403)
 	ErrOTPInvalid           = errors.New("otp invalid")
 	ErrOTPExpired           = errors.New("otp expired")
 	ErrOTPAttemptsExceeded  = errors.New("otp attempts exceeded")

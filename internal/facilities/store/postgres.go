@@ -144,10 +144,10 @@ func (s *Postgres) UpdateFacility(ctx context.Context, f domain.Facility) (domai
 	updated, err := scanFacility(s.pool.QueryRow(ctx, `
 		UPDATE facilities SET name = $2, phone = $3, address = $4, email = $5, city = $6, postal_code = $7,
 			operating_permit_number = $8, pic_name = $9, pic_sip_number = $10, services = $11,
-			logo_file_id = $12, timezone = $13, updated_at = now()
+			logo_file_id = $12, timezone = $13, specialties = $14, hospital_class = $15, beds = $16, updated_at = now()
 		WHERE id = $1 RETURNING `+facilityCols,
 		f.ID, f.Name, f.Phone, f.Address, f.Email, f.City, f.PostalCode, f.OperatingPermitNumber, f.PICName, f.PICSIPNumber,
-		orEmpty(f.Services), nullable(f.LogoFileID), f.Timezone))
+		orEmpty(f.Services), nullable(f.LogoFileID), f.Timezone, orEmpty(f.Specialties), nullable(f.HospitalClass), nilIfZero(f.Beds, f.Kind == domain.KindHospital)))
 	if err != nil {
 		return domain.Facility{}, err
 	}
@@ -374,6 +374,12 @@ func (s *Postgres) RevokeInvite(ctx context.Context, facilityID, id string, at t
 
 func (s *Postgres) InviteByHash(ctx context.Context, hash string) (domain.Invite, error) {
 	return scanInvite(s.pool.QueryRow(ctx, `SELECT `+inviteCols+` FROM invites WHERE token_hash = $1`, hash))
+}
+
+// PendingInviteByHash returns the invite only while it can still be accepted.
+func (s *Postgres) PendingInviteByHash(ctx context.Context, hash string, now time.Time) (domain.Invite, error) {
+	return scanInvite(s.pool.QueryRow(ctx, `SELECT `+inviteCols+` FROM invites
+		WHERE token_hash = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > $2`, hash, now))
 }
 
 // AcceptInvite consumes the invite and adds the membership in one transaction: if the user is already a

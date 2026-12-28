@@ -516,6 +516,47 @@ paths:
           $ref: "#/components/responses/Error"
         "429":
           $ref: "#/components/responses/Error"
+  /auth/verify-password:
+    post:
+      tags: [auth]
+      operationId: verifyPassword
+      security:
+        - bearerAuth: []
+      summary: Check the account password without creating a session
+      description: |
+        For the web idle auto-lock: the unlock screen should call this with the account password instead of sending the signing
+        PIN, so a wrong unlock attempt does not count toward the 15-minute signing lock (`POST /me/signing-pin/verify`).
+        204 when the password matches; 403 `password_invalid` when it does not. No token, session or device is created or changed.
+        Wrong guesses share the login failure counters of the account (the same counters as `POST /auth/login` and
+        `POST /auth/change-password`): after repeated failures every password check, including login, answers 429
+        `too_many_attempts` with `Retry-After`, so the endpoint cannot be used to brute force the password. An account without a
+        password (phone sign-up, `has_password: false`) always gets 403 `password_invalid`; it unlocks with its signing PIN or by
+        signing in again. Each call (success or failure) is audited as `auth.password.verify` with the user id and the result only;
+        the password is never stored or logged. Also limited per client address (429 `too_many_requests`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, maxLength: 256 }
+      responses:
+        "204":
+          description: The password is correct
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: "`password_invalid`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          $ref: "#/components/responses/Error"
   /auth/change-password:
     post:
       tags: [auth]
@@ -733,6 +774,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Patient"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [patients]
+      operationId: patchPatient
+      summary: Change some fields of a patient
+      description: |
+        Roles: admin, doctor, nurse, staff. Partial update: only the fields present change (an empty string clears an optional
+        field, an empty list clears a list); everything else keeps its stored value. The merged record is validated like `PUT`
+        (for example adding a `nik` needs nothing else; changing `payment_type` away from `bpjs` also needs `bpjs_number: ""`).
+        `consent`, MRN and facility cannot be changed (unknown fields are rejected with 400). A NIK already used by another active
+        patient of the facility is 409 `nik_taken`. The patient must belong to the caller's facility (else 404). Audited as
+        `patient.update` (patient id only).
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatientPatch"
+      responses:
+        "200":
+          description: Updated patient
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Patient"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -1092,6 +1171,11 @@ paths:
       tags: [facilities]
       operationId: updateCurrentFacility
       summary: Edit the facility profile (admin only; kind and clinic_class cannot change)
+      description: |
+        Besides the common profile this also edits `specialties` (utama clinics only), `hospital_class` (hospitals only, A to D)
+        and `beds` (hospitals only, 0-10000), validated like on create. These three keep their stored value when the field is
+        absent; `specialties: []` clears the list and `beds: 0` is a real count. Sending them for a facility of the wrong kind is
+        422 with a field error. Audited as `facility.update`.
       security:
         - bearerAuth: []
       requestBody:
@@ -1150,6 +1234,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FacilitySettings"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [facilities]
+      operationId: patchFacilitySettings
+      summary: Change some facility settings (admin only; audited as `facility.settings.update`)
+      description: |
+        Partial update: only the fields present are changed, everything else keeps its stored value (the defaults when the
+        settings were never saved). `accepted_payments` is merged method by method. The merged result is validated exactly like
+        `PUT` (`not_applicable`, `no_payment_method`, unknown `pharmacy_billing` as 422). An empty object is 422 (field `body`);
+        unknown fields are 400.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FacilitySettingsPatch"
+      responses:
+        "200":
+          description: The settings after the change
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FacilitySettings"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -2444,6 +2560,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /invites/preview:
+    get:
+      tags: [team]
+      operationId: previewInvite
+      summary: Check an invite token before creating an account (no sign-in)
+      description: |
+        Call this before registering or signing in to accept an invite, so a person who holds the wrong token or is about to use
+        another e-mail does not create an orphan account. No bearer token. Always 200: an unknown, already used, expired or revoked
+        token (or a missing one) gives the same `{"valid": false}`, so tokens cannot be probed. For a usable token it returns only
+        the role, the facility name and a masked e-mail (`email_hint`, such as `d***@example.com`; the first character of the local
+        part and the domain) so the client can show which e-mail must be used. Nothing is consumed and nothing is audited. Limited
+        per client address (429 `too_many_requests`). `Cache-Control: no-store`.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitePreview"
+        "429":
+          $ref: "#/components/responses/Error"
   /doctors:
     get:
       tags: [doctors]
@@ -2454,6 +2597,10 @@ paths:
         is returned, ordered by name; a doctor without a profile row yet appears with the profile defaults
         (`specialty: general_practice`, `slot_minutes: 30`, `bookable: false`). Licence numbers are not in the list.
         Pending invites are not listed (they have no user id yet).
+
+        The response is the staff shape (`DoctorSummary`: user id, e-mail, `bookable`, `listed_publicly`, `joined_at`). The
+        patient app's public directory is a different endpoint with a different shape: `GET /directory/doctors`
+        (`DirectoryDoctorSummary`: profile id, facility, rating, fees, next slots, no e-mail or licences).
       security:
         - bearerAuth: []
       parameters:
@@ -2504,7 +2651,11 @@ paths:
       tags: [doctors]
       operationId: getDoctorProfile
       summary: A doctor's full profile, including licences (web)
-      description: "Roles: admin, doctor, nurse, staff. Defaults are returned for a doctor who has not saved a profile yet."
+      description: |
+        Roles: admin, doctor, nurse, staff. Defaults are returned for a doctor who has not saved a profile yet.
+        `str_number`, `str_expiry`, `sip_number` and `sip_expiry` come from this facility profile when it has them; otherwise they
+        read through to the doctor's own registration (the credentials given when accepting an invite or saved with
+        `PUT /me/practitioner`), so a doctor who registered credentials once does not show empty licence fields here.
       security:
         - bearerAuth: []
       responses:
@@ -2532,6 +2683,8 @@ paths:
         Roles: admin, or the doctor themself (`userId` = caller). Other roles, and a doctor editing someone else, get 403.
         Full replacement of the editable fields. `bookable: true` requires an STR number, a SIP number and at least one
         weekly hours row (`PUT /doctors/{userId}/hours`); without one the request is 422 with a field error on `bookable`.
+        A blank `str_number` or `sip_number` in the request falls back to the doctor's registered one (see GET), so `bookable`
+        validation sees licences that were entered at invite acceptance or in `/me/practitioner`.
         Audited as `doctor.profile.update` with ids only; STR/SIP numbers are never logged.
       security:
         - bearerAuth: []
@@ -4806,6 +4959,11 @@ paths:
       description: |
         Role doctor (nurse, admin and staff get 403). Any doctor of the facility may review. A result cannot be corrected
         after review in the MVP. Audited as `lab.result.review` (ids only, never the interpretation).
+
+        No signing PIN is needed or checked here. The `pin_on_lab_review` security preference (`GET /me/security`) is a
+        client-side preference only: the web asks the doctor for the PIN before calling this endpoint when it is on, but the
+        server does not enforce it (unlike prescriptions, which need a signing token). Decision: kept client-side so existing
+        clients do not break; enforcing it would need a signing token on this request, a separate change.
       requestBody:
         required: false
         content:
@@ -18017,7 +18175,7 @@ components:
       required: [auto_lock_minutes, pin_on_lab_review, failed_signin_alert, sms_backup]
       properties:
         auto_lock_minutes: { type: integer, enum: [0, 5, 15, 30] }
-        pin_on_lab_review: { type: boolean }
+        pin_on_lab_review: { type: boolean, description: "Client-side preference only: the web asks for the signing PIN before reviewing a lab result. `POST /lab-results/{id}/review` takes no PIN and the server does not enforce it." }
         failed_signin_alert: { type: boolean }
         sms_backup: { type: boolean }
         signing_pin_set: { type: boolean, readOnly: true }
@@ -18552,6 +18710,20 @@ components:
         person_in_charge: { $ref: "#/components/schemas/PersonInCharge" }
         services: { type: array, maxItems: 30, items: { type: string, maxLength: 80 } }
         logo_file_id: { type: string, format: uuid, nullable: true }
+        specialties:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
+          description: "`utama` clinics only. Absent keeps the stored list on update; `[]` clears it."
+        hospital_class:
+          type: string
+          enum: [A, B, C, D]
+          description: Hospitals only. Absent keeps the stored class on update.
+        beds:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Hospitals only. Absent keeps the stored count on update.
     FacilityCreateRequest:
       allOf:
         - $ref: "#/components/schemas/FacilityUpdateRequest"
@@ -18801,6 +18973,30 @@ components:
             it may be left out, which keeps the saved value.
         accepted_payments: { $ref: "#/components/schemas/PaymentMethods" }
         updated_at: { type: string, format: date-time }
+    FacilitySettingsPatch:
+      type: object
+      description: Every field is optional; at least one is required.
+      properties:
+        pharmacy_billing: { type: string, enum: [separate, combined] }
+        pharmacist_required: { type: boolean }
+        accepts_prescriptions: { type: boolean }
+        accepted_payments:
+          type: object
+          description: Only the methods present change.
+          properties:
+            cash: { type: boolean }
+            qris: { type: boolean }
+            card: { type: boolean }
+            bpjs: { type: boolean }
+            insurance: { type: boolean }
+    InvitePreview:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean, description: "False for an unknown, used, expired or revoked token (no other field is present)" }
+        role: { $ref: "#/components/schemas/Role" }
+        facility_name: { type: string }
+        email_hint: { type: string, example: "d***@example.com", description: "The invited e-mail with the local part masked after its first character" }
     InviteAcceptRequest:
       type: object
       required: [token]
@@ -18876,6 +19072,25 @@ components:
           type: array
           maxItems: 20
           items: { type: string, maxLength: 60 }
+        notes: { type: string, maxLength: 2000 }
+    PatientPatch:
+      type: object
+      description: Same fields and limits as `PatientInput`, none required.
+      properties:
+        full_name: { type: string, minLength: 3, maxLength: 120 }
+        sex: { type: string, enum: [F, M] }
+        birth_date: { type: string, format: date }
+        birth_place: { type: string, maxLength: 80 }
+        nik: { type: string, description: 16 digits; spaces and dashes are ignored. "" clears it. }
+        guardian_name: { type: string }
+        guardian_relation: { type: string, maxLength: 40 }
+        phone: { type: string, description: 9-15 digits; a leading + is kept }
+        email: { type: string, format: email }
+        address: { type: string, maxLength: 300 }
+        payment_type: { type: string, enum: [bpjs, private, insurance] }
+        bpjs_number: { type: string }
+        allergies: { type: array, maxItems: 20, items: { type: string, maxLength: 60 } }
+        conditions: { type: array, maxItems: 20, items: { type: string, maxLength: 60 } }
         notes: { type: string, maxLength: 2000 }
     PatientCreateRequest:
       allOf:

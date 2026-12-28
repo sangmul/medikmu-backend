@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/sangmul/medikmu-backend/internal/facilities/domain"
 	"github.com/sangmul/medikmu-backend/internal/facilities/facilitiestest"
@@ -349,4 +350,55 @@ func containsAny(s string, subs ...string) bool {
 		}
 	}
 	return false
+}
+
+func TestPreviewInvite(t *testing.T) {
+	ctx := context.Background()
+	clk := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+	st, au := facilitiestest.NewMemStore(), &audit.Memory{}
+	svc := service.New(st, au, service.WithClock(func() time.Time { return clk }))
+	owner := st.AddUser("Dr. Owner", "owner@example.com")
+	f, err := svc.CreateFacility(ctx, personal(owner), clinic())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := inFacility(owner, f.ID, domain.RoleAdmin)
+
+	pending, _ := svc.Invite(ctx, admin, "dokter@example.com", domain.RoleDoctor)
+	used, _ := svc.Invite(ctx, admin, "used@example.com", domain.RoleNurse)
+	revoked, _ := svc.Invite(ctx, admin, "gone@example.com", domain.RoleNurse)
+	expired, _ := svc.Invite(ctx, admin, "late@example.com", domain.RoleNurse)
+	userID := st.AddUser("Dr. Used", "used@example.com")
+	if _, err := svc.AcceptInvite(ctx, personal(userID), used.Token, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RevokeInvite(ctx, admin, revoked.Invite.ID); err != nil {
+		t.Fatal(err)
+	}
+	valid := service.InvitePreview{Valid: true, Role: domain.RoleDoctor, FacilityName: "Klinik Sehat Bersama", EmailHint: "d***@example.com"}
+
+	tests := []struct {
+		name  string
+		token string
+		after time.Duration // moves the clock before asking
+		want  service.InvitePreview
+	}{
+		{"pending", pending.Token, 0, valid},
+		{"empty token", "", 0, service.InvitePreview{}},
+		{"unknown token", "nope", 0, service.InvitePreview{}},
+		{"used", used.Token, 0, service.InvitePreview{}},
+		{"revoked", revoked.Token, 0, service.InvitePreview{}},
+		{"expired", expired.Token, service.InviteTTL + time.Hour, service.InvitePreview{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := clk
+			clk = clk.Add(tc.after)
+			defer func() { clk = before }()
+			got, err := svc.PreviewInvite(ctx, tc.token)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
 }

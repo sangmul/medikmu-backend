@@ -150,6 +150,35 @@ func (s *Service) Update(ctx context.Context, who authctx.Principal, id string, 
 	return s.withLinked(ctx, updated)
 }
 
+// Patch changes only the fields the patch carries. It reads the stored patient of the caller's facility (so another
+// facility's id is a not-found), validates the merged record like Update does (NIK format and uniqueness included) and
+// audits patient.update with IDs only.
+func (s *Service) Patch(ctx context.Context, who authctx.Principal, id string, pt Patch) (domain.Patient, error) {
+	if !who.HasFacility() || !domain.CanWrite(who.Role) {
+		return domain.Patient{}, domain.ErrForbidden
+	}
+	if !uuidRe.MatchString(id) {
+		return domain.Patient{}, domain.ErrNotFound
+	}
+	cur, err := s.store.Get(ctx, who.FacilityID, id)
+	if err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := build(pt.apply(cur), s.now())
+	if err != nil {
+		return domain.Patient{}, err
+	}
+	p.ID = id
+	updated, err := s.store.Update(ctx, who.FacilityID, p)
+	if err != nil {
+		return domain.Patient{}, err
+	}
+	if err := s.record(ctx, who, "patient.update", updated.ID); err != nil {
+		return domain.Patient{}, err
+	}
+	return s.withLinked(ctx, updated)
+}
+
 // Archive removes a patient from active lists. The row and its history are kept.
 func (s *Service) Archive(ctx context.Context, who authctx.Principal, id string) error {
 	if !who.HasFacility() || !domain.CanArchive(who.Role) {

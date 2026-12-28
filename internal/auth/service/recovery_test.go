@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/auth/authtest"
 	"github.com/sangmul/medikmu-backend/internal/auth/domain"
 	"github.com/sangmul/medikmu-backend/internal/auth/service"
+	"github.com/sangmul/medikmu-backend/internal/platform/audit"
+	"github.com/sangmul/medikmu-backend/internal/platform/authctx"
 	"github.com/sangmul/medikmu-backend/internal/platform/mailer"
 )
 
@@ -461,4 +464,56 @@ func hasEvent(st *authtest.MemStore, kind string) bool {
 		}
 	}
 	return false
+}
+
+func TestVerifyPassword(t *testing.T) {
+	r := newRig(t)
+	au := &audit.Memory{}
+	svc, err := service.New(r.st, service.Config{
+		JWTSecret: secret, Issuer: "medikmu-test", AccessTTL: 15 * time.Minute, RefreshTTL: 24 * time.Hour,
+		Mailer: r.mail, MailSync: true, Now: r.clk.now, Audit: au,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pair := r.signUp2(t, "anindya@mail.com")
+	who, _ := svc.VerifyAccessToken(pair.AccessToken)
+
+	if err := svc.VerifyPassword(ctx, who, "correct-horse"); err != nil {
+		t.Fatalf("right password: %v", err)
+	}
+	if err := svc.VerifyPassword(ctx, who, "wrong"); !errors.Is(err, domain.ErrPasswordInvalid) {
+		t.Fatalf("wrong password: %v", err)
+	}
+	// No session was created: still exactly the sessions the sign-up made.
+	if err := svc.VerifyPassword(ctx, authctx.Principal{}, "x"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("anonymous: %v", err)
+	}
+
+	entries := au.Entries
+	if len(entries) != 2 {
+		t.Fatalf("want 2 audit rows, got %d", len(entries))
+	}
+	for _, e := range entries {
+		if e.Action != "auth.password.verify" || e.ResourceID != who.UserID {
+			t.Fatalf("audit: %+v", e)
+		}
+		if strings.Contains(fmt.Sprint(e), "correct-horse") || strings.Contains(fmt.Sprint(e), "wrong") {
+			t.Fatalf("audit leaks the password: %+v", e)
+		}
+	}
+
+	// The failures share the login counters: after enough wrong guesses even the right password is throttled, and
+	// the same lock applies to POST /auth/login.
+	for range 5 {
+		_ = svc.VerifyPassword(ctx, who, "wrong")
+	}
+	var rl *domain.RateLimitError
+	if err := svc.VerifyPassword(ctx, who, "correct-horse"); !errors.As(err, &rl) {
+		t.Fatalf("want throttled, got %v", err)
+	}
+	if _, err := svc.Login(ctx, "anindya@mail.com", "correct-horse"); !errors.As(err, &rl) {
+		t.Fatalf("login must share the lock, got %v", err)
+	}
 }

@@ -26,19 +26,34 @@ type Facilities interface {
 	RevokeInvite(ctx context.Context, who authctx.Principal, id string) error
 	ResendInvite(ctx context.Context, who authctx.Principal, id string) (service.InviteResult, error)
 	AcceptInvite(ctx context.Context, who authctx.Principal, token string, creds *domain.Credentials) (domain.Invite, error)
+	PreviewInvite(ctx context.Context, token string) (service.InvitePreview, error)
 	Settings(ctx context.Context, who authctx.Principal) (domain.Settings, error)
 	UpdateSettings(ctx context.Context, who authctx.Principal, in domain.Settings) (domain.Settings, error)
+	PatchSettings(ctx context.Context, who authctx.Principal, p domain.SettingsPatch) (domain.Settings, error)
 }
 
 // Handler serves the facilities endpoints.
 type Handler struct {
-	svc    Facilities
-	verify httpx.TokenVerifier
+	svc          Facilities
+	verify       httpx.TokenVerifier
+	previewLimit func(http.Handler) http.Handler // per-client limit on the unauthenticated invite preview; nil = none
+}
+
+// Option customizes a Handler.
+type Option func(*Handler)
+
+// WithPreviewRateLimit limits GET /invites/preview, which needs no sign-in.
+func WithPreviewRateLimit(mw func(http.Handler) http.Handler) Option {
+	return func(h *Handler) { h.previewLimit = mw }
 }
 
 // New returns a Handler. verify authenticates access tokens.
-func New(svc Facilities, verify httpx.TokenVerifier) *Handler {
-	return &Handler{svc: svc, verify: verify}
+func New(svc Facilities, verify httpx.TokenVerifier, opts ...Option) *Handler {
+	h := &Handler{svc: svc, verify: verify}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
 }
 
 // Mount registers the routes. Role and facility checks live in the service.
@@ -51,6 +66,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("PUT /api/v1/facilities/current", h.updateCurrent)
 	route("GET /api/v1/facilities/current/settings", h.settings)
 	route("PUT /api/v1/facilities/current/settings", h.updateSettings)
+	route("PATCH /api/v1/facilities/current/settings", h.patchSettings)
 	route("GET /api/v1/team", h.team)
 	route("DELETE /api/v1/team/{userId}", h.removeMember)
 	route("POST /api/v1/invites", h.createInvite)
@@ -58,6 +74,11 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	route("DELETE /api/v1/invites/{id}", h.revokeInvite)
 	route("POST /api/v1/invites/{id}/resend", h.resendInvite)
 	route("POST /api/v1/invites/accept", h.acceptInvite)
+	var preview http.Handler = http.HandlerFunc(h.previewInvite)
+	if h.previewLimit != nil {
+		preview = h.previewLimit(preview)
+	}
+	mux.Handle("GET /api/v1/invites/preview", preview)
 }
 
 // --- bodies (mirror api/openapi.yaml) ---
@@ -96,7 +117,7 @@ type facilityRequest struct {
 	Specialties           []string       `json:"specialties"`
 	FacilityCode          string         `json:"facility_code"`
 	HospitalClass         string         `json:"hospital_class"`
-	Beds                  int            `json:"beds"`
+	Beds                  *int           `json:"beds"` // nil: absent (update keeps the stored count)
 	Departments           []string       `json:"departments"`
 	AdminContact          adminContact   `json:"admin_contact"`
 	SIANumber             string         `json:"sia_number"`
@@ -110,9 +131,12 @@ func (r facilityRequest) input() service.FacilityInput {
 		Name:     r.Name, Kind: r.Kind, ClinicClass: r.ClinicClass, Phone: r.Phone, Email: r.Email, Address: r.Address,
 		City: r.City, PostalCode: r.PostalCode, OperatingPermitNumber: r.OperatingPermitNumber,
 		PICName: r.PersonInCharge.Name, PICSIPNumber: r.PersonInCharge.SIPNumber, Services: r.Services,
-		Specialties: r.Specialties, FacilityCode: r.FacilityCode, HospitalClass: r.HospitalClass, Beds: r.Beds,
+		Specialties: r.Specialties, FacilityCode: r.FacilityCode, HospitalClass: r.HospitalClass,
 		Departments: r.Departments, AdminContactName: r.AdminContact.Name, AdminContactEmail: r.AdminContact.Email,
 		SIANumber: r.SIANumber, APJName: r.APJName,
+	}
+	if r.Beds != nil {
+		in.Beds, in.BedsSet = *r.Beds, true
 	}
 	if r.LogoFileID != nil {
 		in.LogoFileID = *r.LogoFileID
@@ -337,6 +361,40 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, toSettings(st))
 }
 
+type paymentPatchBody struct {
+	Cash      *bool `json:"cash"`
+	QRIS      *bool `json:"qris"`
+	Card      *bool `json:"card"`
+	BPJS      *bool `json:"bpjs"`
+	Insurance *bool `json:"insurance"`
+}
+
+type settingsPatchBody struct {
+	PharmacyBilling      *string           `json:"pharmacy_billing"`
+	PharmacistRequired   *bool             `json:"pharmacist_required"`
+	AcceptsPrescriptions *bool             `json:"accepts_prescriptions"`
+	AcceptedPayments     *paymentPatchBody `json:"accepted_payments"`
+}
+
+func (h *Handler) patchSettings(w http.ResponseWriter, r *http.Request) {
+	who, _ := authctx.From(r.Context())
+	var req settingsPatchBody
+	if !decode(w, r, &req) {
+		return
+	}
+	p := domain.SettingsPatch{PharmacyBilling: req.PharmacyBilling, PharmacistRequired: req.PharmacistRequired,
+		AcceptsPrescriptions: req.AcceptsPrescriptions}
+	if a := req.AcceptedPayments; a != nil {
+		p.PayCash, p.PayQRIS, p.PayCard, p.PayBPJS, p.PayInsured = a.Cash, a.QRIS, a.Card, a.BPJS, a.Insurance
+	}
+	st, err := h.svc.PatchSettings(r.Context(), who, p)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, toSettings(st))
+}
+
 func (h *Handler) team(w http.ResponseWriter, r *http.Request) {
 	who, _ := authctx.From(r.Context())
 	members, err := h.svc.Team(r.Context(), who)
@@ -424,6 +482,22 @@ func (h *Handler) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, http.StatusOK, acceptResponse{FacilityID: inv.FacilityID, Role: inv.Role})
+}
+
+type invitePreviewResponse struct {
+	Valid        bool   `json:"valid"`
+	Role         string `json:"role,omitempty"`
+	FacilityName string `json:"facility_name,omitempty"`
+	EmailHint    string `json:"email_hint,omitempty"`
+}
+
+func (h *Handler) previewInvite(w http.ResponseWriter, r *http.Request) {
+	p, err := h.svc.PreviewInvite(r.Context(), r.URL.Query().Get("token"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, invitePreviewResponse{Valid: p.Valid, Role: p.Role, FacilityName: p.FacilityName, EmailHint: p.EmailHint})
 }
 
 // --- helpers ---

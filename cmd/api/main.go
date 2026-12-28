@@ -240,7 +240,8 @@ func run() error {
 		familyhttp.New(familySvc, authSvc.VerifyAccessToken, familyhttp.WithBPJSLimiter(httpx.NewHourlyLimiter(3))).Mount,
 		// Patient-facing medicine catalog (#38): reference data, 60 reads a minute per user.
 		medicineshttp.New(medicinesservice.New(medicinesstore.New(pool)), authSvc.VerifyAccessToken, medicineshttp.WithLimiter(httpx.NewLimiter(60, 30))).Mount,
-		facilitieshttp.New(facilitiesSvc, authSvc.VerifyAccessToken).Mount,
+		facilitieshttp.New(facilitiesSvc, authSvc.VerifyAccessToken,
+			facilitieshttp.WithPreviewRateLimit(httpx.NewLimiter(20, 10).Middleware(cfg.TrustProxy))).Mount,
 		authhttp.New(authSvc,
 			authhttp.WithRateLimit(authLimiter.Middleware(cfg.TrustProxy)),
 			authhttp.WithCodeRateLimit(codeLimiter.Middleware(cfg.TrustProxy)),

@@ -106,6 +106,38 @@ type Settings struct {
 	UpdatedAt            time.Time
 }
 
+// SettingsPatch is a partial update of Settings: a nil field keeps the stored value.
+type SettingsPatch struct {
+	PharmacyBilling                                *string
+	PharmacistRequired, AcceptsPrescriptions       *bool
+	PayCash, PayQRIS, PayCard, PayBPJS, PayInsured *bool
+}
+
+// Empty reports whether the patch changes nothing.
+func (p SettingsPatch) Empty() bool {
+	return p == SettingsPatch{}
+}
+
+// Apply returns cur with the patch applied.
+func (p SettingsPatch) Apply(cur Settings) Settings {
+	if p.PharmacyBilling != nil {
+		cur.PharmacyBilling = *p.PharmacyBilling
+	}
+	set := func(dst *bool, v *bool) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	set(&cur.PharmacistRequired, p.PharmacistRequired)
+	set(&cur.AcceptsPrescriptions, p.AcceptsPrescriptions)
+	set(&cur.AcceptedPayments.Cash, p.PayCash)
+	set(&cur.AcceptedPayments.QRIS, p.PayQRIS)
+	set(&cur.AcceptedPayments.Card, p.PayCard)
+	set(&cur.AcceptedPayments.BPJS, p.PayBPJS)
+	set(&cur.AcceptedPayments.Insurance, p.PayInsured)
+	return cur
+}
+
 // PaymentMethods says which payment methods the facility accepts.
 type PaymentMethods struct {
 	Cash, QRIS, Card, BPJS, Insurance bool
@@ -219,6 +251,9 @@ type Store interface {
 	// resends already happened within ResendWindow before `at`.
 	RotateInvite(ctx context.Context, facilityID, id, newTokenHash string, expiresAt, at time.Time) (Invite, error)
 	InviteByHash(ctx context.Context, tokenHash string) (Invite, error)
+	// PendingInviteByHash is InviteByHash restricted to an invite that is not accepted, revoked or expired at now;
+	// anything else is ErrNotFound.
+	PendingInviteByHash(ctx context.Context, tokenHash string, now time.Time) (Invite, error)
 	// AcceptInvite atomically consumes the invite (ErrInviteInvalid if it is no longer pending at `at`)
 	// and adds the membership (ErrAlreadyMember).
 	AcceptInvite(ctx context.Context, inviteID, userID string, at time.Time) (Invite, error)

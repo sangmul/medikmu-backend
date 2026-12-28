@@ -32,6 +32,52 @@ type Input struct {
 	Notes            string
 }
 
+// Patch is a partial update: a nil field keeps the stored value, a non-nil one replaces it (an empty string clears an
+// optional field; an empty list clears a list). The merged record is validated exactly like a full one.
+type Patch struct {
+	FullName, Sex, BirthDate, BirthPlace, NIK *string
+	GuardianName, GuardianRelation            *string
+	Phone, Email, Address                     *string
+	PaymentType, BPJSNumber                   *string
+	Allergies, Conditions                     []string
+	Notes                                     *string
+}
+
+// apply returns the writable fields of the stored patient with the patch laid over them.
+func (pt Patch) apply(cur domain.Patient) Input {
+	in := Input{
+		FullName: cur.FullName, Sex: cur.Sex, BirthDate: cur.BirthDate.Format("2006-01-02"), BirthPlace: cur.BirthPlace,
+		NIK: cur.NIK, GuardianName: cur.GuardianName, GuardianRelation: cur.GuardianRelation, Phone: cur.Phone,
+		Email: cur.Email, Address: cur.Address, PaymentType: cur.PaymentType, BPJSNumber: cur.BPJSNumber,
+		Allergies: cur.Allergies, Conditions: cur.Conditions, Notes: cur.Notes,
+	}
+	set := func(dst *string, v *string) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	set(&in.FullName, pt.FullName)
+	set(&in.Sex, pt.Sex)
+	set(&in.BirthDate, pt.BirthDate)
+	set(&in.BirthPlace, pt.BirthPlace)
+	set(&in.NIK, pt.NIK)
+	set(&in.GuardianName, pt.GuardianName)
+	set(&in.GuardianRelation, pt.GuardianRelation)
+	set(&in.Phone, pt.Phone)
+	set(&in.Email, pt.Email)
+	set(&in.Address, pt.Address)
+	set(&in.PaymentType, pt.PaymentType)
+	set(&in.BPJSNumber, pt.BPJSNumber)
+	set(&in.Notes, pt.Notes)
+	if pt.Allergies != nil {
+		in.Allergies = pt.Allergies
+	}
+	if pt.Conditions != nil {
+		in.Conditions = pt.Conditions
+	}
+	return in
+}
+
 var (
 	nonDigits  = regexp.MustCompile(`\D`)
 	nikFormat  = regexp.MustCompile(`[\s-]`)

@@ -245,3 +245,26 @@ func TestConstraints(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM doctor_profiles`)
 	}
 }
+
+func TestCredentialsReadThroughFromPractitioner(t *testing.T) {
+	st, pool := newStore(t)
+	ctx := context.Background()
+	fac := newFacility(t, pool)
+	doc := newMember(t, pool, fac, "dr. Tiara Dewi", "doctor")
+	if _, err := pool.Exec(ctx, `INSERT INTO practitioner_credentials (user_id, str_number, str_expiry, sip_number) VALUES ($1, '3174012345678901', '2029-05-30', 'SIP-1')`, doc); err != nil {
+		t.Fatal(err)
+	}
+	// No facility profile row yet: the person-level credentials show.
+	d, err := st.Get(ctx, fac, doc)
+	if err != nil || d.STRNumber != "3174012345678901" || d.STRExpiry != "2029-05-30" || d.SIPNumber != "SIP-1" {
+		t.Fatalf("read-through: %v %+v", err, d)
+	}
+	// A facility profile with its own number wins; a blank one still reads through.
+	p := profile()
+	p.STRNumber, p.STRExpiry, p.SIPNumber, p.SIPExpiry = "OWN-STR", "", "", ""
+	p.Bookable = false
+	d, err = st.Save(ctx, fac, doc, p, time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC))
+	if err != nil || d.STRNumber != "OWN-STR" || d.SIPNumber != "SIP-1" || d.STRExpiry != "2029-05-30" {
+		t.Fatalf("precedence: %v %+v", err, d)
+	}
+}

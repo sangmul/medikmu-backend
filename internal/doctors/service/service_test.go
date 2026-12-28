@@ -305,3 +305,39 @@ func TestUpdateRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %v %+v", err, got)
 	}
 }
+
+func TestRegisteredCredentialsReadThroughAndSatisfyBookable(t *testing.T) {
+	ctx := context.Background()
+	admin := who(adminID, facA, "admin")
+	e := newEnv()
+	e.store.SetCredentials(drAnin, "3174012345678901", "503/0881/SIP-D/2024")
+
+	got, err := e.svc.Get(ctx, admin, drAnin)
+	if err != nil || got.STRNumber != "3174012345678901" || got.SIPNumber != "503/0881/SIP-D/2024" {
+		t.Fatalf("read-through: %v %+v", err, got)
+	}
+	tests := []struct {
+		name     string
+		str, sip string
+		bookable bool
+		wantErr  string
+	}{
+		{"blank numbers fall back to registered ones", "", "", true, ""},
+		{"explicit numbers are kept", "3174012345678999", "SIP-X", true, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := valid()
+			p.STRNumber, p.SIPNumber, p.STRExpiry, p.SIPExpiry, p.Bookable = tc.str, tc.sip, "", "", tc.bookable
+			d, err := e.svc.Update(ctx, admin, drAnin, p)
+			if err != nil || !d.Bookable || d.STRNumber == "" || d.SIPNumber == "" {
+				t.Fatalf("update: %v %+v", err, d)
+			}
+		})
+	}
+	// A doctor with no registered numbers still cannot be bookable.
+	p := valid()
+	p.STRNumber, p.SIPNumber = "", ""
+	_, err = e.svc.Update(ctx, admin, drTiara, p)
+	fieldErr(t, err, "str_number")
+}
