@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -123,7 +124,7 @@ func (e env) connect(t *testing.T, fac string, enabled bool, since time.Time) {
 func TestConnection(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	if _, _, err := e.st.Connection(ctx, e.facA); err != domain.ErrNotConnected {
+	if _, _, err := e.st.Connection(ctx, e.facA); !errors.Is(err, domain.ErrNotConnected) {
 		t.Fatalf("want ErrNotConnected, got %v", err)
 	}
 	e.connect(t, e.facA, false, time.Now())
@@ -147,7 +148,7 @@ func TestConnection(t *testing.T) {
 	if c, _, _ := e.st.Connection(ctx, e.facA); c.LastCheckOK != nil {
 		t.Fatal("new credentials kept the old check")
 	}
-	if _, _, err := e.st.Connection(ctx, e.facB); err != domain.ErrNotConnected {
+	if _, _, err := e.st.Connection(ctx, e.facB); !errors.Is(err, domain.ErrNotConnected) {
 		t.Fatalf("another facility sees the connection: %v", err)
 	}
 }

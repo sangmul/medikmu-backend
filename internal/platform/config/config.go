@@ -197,7 +197,7 @@ func Load() (Config, error) {
 		}
 	}
 	for _, u := range []struct{ name, v string }{{"SATUSEHAT_AUTH_URL", cfg.SatuSehatAuthURL}, {"SATUSEHAT_FHIR_URL", cfg.SatuSehatFHIRURL}} {
-		if p, err := url.Parse(u.v); err != nil || p.Host == "" || (p.Scheme != "https" && !(p.Scheme == "http" && cfg.Env != "production")) {
+		if p, err := url.Parse(u.v); err != nil || p.Host == "" || (p.Scheme != "https" && (p.Scheme != "http" || cfg.Env == "production")) {
 			return Config{}, fmt.Errorf("%s must be an https URL", u.name)
 		}
 	}

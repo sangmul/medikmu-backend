@@ -72,7 +72,7 @@ func (c *Client) do(req *http.Request) (int, []byte, error) {
 		}
 		return 0, nil, fail(domain.CodeUnavailable, true)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return 0, nil, fail(domain.CodeUnavailable, true)
