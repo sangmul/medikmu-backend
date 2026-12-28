@@ -57,10 +57,24 @@ func code(t *testing.T, err error) (string, bool) {
 
 func TestToken(t *testing.T) {
 	f := &fake{}
+	status := http.StatusOK
+	f.fhir = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fhir-r4/v1/Organization/org" {
+			t.Errorf("the test must read the facility's organisation, asked %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+	}
 	c := f.server(t)
 	ctx := context.Background()
 	if err := c.Token(ctx, good); err != nil {
 		t.Fatal(err)
+	}
+	// A token that cannot read data (no API product) or an unknown organisation must show up in the test.
+	for st, want := range map[int]string{401: domain.CodeAuthFailed, 404: domain.CodeRejected} {
+		status = st
+		if cde, _ := code(t, c.Token(ctx, good)); cde != want {
+			t.Fatalf("organisation read answering %d: %s, want %s", st, cde, want)
+		}
 	}
 	bad := good
 	bad.ClientSecret = "nope"
