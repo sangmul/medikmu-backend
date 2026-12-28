@@ -707,7 +707,7 @@ func validateUpdate(in FacilityInput, cur domain.Facility) (domain.Facility, err
 	if in.Specialties != nil {
 		if list, msg := cleanList(in.Specialties, 30); msg != "" {
 			fields["specialties"] = msg
-		} else if len(list) > 0 && !(cur.Kind == domain.KindClinic && cur.ClinicClass == domain.ClassUtama) {
+		} else if len(list) > 0 && (cur.Kind != domain.KindClinic || cur.ClinicClass != domain.ClassUtama) {
 			fields["specialties"] = "hanya untuk klinik utama"
 		} else {
 			f.Specialties = list
