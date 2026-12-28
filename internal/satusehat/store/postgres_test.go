@@ -247,3 +247,64 @@ func TestEnqueueAndSend(t *testing.T) {
 		t.Fatalf("%v", ids)
 	}
 }
+
+func TestPractitionersAndLocation(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.connect(t, e.facA, true, time.Now())
+	e.exec(t, `INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, 'doctor')`, e.doctor, e.facA)
+	nurse := e.one(t, `INSERT INTO users (email, full_name, password_hash) VALUES ('n@example.test', 'Ns. Sari', 'x') RETURNING id::text`)
+	e.exec(t, `INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, 'nurse')`, nurse, e.facA)
+
+	ps, err := e.st.Practitioners(ctx, e.facA)
+	if err != nil || len(ps) != 1 || ps[0].UserID != e.doctor || ps[0].HasNIK {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	if err := e.st.SavePractitionerNIK(ctx, e.facA, nurse, []byte("x")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a nurse is not a practitioner: %v", err)
+	}
+	if err := e.st.SavePractitionerNIK(ctx, e.facB, e.doctor, []byte("x")); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a doctor of another facility: %v", err)
+	}
+	if err := e.st.SavePractitionerNIK(ctx, e.facA, e.doctor, []byte("sealed-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SavePractitionerIHS(ctx, e.facA, e.doctor, "10006926841"); err != nil {
+		t.Fatal(err)
+	}
+	enc, ihs, err := e.st.PractitionerNIK(ctx, e.facA, e.doctor)
+	if err != nil || string(enc) != "sealed-1" || ihs != "10006926841" {
+		t.Fatalf("%q %q %v", enc, ihs, err)
+	}
+	// A new NIK forgets the cached IHS number.
+	if err := e.st.SavePractitionerNIK(ctx, e.facA, e.doctor, []byte("sealed-2")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ihs, _ := e.st.PractitionerNIK(ctx, e.facA, e.doctor); ihs != "" {
+		t.Fatalf("stale ihs %q", ihs)
+	}
+	if _, _, err := e.st.PractitionerNIK(ctx, e.facB, e.doctor); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("read across facilities: %v", err)
+	}
+	if ps, _ := e.st.Practitioners(ctx, e.facA); !ps[0].HasNIK {
+		t.Fatal("has_nik not shown")
+	}
+
+	l, err := e.st.Location(ctx, e.facA)
+	if err != nil || l.ID != "" || l.Name != "A" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if err := e.st.SaveLocationID(ctx, e.facA, "loc-1"); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := e.st.Location(ctx, e.facA); l.ID != "loc-1" {
+		t.Fatalf("%+v", l)
+	}
+	// Another organisation means another Location.
+	if err := e.st.SaveConnection(ctx, domain.Connection{FacilityID: e.facA, OrganizationID: "other-org", ClientID: "client", Enabled: true}, []byte("sealed"), e.doctor); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := e.st.Location(ctx, e.facA); l.ID != "" {
+		t.Fatalf("the location of the old organisation was kept: %+v", l)
+	}
+}

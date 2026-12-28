@@ -22,6 +22,8 @@ type SatuSehat interface {
 	Test(ctx context.Context, who authctx.Principal) (string, error)
 	Retry(ctx context.Context, who authctx.Principal) (int, error)
 	SyncNow(ctx context.Context, who authctx.Principal) (service.Result, error)
+	Practitioners(ctx context.Context, who authctx.Principal) ([]domain.Practitioner, error)
+	SavePractitionerNIK(ctx context.Context, who authctx.Principal, userID, nik string) error
 }
 
 // Handler serves the endpoints.
@@ -43,6 +45,8 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/compliance/satusehat/connection/test", auth(http.HandlerFunc(h.test)))
 	mux.Handle("POST /api/v1/compliance/satusehat/queue/retry", auth(http.HandlerFunc(h.retry)))
 	mux.Handle("POST /api/v1/compliance/satusehat/queue/sync", auth(http.HandlerFunc(h.sync)))
+	mux.Handle("GET /api/v1/compliance/satusehat/practitioners", auth(http.HandlerFunc(h.practitioners)))
+	mux.Handle("PUT /api/v1/compliance/satusehat/practitioners/{userId}", auth(http.HandlerFunc(h.savePractitioner)))
 }
 
 func principal(r *http.Request) authctx.Principal {
@@ -57,6 +61,8 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", ve.Fields)
 	case errors.Is(err, domain.ErrForbidden):
 		httpx.Error(w, http.StatusForbidden, "forbidden", "Hanya admin fasilitas yang dapat mengelola koneksi SATUSEHAT.")
+	case errors.Is(err, domain.ErrNotFound):
+		httpx.Error(w, http.StatusNotFound, "doctor_not_found", "Dokter tidak ditemukan di fasilitas ini.")
 	case errors.Is(err, domain.ErrNotConnected):
 		httpx.Error(w, http.StatusConflict, "satusehat_not_connected", "Koneksi SATUSEHAT belum disimpan.")
 	case errors.Is(err, domain.ErrNoEncryptionKey):
@@ -150,4 +156,33 @@ func (h *Handler) sync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, http.StatusOK, map[string]int{"queued": res.Queued, "sent": res.Sent, "failed": res.Failed, "retrying": res.Retrying})
+}
+
+func (h *Handler) practitioners(w http.ResponseWriter, r *http.Request) {
+	ps, err := h.svc.Practitioners(r.Context(), principal(r))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, map[string]any{"user_id": p.UserID, "name": p.Name, "has_nik": p.HasNIK, "ihs_number": p.IHS})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, map[string]any{"data": out})
+}
+
+func (h *Handler) savePractitioner(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NIK string `json:"nik"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Isi permintaan bukan JSON yang valid.")
+		return
+	}
+	if err := h.svc.SavePractitionerNIK(r.Context(), principal(r), r.PathValue("userId"), body.NIK); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

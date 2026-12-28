@@ -13,6 +13,7 @@ var (
 	ErrForbidden       = errors.New("forbidden")
 	ErrNotConnected    = errors.New("not connected")
 	ErrNoEncryptionKey = errors.New("encryption key not configured")
+	ErrNotFound        = errors.New("not found")
 )
 
 // ValidationError lists invalid fields (field name -> reason).
@@ -32,7 +33,10 @@ const (
 	CodeAuthFailed      = "auth_failed"
 	CodePatientNotFound = "patient_not_found"
 	CodeRejected        = "rejected"
-	CodeUnavailable     = "unavailable"
+	// CodePractitionerMissing: the visit's doctor has no NIK saved, so SATUSEHAT cannot be told who saw the patient.
+	CodePractitionerMissing  = "practitioner_missing"
+	CodePractitionerNotFound = "practitioner_not_found"
+	CodeUnavailable          = "unavailable"
 )
 
 // MaxAttempts is how many times a visit is tried before it is marked failed (unavailable errors only; others fail at once).
@@ -74,11 +78,21 @@ type Job struct {
 
 // Visit is what a job is built from.
 type Visit struct {
-	AppointmentID, PatientID, NIK string
-	Start                         time.Time
-	End                           *time.Time
-	Diagnoses                     []Diagnosis
+	AppointmentID, PatientID, DoctorID, NIK string
+	Start                                   time.Time
+	End                                     *time.Time
+	Diagnoses                               []Diagnosis
 }
+
+// Practitioner is a doctor of the facility and whether their NIK is saved. The NIK itself is never listed.
+type Practitioner struct {
+	UserID, Name string
+	HasNIK       bool
+	IHS          string
+}
+
+// Location is the facility's place at SATUSEHAT.
+type Location struct{ ID, Name string }
 
 // Diagnosis is an ICD-10 coded diagnosis of a visit.
 type Diagnosis struct{ ID, Code string }
@@ -103,6 +117,16 @@ type Store interface {
 	// RecentSent lists the latest accepted visits, newest first.
 	RecentSent(ctx context.Context, facilityID string, limit int) ([]Sent, error)
 	RetryFailed(ctx context.Context, facilityID string) (int, error)
+	// Practitioners lists the doctors of the facility.
+	Practitioners(ctx context.Context, facilityID string) ([]Practitioner, error)
+	// SavePractitionerNIK stores the sealed NIK of a doctor of the facility (ErrNotFound for anyone else) and forgets the cached IHS number.
+	SavePractitionerNIK(ctx context.Context, facilityID, userID string, nikEnc []byte) error
+	// PractitionerNIK returns the sealed NIK and the cached IHS number; ErrNotFound when no NIK is saved.
+	PractitionerNIK(ctx context.Context, facilityID, userID string) ([]byte, string, error)
+	SavePractitionerIHS(ctx context.Context, facilityID, userID, ihs string) error
+	// Location returns the facility's name and the Location id SATUSEHAT gave it ("" before the first send).
+	Location(ctx context.Context, facilityID string) (Location, error)
+	SaveLocationID(ctx context.Context, facilityID, id string) error
 	FacilitiesWithWork(ctx context.Context) ([]string, error)
 }
 
@@ -112,6 +136,10 @@ type Gateway interface {
 	Token(ctx context.Context, c Credentials) error
 	// FindPatient returns the IHS number of the person with the NIK, or a GatewayError with CodePatientNotFound.
 	FindPatient(ctx context.Context, c Credentials, nik string) (string, error)
+	// FindPractitioner returns the IHS number of the practitioner with the NIK, or a GatewayError with CodePractitionerNotFound.
+	FindPractitioner(ctx context.Context, c Credentials, nik string) (string, error)
+	// CreateLocation registers the facility's Location (identified by key) and returns its id.
+	CreateLocation(ctx context.Context, c Credentials, key, name string) (string, error)
 	// Submit posts a FHIR transaction bundle and returns the id of the Encounter it created.
 	Submit(ctx context.Context, c Credentials, bundle map[string]any) (string, error)
 }

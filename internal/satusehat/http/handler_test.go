@@ -31,6 +31,13 @@ func (f *fakeSvc) Test(context.Context, authctx.Principal) (string, error) {
 	return "auth_failed", f.err
 }
 func (f *fakeSvc) Retry(context.Context, authctx.Principal) (int, error) { return 2, f.err }
+func (f *fakeSvc) Practitioners(context.Context, authctx.Principal) ([]domain.Practitioner, error) {
+	return []domain.Practitioner{{UserID: "d1", Name: "dr. Uji", HasNIK: true, IHS: "10006926841"}}, f.err
+}
+func (f *fakeSvc) SavePractitionerNIK(_ context.Context, _ authctx.Principal, userID, nik string) error {
+	f.in = service.Input{OrganizationID: userID, ClientSecret: nik}
+	return f.err
+}
 func (f *fakeSvc) SyncNow(context.Context, authctx.Principal) (service.Result, error) {
 	return service.Result{Sent: 1}, f.err
 }
@@ -90,6 +97,31 @@ func TestRoutes(t *testing.T) {
 	}
 	for err, want := range map[error]int{domain.ErrForbidden: 403, domain.ErrNotConnected: 409, domain.ErrNoEncryptionKey: 503, &domain.ValidationError{Fields: map[string]string{"x": "y"}}: 422} {
 		if rec := do(t, &fakeSvc{err: err}, "GET", "/api/v1/compliance/satusehat/connection", "", "t"); rec.Code != want {
+			t.Errorf("%v: %d, want %d", err, rec.Code, want)
+		}
+	}
+}
+
+func TestPractitionerRoutes(t *testing.T) {
+	f := &fakeSvc{}
+	rec := do(t, f, "GET", "/api/v1/compliance/satusehat/practitioners", "", "t")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"has_nik":true`) || !strings.Contains(rec.Body.String(), `"ihs_number":"10006926841"`) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), `"nik"`) {
+		t.Fatal("a NIK must never be listed")
+	}
+	if rec := do(t, f, "PUT", "/api/v1/compliance/satusehat/practitioners/d1", `{"nik":"7209061211900001"}`, "t"); rec.Code != 204 || f.in.OrganizationID != "d1" || f.in.ClientSecret != "7209061211900001" {
+		t.Fatalf("%d %s %+v", rec.Code, rec.Body, f.in)
+	}
+	if rec := do(t, f, "PUT", "/api/v1/compliance/satusehat/practitioners/d1", `{"nik":"1","x":2}`, "t"); rec.Code != 400 {
+		t.Errorf("unknown field: %d", rec.Code)
+	}
+	if rec := do(t, f, "PUT", "/api/v1/compliance/satusehat/practitioners/d1", `{"nik":"7209061211900001"}`, ""); rec.Code != 401 {
+		t.Errorf("no token: %d", rec.Code)
+	}
+	for err, want := range map[error]int{domain.ErrNotFound: 404, domain.ErrForbidden: 403, &domain.ValidationError{Fields: map[string]string{"nik": "16 digits"}}: 422} {
+		if rec := do(t, &fakeSvc{err: err}, "PUT", "/api/v1/compliance/satusehat/practitioners/d1", `{"nik":"7209061211900001"}`, "t"); rec.Code != want {
 			t.Errorf("%v: %d, want %d", err, rec.Code, want)
 		}
 	}

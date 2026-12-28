@@ -81,7 +81,20 @@ func (s *Service) gcm() (cipher.AEAD, error) {
 
 func aad(facilityID string) []byte { return []byte("satusehat|" + facilityID) }
 
+// nikAAD binds a sealed doctor NIK to its facility and doctor, so it cannot be moved to another row.
+func nikAAD(facilityID, userID string) []byte {
+	return []byte("satusehat-nik|" + facilityID + "|" + userID)
+}
+
 func (s *Service) seal(facilityID, secret string) ([]byte, error) {
+	return s.sealWith(aad(facilityID), secret)
+}
+
+func (s *Service) open(facilityID string, sealed []byte) (string, error) {
+	return s.openWith(aad(facilityID), sealed)
+}
+
+func (s *Service) sealWith(ad []byte, secret string) ([]byte, error) {
 	g, err := s.gcm()
 	if err != nil {
 		return nil, err
@@ -90,10 +103,10 @@ func (s *Service) seal(facilityID, secret string) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("satusehat nonce: %w", err)
 	}
-	return g.Seal(nonce, nonce, []byte(secret), aad(facilityID)), nil
+	return g.Seal(nonce, nonce, []byte(secret), ad), nil
 }
 
-func (s *Service) open(facilityID string, sealed []byte) (string, error) {
+func (s *Service) openWith(ad []byte, sealed []byte) (string, error) {
 	g, err := s.gcm()
 	if err != nil {
 		return "", err
@@ -101,7 +114,7 @@ func (s *Service) open(facilityID string, sealed []byte) (string, error) {
 	if len(sealed) < g.NonceSize() {
 		return "", fmt.Errorf("satusehat sealed secret too short")
 	}
-	raw, err := g.Open(nil, sealed[:g.NonceSize()], sealed[g.NonceSize():], aad(facilityID))
+	raw, err := g.Open(nil, sealed[:g.NonceSize()], sealed[g.NonceSize():], ad)
 	if err != nil {
 		return "", fmt.Errorf("satusehat open secret: %w", err)
 	}
@@ -270,6 +283,76 @@ func (s *Service) SyncNow(ctx context.Context, who authctx.Principal) (Result, e
 	return r, err
 }
 
+// Practitioners lists the doctors of the facility and whether their NIK is saved. Admin only.
+func (s *Service) Practitioners(ctx context.Context, who authctx.Principal) ([]domain.Practitioner, error) {
+	if err := admin(who); err != nil {
+		return nil, err
+	}
+	return s.store.Practitioners(ctx, who.FacilityID)
+}
+
+var (
+	nikRe  = regexp.MustCompile(`^[0-9]{16}$`)
+	uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+)
+
+// SavePractitionerNIK saves the NIK SATUSEHAT knows a doctor by, sealed. Admin only; only for a doctor of the facility. Audited with ids
+// only. The NIK is never returned.
+func (s *Service) SavePractitionerNIK(ctx context.Context, who authctx.Principal, userID, nik string) error {
+	if err := admin(who); err != nil {
+		return err
+	}
+	if !uuidRe.MatchString(userID) {
+		return domain.ErrNotFound
+	}
+	nik = strings.NewReplacer(" ", "", "-", "").Replace(nik)
+	if !nikRe.MatchString(nik) {
+		return &domain.ValidationError{Fields: map[string]string{"nik": "16 digits"}}
+	}
+	enc, err := s.sealWith(nikAAD(who.FacilityID, userID), nik)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SavePractitionerNIK(ctx, who.FacilityID, userID, enc); err != nil {
+		return err
+	}
+	return s.record(ctx, who.FacilityID, who.UserID, "satusehat.practitioner.save", map[string]any{"doctor_id": userID})
+}
+
+// practitionerIHS returns the SATUSEHAT id of the visit's doctor, looking it up by NIK the first time.
+func (s *Service) practitionerIHS(ctx context.Context, cr domain.Credentials, facilityID, userID string) (string, error) {
+	enc, ihs, err := s.store.PractitionerNIK(ctx, facilityID, userID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", &domain.GatewayError{Code: domain.CodePractitionerMissing}
+	}
+	if err != nil {
+		return "", err
+	}
+	if ihs != "" {
+		return ihs, nil
+	}
+	nik, err := s.openWith(nikAAD(facilityID, userID), enc)
+	if err != nil {
+		return "", err
+	}
+	if ihs, err = s.gw.FindPractitioner(ctx, cr, nik); err != nil {
+		return "", err
+	}
+	return ihs, s.store.SavePractitionerIHS(ctx, facilityID, userID, ihs)
+}
+
+// location returns the facility's Location at SATUSEHAT, registering it the first time.
+func (s *Service) location(ctx context.Context, cr domain.Credentials, facilityID string) (domain.Location, error) {
+	l, err := s.store.Location(ctx, facilityID)
+	if err != nil || l.ID != "" {
+		return l, err
+	}
+	if l.ID, err = s.gw.CreateLocation(ctx, cr, facilityID, l.Name); err != nil {
+		return l, err
+	}
+	return l, s.store.SaveLocationID(ctx, facilityID, l.ID)
+}
+
 // ---- worker ----
 
 // Result counts what one sync did.
@@ -375,12 +458,20 @@ func (s *Service) attempt(ctx context.Context, cr domain.Credentials, j domain.J
 			return domain.CodeUnavailable, true
 		}
 	}
+	doctor, err := s.practitionerIHS(ctx, cr, j.FacilityID, v.DoctorID)
+	if err != nil {
+		return gatewayCode(j, err)
+	}
+	loc, err := s.location(ctx, cr, j.FacilityID)
+	if err != nil {
+		return gatewayCode(j, err)
+	}
 	// Fail closed: the disclosure is on record before the data leaves.
 	if err := s.record(ctx, j.FacilityID, "", "satusehat.send", map[string]any{"appointment_id": j.AppointmentID, "patient_id": v.PatientID, "diagnoses": len(v.Diagnoses)}); err != nil {
 		slog.Error("satusehat: audit failed", "job_id", j.ID, "error", err)
 		return domain.CodeUnavailable, true
 	}
-	enc, err := s.gw.Submit(ctx, cr, Bundle(cr.OrganizationID, ihs, v))
+	enc, err := s.gw.Submit(ctx, cr, Bundle(Refs{OrgID: cr.OrganizationID, PatientIHS: ihs, PractitionerIHS: doctor, LocationID: loc.ID, LocationName: loc.Name}, v))
 	if err != nil {
 		return gatewayCode(j, err)
 	}

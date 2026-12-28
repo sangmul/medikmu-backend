@@ -11036,7 +11036,7 @@ paths:
       operationId: getSatusehatConnection
       summary: The facility's SATUSEHAT connection and send queue
       description: |
-        Admin only. Without a saved connection `connected` is false. The client secret is never returned (`has_secret` only). `queue` counts the finished visits waiting, sent and failed; `failures` lists the latest 20 failed visits with a short `code` (`auth_failed`, `patient_not_found`, `rejected`, `unavailable`), never the remote message. `Cache-Control: no-store`.
+        Admin only. Without a saved connection `connected` is false. The client secret is never returned (`has_secret` only). `queue` counts the finished visits waiting, sent and failed; `failures` lists the latest 20 failed visits with a short `code` (`auth_failed`, `patient_not_found`, `practitioner_missing`, `practitioner_not_found`, `rejected`, `unavailable`), never the remote message. `Cache-Control: no-store`.
       security:
         - bearerAuth: []
       responses:
@@ -11128,7 +11128,7 @@ paths:
       operationId: syncSatusehatQueue
       summary: Queue and send the facility's finished visits now
       description: |
-        Admin only. A background worker does this every minute for every enabled connection; this runs it for the caller's facility right away (at most 20 visits per call). For each visit the patient's IHS number is looked up once by NIK (patients without a valid NIK are never queued) and a FHIR transaction (one Encounter and a Condition per coded diagnosis, free text never included) is posted. Every send is audited as `satusehat.send` (appointment and patient ids, diagnosis count) before the data leaves. 409 `satusehat_not_connected` before the first save.
+        Admin only. A background worker does this every minute for every enabled connection; this runs it for the caller's facility right away (at most 20 visits per call). For each visit the patient's IHS number is looked up once by NIK (patients without a valid NIK are never queued) and the doctor's IHS number is looked up by the doctor's NIK (once) and the facility's Location is registered at SATUSEHAT (once), then a FHIR transaction (one Encounter with the patient, the doctor as attender, the Location and a pointer to each diagnosis, plus a Condition per coded diagnosis; free text never included) is posted. Every send is audited as `satusehat.send` (appointment and patient ids, diagnosis count) before the data leaves. 409 `satusehat_not_connected` before the first save.
       security:
         - bearerAuth: []
       responses:
@@ -11147,6 +11147,64 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/practitioners:
+    get:
+      tags: [reporting]
+      operationId: listSatusehatPractitioners
+      summary: The facility's doctors and whether their NIK is saved for SATUSEHAT
+      description: |
+        Admin only. SATUSEHAT must be told which doctor saw the patient, as a Practitioner it knows by the doctor's NIK. The NIK is never returned: `has_nik` only, and `ihs_number` once SATUSEHAT has identified the doctor. `Cache-Control: no-store`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [user_id, name, has_nik, ihs_number]
+                      properties:
+                        user_id: { type: string, format: uuid }
+                        name: { type: string }
+                        has_nik: { type: boolean }
+                        ihs_number: { type: string, description: Empty until the first visit of this doctor is sent }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/practitioners/{userId}:
+    put:
+      tags: [reporting]
+      operationId: saveSatusehatPractitionerNik
+      summary: Save a doctor's NIK for SATUSEHAT
+      description: |
+        Admin only, for a doctor of the active facility (404 `doctor_not_found` for anyone else). 16 digits; spaces and dashes are ignored. Stored sealed (AES-GCM, key `SATUSEHAT_ENC_KEY`), never returned, and changing it forgets the doctor's cached IHS number. Audited as `satusehat.practitioner.save` (the doctor's id only). Visits of a doctor without a NIK fail with `practitioner_missing` until it is saved and the failures are retried. 503 `encryption_not_configured` when the server has no key.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nik]
+              properties:
+                nik: { type: string, writeOnly: true }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /compliance/reports/visits:
     get:
@@ -15607,7 +15665,7 @@ components:
             properties:
               id: { type: string, format: uuid }
               appointment_id: { type: string, format: uuid }
-              code: { type: string, enum: [auth_failed, patient_not_found, rejected, unavailable] }
+              code: { type: string, enum: [auth_failed, patient_not_found, practitioner_missing, practitioner_not_found, rejected, unavailable] }
               attempts: { type: integer }
               at: { type: string, format: date-time }
     HomeMed:

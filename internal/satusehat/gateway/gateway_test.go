@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,5 +160,52 @@ func TestUnreachable(t *testing.T) {
 	c := gateway.New(gateway.Config{AuthURL: "http://127.0.0.1:1/oauth2", FHIRURL: "http://127.0.0.1:1/fhir"}, gateway.WithClock(time.Now))
 	if cde, retry := code(t, c.Token(context.Background(), good)); cde != domain.CodeUnavailable || !retry {
 		t.Fatalf("%s %v", cde, retry)
+	}
+}
+
+func TestFindPrefersTheActiveRecord(t *testing.T) {
+	f := &fake{}
+	f.fhir = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/fhir-r4/v1/Practitioner" || r.URL.Query().Get("identifier") != gateway.NIKSystem+"|7209061211900001" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"resourceType": "Bundle", "total": 0})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"entry": []any{
+			map[string]any{"resource": map[string]any{"id": "old", "active": false}},
+			map[string]any{"resource": map[string]any{"id": "10006926841", "active": true}},
+		}})
+	}
+	c := f.server(t)
+	ctx := context.Background()
+	if id, err := c.FindPractitioner(ctx, good, "7209061211900001"); err != nil || id != "10006926841" {
+		t.Fatalf("%q %v", id, err)
+	}
+	if cde, retry := code(t, func() error { _, err := c.FindPractitioner(ctx, good, "7209061211900002"); return err }()); cde != domain.CodePractitionerNotFound || retry {
+		t.Fatalf("%s %v", cde, retry)
+	}
+}
+
+func TestCreateLocation(t *testing.T) {
+	f := &fake{}
+	var got map[string]any
+	f.fhir = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/fhir-r4/v1/Location" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"resourceType": "Location", "id": "loc-77"})
+	}
+	c := f.server(t)
+	id, err := c.CreateLocation(context.Background(), good, "fac-key", "Praktik Uji")
+	if err != nil || id != "loc-77" {
+		t.Fatalf("%q %v", id, err)
+	}
+	raw, _ := json.Marshal(got)
+	for _, want := range []string{`"managingOrganization":{"reference":"Organization/org"}`, `/location/org`, `"value":"fac-key"`, `"name":"Praktik Uji"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("location lacks %s: %s", want, raw)
+		}
 	}
 }

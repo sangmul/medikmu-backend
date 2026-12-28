@@ -46,6 +46,7 @@ func (s *Postgres) SaveConnection(ctx context.Context, c domain.Connection, secr
 		ON CONFLICT (facility_id) DO UPDATE SET organization_id = EXCLUDED.organization_id, client_id = EXCLUDED.client_id,
 			client_secret_enc = EXCLUDED.client_secret_enc, enabled = EXCLUDED.enabled, enabled_since = EXCLUDED.enabled_since,
 			updated_by = EXCLUDED.updated_by, updated_at = now(),
+			location_id = CASE WHEN satusehat_connections.organization_id = EXCLUDED.organization_id THEN satusehat_connections.location_id END,
 			last_check_at = CASE WHEN satusehat_connections.client_id = EXCLUDED.client_id AND satusehat_connections.organization_id = EXCLUDED.organization_id
 				AND satusehat_connections.client_secret_enc = EXCLUDED.client_secret_enc THEN satusehat_connections.last_check_at END,
 			last_check_ok = CASE WHEN satusehat_connections.client_id = EXCLUDED.client_id AND satusehat_connections.organization_id = EXCLUDED.organization_id
@@ -104,9 +105,9 @@ func (s *Postgres) Claim(ctx context.Context, facilityID string, limit int, leas
 // Visit implements domain.Store.
 func (s *Postgres) Visit(ctx context.Context, facilityID, appointmentID string) (domain.Visit, error) {
 	v := domain.Visit{AppointmentID: appointmentID}
-	err := s.pool.QueryRow(ctx, `SELECT a.patient_id::text, p.nik, a.starts_at, a.completed_at
+	err := s.pool.QueryRow(ctx, `SELECT a.patient_id::text, COALESCE(a.doctor_user_id::text, ''), p.nik, a.starts_at, a.completed_at
 		FROM appointments a JOIN patients p ON p.id = a.patient_id AND p.facility_id = a.facility_id
-		WHERE a.facility_id = $1 AND a.id = $2 AND a.status = 'done' AND `+nikOK, facilityID, appointmentID).Scan(&v.PatientID, &v.NIK, &v.Start, &v.End)
+		WHERE a.facility_id = $1 AND a.id = $2 AND a.status = 'done' AND `+nikOK, facilityID, appointmentID).Scan(&v.PatientID, &v.DoctorID, &v.NIK, &v.Start, &v.End)
 	if err != nil {
 		return domain.Visit{}, fmt.Errorf("satusehat visit: %w", err)
 	}
@@ -251,4 +252,79 @@ func (s *Postgres) FacilitiesWithWork(ctx context.Context) ([]string, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// Practitioners implements domain.Store: the doctors of the facility.
+func (s *Postgres) Practitioners(ctx context.Context, facilityID string) ([]domain.Practitioner, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.id::text, u.full_name, p.nik_enc IS NOT NULL, COALESCE(p.ihs_number, '')
+		FROM memberships m JOIN users u ON u.id = m.user_id
+		LEFT JOIN satusehat_practitioners p ON p.facility_id = m.facility_id AND p.user_id = m.user_id
+		WHERE m.facility_id = $1 AND m.role = 'doctor' ORDER BY u.full_name, u.id`, facilityID)
+	if err != nil {
+		return nil, fmt.Errorf("satusehat practitioners: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.Practitioner
+	for rows.Next() {
+		var p domain.Practitioner
+		if err := rows.Scan(&p.UserID, &p.Name, &p.HasNIK, &p.IHS); err != nil {
+			return nil, fmt.Errorf("satusehat practitioners: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SavePractitionerNIK implements domain.Store.
+func (s *Postgres) SavePractitionerNIK(ctx context.Context, facilityID, userID string, nikEnc []byte) error {
+	tag, err := s.pool.Exec(ctx, `INSERT INTO satusehat_practitioners (facility_id, user_id, nik_enc)
+		SELECT $1::uuid, $2::uuid, $3 WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.facility_id = $1::uuid AND m.user_id = $2::uuid AND m.role = 'doctor')
+		ON CONFLICT (facility_id, user_id) DO UPDATE SET nik_enc = EXCLUDED.nik_enc, ihs_number = NULL, updated_at = now()`, facilityID, userID, nikEnc)
+	if err != nil {
+		return fmt.Errorf("satusehat save practitioner: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// PractitionerNIK implements domain.Store.
+func (s *Postgres) PractitionerNIK(ctx context.Context, facilityID, userID string) ([]byte, string, error) {
+	var enc []byte
+	var ihs string
+	err := s.pool.QueryRow(ctx, `SELECT nik_enc, COALESCE(ihs_number, '') FROM satusehat_practitioners WHERE facility_id = $1 AND user_id = $2`, facilityID, userID).Scan(&enc, &ihs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("satusehat practitioner nik: %w", err)
+	}
+	return enc, ihs, nil
+}
+
+// SavePractitionerIHS implements domain.Store.
+func (s *Postgres) SavePractitionerIHS(ctx context.Context, facilityID, userID, ihs string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE satusehat_practitioners SET ihs_number = $3 WHERE facility_id = $1 AND user_id = $2`, facilityID, userID, ihs); err != nil {
+		return fmt.Errorf("satusehat save practitioner ihs: %w", err)
+	}
+	return nil
+}
+
+// Location implements domain.Store.
+func (s *Postgres) Location(ctx context.Context, facilityID string) (domain.Location, error) {
+	var l domain.Location
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(c.location_id, ''), f.name FROM facilities f LEFT JOIN satusehat_connections c ON c.facility_id = f.id WHERE f.id = $1`, facilityID).Scan(&l.ID, &l.Name)
+	if err != nil {
+		return domain.Location{}, fmt.Errorf("satusehat location: %w", err)
+	}
+	return l, nil
+}
+
+// SaveLocationID implements domain.Store.
+func (s *Postgres) SaveLocationID(ctx context.Context, facilityID, id string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE satusehat_connections SET location_id = $2 WHERE facility_id = $1`, facilityID, id); err != nil {
+		return fmt.Errorf("satusehat save location: %w", err)
+	}
+	return nil
 }
