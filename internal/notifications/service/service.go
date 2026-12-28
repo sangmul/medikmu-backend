@@ -80,6 +80,9 @@ func WithHomeSource(h HomeSource) Option {
 	return func(s *Service) { s.sources = append(s.sources, h) }
 }
 
+// AddHomeSource registers a contributor once the module it reads from exists. Call it while wiring, before serving.
+func (s *Service) AddHomeSource(h HomeSource) { s.sources = append(s.sources, h) }
+
 // WithClock replaces the clock (tests).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
 

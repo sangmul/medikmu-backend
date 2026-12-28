@@ -232,6 +232,7 @@ func run() error {
 	stack.bookingEvents.hub = hub
 	stack.rxNotices.svc = notifSvc // a prescription the pharmacy returned tells its doctor
 	scheduleSvc, appointmentsSvc := sched.schedule, sched.appointments
+	notifSvc.AddHomeSource(homeSource{bookings: appointmentsSvc, prescriptions: stack.view}) // the patient app's home: next visit, prescriptions to collect
 	idemStore := idempotency.NewPostgres(pool)
 	go purgeIdempotency(ctx, idemStore)
 	go expireAppointmentRequests(ctx, appointmentsSvc)
