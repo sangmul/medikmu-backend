@@ -22,9 +22,14 @@ type Refs struct{ OrgID, PatientIHS, PractitionerIHS, LocationID, LocationName s
 // Bundle is the FHIR transaction of a finished visit: its Encounter (the patient, the doctor as attender, the facility's Location and a
 // pointer to each diagnosis) and one Condition per coded diagnosis, all or nothing. Free text never goes in.
 func Bundle(r Refs, v domain.Visit) map[string]any {
+	// SATUSEHAT rejects a period that ends before it starts (a patient seen ahead of the booked slot), so the end never precedes the start.
 	period := map[string]any{"start": v.Start.UTC().Format(time.RFC3339)}
 	if v.End != nil {
-		period["end"] = v.End.UTC().Format(time.RFC3339)
+		end := *v.End
+		if end.Before(v.Start) {
+			end = v.Start
+		}
+		period["end"] = end.UTC().Format(time.RFC3339)
 	}
 	subject := map[string]any{"reference": "Patient/" + r.PatientIHS}
 	encURL := "urn:uuid:" + newUUID()
