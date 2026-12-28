@@ -1,0 +1,117 @@
+// Package domain holds the SATUSEHAT connector's types and ports: a per-facility connection, the outbox of finished visits to send
+// and the gateway to the national platform. Nothing here knows HTTP or SQL.
+package domain
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Errors.
+var (
+	ErrForbidden       = errors.New("forbidden")
+	ErrNotConnected    = errors.New("not connected")
+	ErrNoEncryptionKey = errors.New("encryption key not configured")
+)
+
+// ValidationError lists invalid fields (field name -> reason).
+type ValidationError struct{ Fields map[string]string }
+
+func (e *ValidationError) Error() string { return "validation failed" }
+
+// Outbox statuses.
+const (
+	StatusPending = "pending"
+	StatusSent    = "sent"
+	StatusFailed  = "failed"
+)
+
+// Error codes kept on an outbox row. They are the only thing stored about a failure: the remote message can echo patient data.
+const (
+	CodeAuthFailed      = "auth_failed"
+	CodePatientNotFound = "patient_not_found"
+	CodeRejected        = "rejected"
+	CodeUnavailable     = "unavailable"
+)
+
+// MaxAttempts is how many times a visit is tried before it is marked failed (unavailable errors only; others fail at once).
+const MaxAttempts = 6
+
+// Connection is a facility's SATUSEHAT account. The secret is never part of it.
+type Connection struct {
+	FacilityID, OrganizationID, ClientID string
+	Enabled                              bool
+	EnabledSince, LastCheckAt            *time.Time
+	LastCheckOK                          *bool
+	UpdatedAt                            time.Time
+}
+
+// Credentials are what the gateway needs to act for a facility.
+type Credentials struct{ OrganizationID, ClientID, ClientSecret string }
+
+// Queue counts the outbox of a facility.
+type Queue struct{ Pending, Sent, Failed int }
+
+// Failure is a visit that could not be sent: ids and a code only.
+type Failure struct {
+	ID, AppointmentID, Code string
+	Attempts                int
+	At                      time.Time
+}
+
+// Job is one visit to send.
+type Job struct {
+	ID, FacilityID, AppointmentID string
+	Attempts                      int
+}
+
+// Visit is what a job is built from.
+type Visit struct {
+	AppointmentID, PatientID, NIK string
+	Start                         time.Time
+	End                           *time.Time
+	Diagnoses                     []Diagnosis
+}
+
+// Diagnosis is an ICD-10 coded diagnosis of a visit.
+type Diagnosis struct{ ID, Code string }
+
+// Store is the persistence port.
+type Store interface {
+	Connection(ctx context.Context, facilityID string) (Connection, []byte, error)
+	SaveConnection(ctx context.Context, c Connection, secretEnc []byte, actorID string) error
+	RecordCheck(ctx context.Context, facilityID string, ok bool, at time.Time) error
+	// Enqueue adds the finished visits of facilities with an enabled connection that are not in the outbox yet.
+	Enqueue(ctx context.Context, facilityID string, limit int) (int, error)
+	// Claim leases up to limit due jobs (of one facility when set) for the given time; a job nobody finishes becomes due again.
+	Claim(ctx context.Context, facilityID string, limit int, lease time.Duration) ([]Job, error)
+	Visit(ctx context.Context, facilityID, appointmentID string) (Visit, error)
+	IHS(ctx context.Context, facilityID, patientID string) (string, error)
+	SaveIHS(ctx context.Context, facilityID, patientID, ihs string) error
+	MarkSent(ctx context.Context, jobID, encounterIHS string) error
+	MarkRetry(ctx context.Context, jobID, code string, after time.Duration) error
+	MarkFailed(ctx context.Context, jobID, code string) error
+	QueueCounts(ctx context.Context, facilityID string) (Queue, error)
+	Failures(ctx context.Context, facilityID string, limit int) ([]Failure, error)
+	RetryFailed(ctx context.Context, facilityID string) (int, error)
+	FacilitiesWithWork(ctx context.Context) ([]string, error)
+}
+
+// Gateway is the port to the national platform. Errors it returns are *GatewayError.
+type Gateway interface {
+	// Token proves the credentials work.
+	Token(ctx context.Context, c Credentials) error
+	// FindPatient returns the IHS number of the person with the NIK, or a GatewayError with CodePatientNotFound.
+	FindPatient(ctx context.Context, c Credentials, nik string) (string, error)
+	// Submit posts a FHIR transaction bundle and returns the id of the Encounter it created.
+	Submit(ctx context.Context, c Credentials, bundle map[string]any) (string, error)
+}
+
+// GatewayError is a failure talking to SATUSEHAT. Retryable errors are worth trying again later.
+type GatewayError struct {
+	Code      string
+	Retryable bool
+}
+
+func (e *GatewayError) Error() string { return "satusehat: " + e.Code }
