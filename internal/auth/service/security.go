@@ -270,7 +270,7 @@ func (s *Service) SetSigningPin(ctx context.Context, who authctx.Principal, newP
 		return errNoSecurityStore
 	}
 	if !isSigner(who) {
-		return domain.ErrForbidden
+		return domain.ErrSigningRoleRequired
 	}
 	if ve := checkPinFormat(newPin); ve != nil {
 		return ve
@@ -321,7 +321,7 @@ func (s *Service) VerifySigningPin(ctx context.Context, userID, pin string) erro
 // VerifySigningPinFor checks the PIN of a signer and returns a single-use signing token (120 seconds).
 func (s *Service) VerifySigningPinFor(ctx context.Context, who authctx.Principal, pin string) (token string, expiresIn int, err error) {
 	if !isSigner(who) {
-		return "", 0, domain.ErrForbidden
+		return "", 0, domain.ErrSigningRoleRequired
 	}
 	if err := s.VerifySigningPin(ctx, who.UserID, pin); err != nil {
 		return "", 0, err

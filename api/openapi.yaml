@@ -2243,7 +2243,7 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
         "403":
-          description: "`forbidden` (role) or `invalid_credentials` (wrong password)"
+          description: "`signing_role_required` (the session role cannot hold a PIN, e.g. a solo owner acting as admin: switch to `doctor`) or `invalid_credentials` (wrong password)"
           content:
             application/json:
               schema:
@@ -2285,7 +2285,7 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
         "403":
-          description: "`invalid_pin` or `forbidden` (role)"
+          description: "`invalid_pin` or `signing_role_required` (the session role cannot hold a PIN: a solo owner acting as admin must switch to `doctor`)"
           content:
             application/json:
               schema:

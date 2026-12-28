@@ -141,6 +141,9 @@ func TestSigningPin_RoleAndPassword(t *testing.T) {
 	if err := r.svc.SetSigningPin(ctx, admin, "482915", "correct-horse"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("admin: %v", err)
 	}
+	if err := r.svc.SetSigningPin(ctx, admin, "482915", "correct-horse"); !errors.Is(err, domain.ErrSigningRoleRequired) {
+		t.Fatalf("admin code: %v", err)
+	}
 	if _, _, err := r.svc.VerifySigningPinFor(ctx, admin, "482915"); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("admin verify: %v", err)
 	}

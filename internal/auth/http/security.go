@@ -385,6 +385,8 @@ func writeSecurityError(w http.ResponseWriter, err error) bool {
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		httpx.ErrorDetails(w, http.StatusLocked, "signing_locked", "Penandatanganan dikunci sementara karena terlalu banyak PIN salah.",
 			map[string]string{"retry_after_seconds": strconv.Itoa(secs)})
+	case errors.Is(err, domain.ErrSigningRoleRequired):
+		httpx.Error(w, http.StatusForbidden, "signing_role_required", "PIN penandatanganan hanya untuk dokter, perawat, atau apoteker. Beralih ke peran dokter terlebih dahulu.")
 	case errors.Is(err, domain.ErrSessionNotFound):
 		httpx.Error(w, http.StatusNotFound, "session_not_found", "Sesi tidak ditemukan.")
 	case errors.Is(err, domain.ErrInvalidPin):
