@@ -33,7 +33,8 @@ WITH feed AS (
     SELECT e.id, e.created_at, e.user_id, m.role, 'auth.' || e.kind, 'user', e.user_id::text, NULL::uuid,
            '{}'::jsonb, e.ip
       FROM auth_events e
-      JOIN memberships m ON m.user_id = e.user_id AND m.facility_id = $1 AND e.created_at >= m.created_at
+      JOIN LATERAL (SELECT mx.role, mx.created_at FROM memberships mx WHERE mx.user_id = e.user_id AND mx.facility_id = $1
+                     ORDER BY (mx.role = 'admin') LIMIT 1) m ON e.created_at >= m.created_at
      WHERE e.kind IN ('sign_in', 'sign_in_failed')
 )
 SELECT f.id, f.at, f.actor_id,
@@ -41,7 +42,7 @@ SELECT f.id, f.at, f.actor_id,
        f.role, f.action, f.resource_type, f.resource_id, f.patient_id, f.metadata, f.ip
   FROM feed f
   LEFT JOIN users u ON u.id = f.actor_id
-  LEFT JOIN memberships mm ON mm.user_id = f.actor_id AND mm.facility_id = $1`
+  LEFT JOIN (SELECT DISTINCT user_id FROM memberships WHERE facility_id = $1) mm ON mm.user_id = f.actor_id`
 
 // where builds the filter clause. Arguments start at $3 ($1 facility, $2 the former-member label).
 func where(f domain.Filter, after *domain.Cursor) (string, []any) {

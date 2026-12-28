@@ -108,7 +108,7 @@ func (p *Postgres) Memberships(ctx context.Context, userID string) ([]domain.Mem
 	rows, err := p.pool.Query(ctx,
 		`SELECT m.facility_id, m.role, f.name, f.kind, COALESCE(f.clinic_class, ''), f.verification_status, m.created_at
 		   FROM memberships m JOIN facilities f ON f.id = m.facility_id
-		  WHERE m.user_id = $1 ORDER BY m.created_at`, userID)
+		  WHERE m.user_id = $1 ORDER BY m.created_at, (m.role <> 'admin'), m.role`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("query memberships: %w", err)
 	}
@@ -130,10 +130,14 @@ func (p *Postgres) InsertRefreshToken(ctx context.Context, t domain.RefreshToken
 	if t.FacilityID != "" {
 		facility = &t.FacilityID
 	}
+	var role *string
+	if t.FacilityID != "" && t.Role != "" {
+		role = &t.Role
+	}
 	_, err := p.pool.Exec(ctx, `
-		INSERT INTO refresh_tokens (user_id, family_id, token_hash, facility_id, expires_at)
-		VALUES ($1, $2, $3, $4, $5)`,
-		t.UserID, t.FamilyID, t.TokenHash, facility, t.ExpiresAt)
+		INSERT INTO refresh_tokens (user_id, family_id, token_hash, facility_id, role, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		t.UserID, t.FamilyID, t.TokenHash, facility, role, t.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("insert refresh token: %w", err)
 	}
@@ -143,9 +147,9 @@ func (p *Postgres) InsertRefreshToken(ctx context.Context, t domain.RefreshToken
 func (p *Postgres) RefreshTokenByHash(ctx context.Context, hash string) (domain.RefreshToken, error) {
 	var t domain.RefreshToken
 	err := p.pool.QueryRow(ctx, `
-		SELECT id, user_id, family_id, token_hash, COALESCE(facility_id::text, ''), expires_at, used_at, revoked_at
+		SELECT id, user_id, family_id, token_hash, COALESCE(facility_id::text, ''), COALESCE(role, ''), expires_at, used_at, revoked_at
 		FROM refresh_tokens WHERE token_hash = $1`, hash,
-	).Scan(&t.ID, &t.UserID, &t.FamilyID, &t.TokenHash, &t.FacilityID, &t.ExpiresAt, &t.UsedAt, &t.RevokedAt)
+	).Scan(&t.ID, &t.UserID, &t.FamilyID, &t.TokenHash, &t.FacilityID, &t.Role, &t.ExpiresAt, &t.UsedAt, &t.RevokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.RefreshToken{}, domain.ErrNotFound
 	}

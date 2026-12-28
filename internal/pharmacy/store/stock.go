@@ -24,7 +24,8 @@ type querier interface {
 // MemberRole is the user's role in the facility, "" when not a member.
 func (s *Postgres) MemberRole(ctx context.Context, facilityID, userID string) (string, error) {
 	var role string
-	err := s.pool.QueryRow(ctx, `SELECT role FROM memberships WHERE facility_id = $1::uuid AND user_id = $2::uuid`, facilityID, userID).Scan(&role)
+	err := s.pool.QueryRow(ctx, `SELECT role FROM memberships WHERE facility_id = $1::uuid AND user_id = $2::uuid
+		ORDER BY (role = 'admin') LIMIT 1`, facilityID, userID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

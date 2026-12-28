@@ -167,7 +167,8 @@ type Member struct {
 	UserID   string
 	FullName string
 	Email    string
-	Role     string
+	Role     string   // the primary role: admin when held
+	Roles    []string // every role held; two only for the owner of a solo practice (admin and doctor)
 	JoinedAt time.Time
 }
 

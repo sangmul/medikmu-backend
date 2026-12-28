@@ -195,11 +195,12 @@ type settingsBody struct {
 }
 
 type memberResponse struct {
-	UserID   string `json:"user_id"`
-	FullName string `json:"full_name"`
-	Email    string `json:"email"`
-	Role     string `json:"role"`
-	JoinedAt string `json:"joined_at"`
+	UserID   string   `json:"user_id"`
+	FullName string   `json:"full_name"`
+	Email    string   `json:"email"`
+	Role     string   `json:"role"`
+	Roles    []string `json:"roles"`
+	JoinedAt string   `json:"joined_at"`
 }
 
 type inviteRequest struct {
@@ -404,7 +405,7 @@ func (h *Handler) team(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]memberResponse, 0, len(members))
 	for _, m := range members {
-		out = append(out, memberResponse{UserID: m.UserID, FullName: m.FullName, Email: m.Email, Role: m.Role, JoinedAt: rfc3339(m.JoinedAt)})
+		out = append(out, memberResponse{UserID: m.UserID, FullName: m.FullName, Email: m.Email, Role: m.Role, Roles: rolesOf(m), JoinedAt: rfc3339(m.JoinedAt)})
 	}
 	write(w, http.StatusOK, map[string]any{"data": out})
 }
@@ -552,4 +553,12 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		slog.Error("facilities request failed", "error", err, "path", r.URL.Path)
 		httpx.Error(w, http.StatusInternalServerError, "internal_error", "Terjadi kesalahan pada server.")
 	}
+}
+
+// rolesOf is the member's roles, never null: a store without the list gives the one role.
+func rolesOf(m domain.Member) []string {
+	if len(m.Roles) > 0 {
+		return m.Roles
+	}
+	return []string{m.Role}
 }
