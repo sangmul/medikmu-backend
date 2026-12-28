@@ -136,10 +136,20 @@ func (c *Client) forget(cr domain.Credentials) {
 }
 
 // Token implements domain.Gateway.
+//
+// A token alone proves little: a client that is not linked to the FHIR API products (or belongs to another environment) still gets
+// one and is refused on every data call. So the test also reads the facility's own Organization, which needs the same access as
+// sending a visit does.
 func (c *Client) Token(ctx context.Context, cr domain.Credentials) error {
 	c.forget(cr)
-	_, err := c.bearer(ctx, cr)
-	return err
+	if _, err := c.bearer(ctx, cr); err != nil {
+		return err
+	}
+	status, _, err := c.call(ctx, cr, http.MethodGet, "/Organization/"+url.PathEscape(cr.OrganizationID), nil)
+	if err != nil {
+		return err
+	}
+	return classify(status)
 }
 
 func (c *Client) call(ctx context.Context, cr domain.Credentials, method, path string, body any) (int, []byte, error) {
