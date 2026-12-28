@@ -187,10 +187,10 @@ func (c *Client) call(ctx context.Context, cr domain.Credentials, method, path s
 	}
 }
 
-// FindPatient implements domain.Gateway.
-func (c *Client) FindPatient(ctx context.Context, cr domain.Credentials, nik string) (string, error) {
+// find looks a person up by NIK. When the platform has several records for the NIK it takes the first active one.
+func (c *Client) find(ctx context.Context, cr domain.Credentials, resource, nik, notFound string) (string, error) {
 	q := url.Values{"identifier": {NIKSystem + "|" + nik}}
-	status, body, err := c.call(ctx, cr, http.MethodGet, "/Patient?"+q.Encode(), nil)
+	status, body, err := c.call(ctx, cr, http.MethodGet, "/"+resource+"?"+q.Encode(), nil)
 	if err != nil {
 		return "", err
 	}
@@ -200,17 +200,55 @@ func (c *Client) FindPatient(ctx context.Context, cr domain.Credentials, nik str
 	var b struct {
 		Entry []struct {
 			Resource struct {
-				ID string `json:"id"`
+				ID     string `json:"id"`
+				Active *bool  `json:"active"`
 			} `json:"resource"`
 		} `json:"entry"`
 	}
 	if err := json.Unmarshal(body, &b); err != nil {
 		return "", fail(domain.CodeUnavailable, true)
 	}
-	if len(b.Entry) == 0 || b.Entry[0].Resource.ID == "" {
-		return "", fail(domain.CodePatientNotFound, false)
+	for _, e := range b.Entry {
+		if e.Resource.ID != "" && (e.Resource.Active == nil || *e.Resource.Active) {
+			return e.Resource.ID, nil
+		}
 	}
-	return b.Entry[0].Resource.ID, nil
+	return "", fail(notFound, false)
+}
+
+// FindPatient implements domain.Gateway.
+func (c *Client) FindPatient(ctx context.Context, cr domain.Credentials, nik string) (string, error) {
+	return c.find(ctx, cr, "Patient", nik, domain.CodePatientNotFound)
+}
+
+// FindPractitioner implements domain.Gateway.
+func (c *Client) FindPractitioner(ctx context.Context, cr domain.Credentials, nik string) (string, error) {
+	return c.find(ctx, cr, "Practitioner", nik, domain.CodePractitionerNotFound)
+}
+
+// CreateLocation implements domain.Gateway: one Location for the whole facility, a room of the organisation.
+func (c *Client) CreateLocation(ctx context.Context, cr domain.Credentials, key, name string) (string, error) {
+	loc := map[string]any{
+		"resourceType": "Location",
+		"identifier":   []any{map[string]any{"system": "http://sys-ids.kemkes.go.id/location/" + cr.OrganizationID, "value": key}},
+		"status":       "active", "name": name, "description": name, "mode": "instance",
+		"physicalType":         map[string]any{"coding": []any{map[string]any{"system": "http://terminology.hl7.org/CodeSystem/location-physical-type", "code": "ro", "display": "Room"}}},
+		"managingOrganization": map[string]any{"reference": "Organization/" + cr.OrganizationID},
+	}
+	status, body, err := c.call(ctx, cr, http.MethodPost, "/Location", loc)
+	if err != nil {
+		return "", err
+	}
+	if err := classify(status); err != nil {
+		return "", err
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.ID == "" {
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	return out.ID, nil
 }
 
 // Submit implements domain.Gateway.

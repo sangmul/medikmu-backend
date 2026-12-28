@@ -15,7 +15,10 @@ import (
 	"github.com/sangmul/medikmu-backend/internal/satusehat/service"
 )
 
-const fac = "fac-1"
+const (
+	fac      = "fac-1"
+	doctorID = "11111111-1111-4111-8111-111111111111"
+)
 
 var (
 	adminP  = authctx.Principal{UserID: "u-admin", FacilityID: fac, Role: "admin"}
@@ -34,6 +37,9 @@ type job struct {
 type fakeStore struct {
 	conn    *domain.Connection
 	sealed  []byte
+	docNIK  map[string][]byte
+	docIHS  map[string]string
+	locID   string
 	jobs    []*job
 	visits  map[string]domain.Visit
 	ihs     map[string]string
@@ -41,8 +47,33 @@ type fakeStore struct {
 }
 
 func newStore() *fakeStore {
-	return &fakeStore{visits: map[string]domain.Visit{}, ihs: map[string]string{}}
+	return &fakeStore{visits: map[string]domain.Visit{}, ihs: map[string]string{}, docNIK: map[string][]byte{}, docIHS: map[string]string{}}
 }
+
+func (f *fakeStore) Practitioners(context.Context, string) ([]domain.Practitioner, error) {
+	return []domain.Practitioner{{UserID: doctorID, Name: "dr. Uji", HasNIK: f.docNIK[doctorID] != nil, IHS: f.docIHS[doctorID]}}, nil
+}
+func (f *fakeStore) SavePractitionerNIK(_ context.Context, _, userID string, enc []byte) error {
+	if userID != doctorID {
+		return domain.ErrNotFound
+	}
+	f.docNIK[userID], f.docIHS[userID] = enc, ""
+	return nil
+}
+func (f *fakeStore) PractitionerNIK(_ context.Context, _, userID string) ([]byte, string, error) {
+	if f.docNIK[userID] == nil {
+		return nil, "", domain.ErrNotFound
+	}
+	return f.docNIK[userID], f.docIHS[userID], nil
+}
+func (f *fakeStore) SavePractitionerIHS(_ context.Context, _, userID, ihs string) error {
+	f.docIHS[userID] = ihs
+	return nil
+}
+func (f *fakeStore) Location(context.Context, string) (domain.Location, error) {
+	return domain.Location{ID: f.locID, Name: "Praktik Uji"}, nil
+}
+func (f *fakeStore) SaveLocationID(_ context.Context, _, id string) error { f.locID = id; return nil }
 
 func (f *fakeStore) Connection(context.Context, string) (domain.Connection, []byte, error) {
 	if f.conn == nil {
@@ -140,10 +171,11 @@ func (f *fakeStore) RetryFailed(context.Context, string) (int, error) {
 func (f *fakeStore) FacilitiesWithWork(context.Context) ([]string, error) { return []string{fac}, nil }
 
 type fakeGW struct {
-	tokenErr, findErr, submitErr error
-	finds, submits               int
-	creds                        domain.Credentials
-	bundle                       map[string]any
+	tokenErr, findErr, submitErr, docErr, locErr error
+	finds, submits, docFinds, locCreates         int
+	docNIK                                       string
+	creds                                        domain.Credentials
+	bundle                                       map[string]any
 }
 
 func (g *fakeGW) Token(_ context.Context, c domain.Credentials) error { g.creds = c; return g.tokenErr }
@@ -151,6 +183,15 @@ func (g *fakeGW) FindPatient(_ context.Context, c domain.Credentials, _ string) 
 	g.finds++
 	g.creds = c
 	return "P-IHS-1", g.findErr
+}
+func (g *fakeGW) FindPractitioner(_ context.Context, _ domain.Credentials, nik string) (string, error) {
+	g.docFinds++
+	g.docNIK = nik
+	return "PRAC-IHS-1", g.docErr
+}
+func (g *fakeGW) CreateLocation(context.Context, domain.Credentials, string, string) (string, error) {
+	g.locCreates++
+	return "LOC-1", g.locErr
 }
 func (g *fakeGW) Submit(_ context.Context, _ domain.Credentials, b map[string]any) (string, error) {
 	g.submits++
@@ -228,7 +269,7 @@ func TestTestRecordsOutcome(t *testing.T) {
 
 func visit() domain.Visit {
 	end := t0.Add(-time.Hour)
-	return domain.Visit{AppointmentID: "apt-1", PatientID: "pat-1", NIK: "3174010101200001", Start: end.Add(-20 * time.Minute), End: &end,
+	return domain.Visit{AppointmentID: "apt-1", PatientID: "pat-1", DoctorID: doctorID, NIK: "3174010101200001", Start: end.Add(-20 * time.Minute), End: &end,
 		Diagnoses: []domain.Diagnosis{{ID: "d1", Code: "J00"}, {ID: "d2", Code: "R50.9"}}}
 }
 
@@ -236,6 +277,9 @@ func TestSyncSendsVisit(t *testing.T) {
 	ctx := context.Background()
 	s, st, gw, rec := setup(t)
 	save(t, s, true)
+	if err := s.SavePractitionerNIK(ctx, adminP, doctorID, "7209-0612 1190 0001"); err != nil {
+		t.Fatal(err)
+	}
 	st.visits["apt-1"] = visit()
 	st.pending = []string{"apt-1"}
 
@@ -248,15 +292,28 @@ func TestSyncSendsVisit(t *testing.T) {
 	}
 	raw, _ := json.Marshal(gw.bundle)
 	body := string(raw)
-	for _, want := range []string{`"type":"transaction"`, `Patient/P-IHS-1`, `Organization/org-100`, `"code":"J00"`, `"code":"R50.9"`, `"resourceType":"Encounter"`} {
+	for _, want := range []string{`"type":"transaction"`, `Patient/P-IHS-1`, `Practitioner/PRAC-IHS-1`, `Location/LOC-1`, `"code":"ATND"`, `"rank":2`, `Organization/org-100`, `"code":"J00"`, `"code":"R50.9"`, `"resourceType":"Encounter"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("bundle lacks %s: %s", want, body)
 		}
 	}
-	if strings.Contains(body, "3174010101200001") {
-		t.Errorf("the NIK must not be in the bundle")
+	if strings.Contains(body, "3174010101200001") || strings.Contains(body, "7209061211900001") {
+		t.Errorf("a NIK must not be in the bundle")
+	}
+	if gw.docNIK != "7209061211900001" {
+		t.Errorf("the practitioner is looked up by the digits of the NIK, got %q", gw.docNIK)
 	}
 	entries := gw.bundle["entry"].([]any)
+	encRes := entries[0].(map[string]any)["resource"].(map[string]any)
+	dxs := encRes["diagnosis"].([]any)
+	if len(dxs) != 2 {
+		t.Fatalf("the encounter must point at both diagnoses: %v", dxs)
+	}
+	for i, d := range dxs {
+		if ref := d.(map[string]any)["condition"].(map[string]any)["reference"]; ref != entries[i+1].(map[string]any)["fullUrl"] {
+			t.Errorf("diagnosis %d points at %v, not at its condition", i, ref)
+		}
+	}
 	if len(entries) != 3 {
 		t.Fatalf("want an encounter and two conditions, got %d", len(entries))
 	}
@@ -282,8 +339,8 @@ func TestSyncSendsVisit(t *testing.T) {
 	if v, err := s.View(ctx, adminP); err != nil || len(v.Recent) != 1 || v.Recent[0].EncounterID != "enc-9" || v.Recent[0].AppointmentID != "apt-1" {
 		t.Fatalf("recent: %+v %v", v.Recent, err)
 	}
-	// Sent once only, and the patient is looked up once.
-	if res, _ := s.SyncNow(ctx, adminP); res.Sent != 0 || gw.submits != 1 || gw.finds != 1 {
+	// Sent once only, and the patient, the doctor and the location are looked up or created once.
+	if res, _ := s.SyncNow(ctx, adminP); res.Sent != 0 || gw.submits != 1 || gw.finds != 1 || gw.docFinds != 1 || gw.locCreates != 1 {
 		t.Fatalf("resend: %+v submits=%d finds=%d", res, gw.submits, gw.finds)
 	}
 }
@@ -302,6 +359,7 @@ func TestFailures(t *testing.T) {
 	ctx := context.Background()
 	s, st, gw, _ := setup(t)
 	save(t, s, true)
+	_ = s.SavePractitionerNIK(ctx, adminP, doctorID, "7209061211900001")
 	st.visits["apt-1"] = visit()
 	st.pending = []string{"apt-1"}
 
@@ -333,6 +391,9 @@ func TestFailures(t *testing.T) {
 func TestAuditFailureStopsTheSend(t *testing.T) {
 	s, st, gw, rec := setup(t)
 	save(t, s, true)
+	if err := s.SavePractitionerNIK(context.Background(), adminP, doctorID, "7209061211900001"); err != nil {
+		t.Fatal(err)
+	}
 	st.visits["apt-1"] = visit()
 	st.pending = []string{"apt-1"}
 	rec.Err = errors.New("audit down")
@@ -348,5 +409,70 @@ func TestNoKey(t *testing.T) {
 	_, err := s.Save(context.Background(), adminP, service.Input{OrganizationID: "org-100", ClientID: "client-1", ClientSecret: "abcdefgh"})
 	if !errors.Is(err, domain.ErrNoEncryptionKey) {
 		t.Fatalf("want ErrNoEncryptionKey, got %v", err)
+	}
+}
+
+func TestPractitioner(t *testing.T) {
+	ctx := context.Background()
+	s, st, _, rec := setup(t)
+	if err := s.SavePractitionerNIK(ctx, doctorP, doctorID, "7209061211900001"); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("a doctor must not set NIKs: %v", err)
+	}
+	var ve *domain.ValidationError
+	if err := s.SavePractitionerNIK(ctx, adminP, doctorID, "123"); !errors.As(err, &ve) {
+		t.Fatalf("a short NIK: %v", err)
+	}
+	if err := s.SavePractitionerNIK(ctx, adminP, "22222222-2222-4222-8222-222222222222", "7209061211900001"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("someone who is not a doctor of the facility: %v", err)
+	}
+	if err := s.SavePractitionerNIK(ctx, adminP, "not-an-id", "7209061211900001"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a bad id: %v", err)
+	}
+	if err := s.SavePractitionerNIK(ctx, adminP, doctorID, "7209061211900001"); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(st.docNIK[doctorID], []byte("7209061211900001")) {
+		t.Fatal("the NIK is stored in plain text")
+	}
+	ps, err := s.Practitioners(ctx, adminP)
+	if err != nil || len(ps) != 1 || !ps[0].HasNIK {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	for _, e := range rec.Entries {
+		if raw, _ := json.Marshal(e); strings.Contains(string(raw), "7209061211900001") {
+			t.Fatalf("the audit log carries the NIK: %s", raw)
+		}
+	}
+}
+
+func TestVisitWithoutDoctorNIKFailsWithACode(t *testing.T) {
+	ctx := context.Background()
+	s, st, gw, _ := setup(t)
+	save(t, s, true)
+	st.visits["apt-1"] = visit()
+	st.pending = []string{"apt-1"}
+	if res, _ := s.SyncNow(ctx, adminP); res.Failed != 1 || st.find("job-apt-1").code != domain.CodePractitionerMissing || gw.submits != 0 {
+		t.Fatalf("%+v %+v", res, st.find("job-apt-1"))
+	}
+	// Once the NIK is saved the admin can retry the visit.
+	if err := s.SavePractitionerNIK(ctx, adminP, doctorID, "7209061211900001"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Retry(ctx, adminP); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := s.SyncNow(ctx, adminP); res.Sent != 1 {
+		t.Fatalf("after the NIK: %+v", res)
+	}
+	// An unknown practitioner fails at once with its own code.
+	st2 := newStore()
+	s2 := service.New(st2, gw, &audit.Memory{}, service.WithKey(key), service.WithClock(func() time.Time { return t0 }))
+	save(t, s2, true)
+	st2.visits["apt-1"] = visit()
+	st2.pending = []string{"apt-1"}
+	_ = s2.SavePractitionerNIK(ctx, adminP, doctorID, "7209061211900002")
+	gw.docErr = &domain.GatewayError{Code: domain.CodePractitionerNotFound}
+	if res, _ := s2.SyncNow(ctx, adminP); res.Failed != 1 || st2.find("job-apt-1").code != domain.CodePractitionerNotFound {
+		t.Fatalf("%+v", st2.find("job-apt-1"))
 	}
 }

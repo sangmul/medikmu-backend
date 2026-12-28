@@ -16,31 +16,49 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// Bundle is the FHIR transaction of a finished visit: its Encounter and one Condition per coded diagnosis, all or nothing. The
-// Encounter points at the patient's IHS number and the facility's organisation; free text never goes in.
-func Bundle(orgID, ihs string, v domain.Visit) map[string]any {
+// Refs are the SATUSEHAT ids a visit's bundle points at.
+type Refs struct{ OrgID, PatientIHS, PractitionerIHS, LocationID, LocationName string }
+
+// Bundle is the FHIR transaction of a finished visit: its Encounter (the patient, the doctor as attender, the facility's Location and a
+// pointer to each diagnosis) and one Condition per coded diagnosis, all or nothing. Free text never goes in.
+func Bundle(r Refs, v domain.Visit) map[string]any {
 	period := map[string]any{"start": v.Start.UTC().Format(time.RFC3339)}
 	if v.End != nil {
 		period["end"] = v.End.UTC().Format(time.RFC3339)
 	}
-	subject := map[string]any{"reference": "Patient/" + ihs}
+	subject := map[string]any{"reference": "Patient/" + r.PatientIHS}
 	encURL := "urn:uuid:" + newUUID()
-	entries := []any{map[string]any{
-		"fullUrl": encURL,
-		"resource": map[string]any{
-			"resourceType": "Encounter", "status": "finished",
-			"identifier":      []any{map[string]any{"system": "http://sys-ids.kemkes.go.id/encounter/" + orgID, "value": v.AppointmentID}},
-			"class":           map[string]any{"system": "http://terminology.hl7.org/CodeSystem/v3-ActCode", "code": "AMB", "display": "ambulatory"},
-			"subject":         subject,
-			"period":          period,
-			"statusHistory":   []any{map[string]any{"status": "finished", "period": period}},
-			"serviceProvider": map[string]any{"reference": "Organization/" + orgID},
-		},
-		"request": map[string]any{"method": "POST", "url": "Encounter"},
-	}}
-	for _, dx := range v.Diagnoses {
+	condURLs := make([]string, len(v.Diagnoses))
+	diagnosis := make([]any, 0, len(v.Diagnoses))
+	for i := range v.Diagnoses {
+		condURLs[i] = "urn:uuid:" + newUUID()
+		diagnosis = append(diagnosis, map[string]any{
+			"condition": map[string]any{"reference": condURLs[i]},
+			"use":       map[string]any{"coding": []any{map[string]any{"system": "http://terminology.hl7.org/CodeSystem/diagnosis-role", "code": "DD", "display": "Discharge diagnosis"}}},
+			"rank":      i + 1,
+		})
+	}
+	enc := map[string]any{
+		"resourceType": "Encounter", "status": "finished",
+		"identifier": []any{map[string]any{"system": "http://sys-ids.kemkes.go.id/encounter/" + r.OrgID, "value": v.AppointmentID}},
+		"class":      map[string]any{"system": "http://terminology.hl7.org/CodeSystem/v3-ActCode", "code": "AMB", "display": "ambulatory"},
+		"subject":    subject,
+		"participant": []any{map[string]any{
+			"type":       []any{map[string]any{"coding": []any{map[string]any{"system": "http://terminology.hl7.org/CodeSystem/v3-ParticipationType", "code": "ATND", "display": "attender"}}}},
+			"individual": map[string]any{"reference": "Practitioner/" + r.PractitionerIHS},
+		}},
+		"period":          period,
+		"location":        []any{map[string]any{"location": map[string]any{"reference": "Location/" + r.LocationID, "display": r.LocationName}}},
+		"statusHistory":   []any{map[string]any{"status": "finished", "period": period}},
+		"serviceProvider": map[string]any{"reference": "Organization/" + r.OrgID},
+	}
+	if len(diagnosis) > 0 {
+		enc["diagnosis"] = diagnosis
+	}
+	entries := []any{map[string]any{"fullUrl": encURL, "resource": enc, "request": map[string]any{"method": "POST", "url": "Encounter"}}}
+	for i, dx := range v.Diagnoses {
 		entries = append(entries, map[string]any{
-			"fullUrl": "urn:uuid:" + newUUID(),
+			"fullUrl": condURLs[i],
 			"resource": map[string]any{
 				"resourceType":   "Condition",
 				"clinicalStatus": map[string]any{"coding": []any{map[string]any{"system": "http://terminology.hl7.org/CodeSystem/condition-clinical", "code": "active"}}},
