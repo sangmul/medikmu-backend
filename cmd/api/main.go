@@ -118,6 +118,10 @@ import (
 	rosterhttp "github.com/sangmul/medikmu-backend/internal/roster/http"
 	rosterservice "github.com/sangmul/medikmu-backend/internal/roster/service"
 	rosterstore "github.com/sangmul/medikmu-backend/internal/roster/store"
+	satusehatgateway "github.com/sangmul/medikmu-backend/internal/satusehat/gateway"
+	satusehathttp "github.com/sangmul/medikmu-backend/internal/satusehat/http"
+	satusehatservice "github.com/sangmul/medikmu-backend/internal/satusehat/service"
+	satusehatstore "github.com/sangmul/medikmu-backend/internal/satusehat/store"
 	schedulehttp "github.com/sangmul/medikmu-backend/internal/schedule/http"
 	scheduleservice "github.com/sangmul/medikmu-backend/internal/schedule/service"
 	settingsdomain "github.com/sangmul/medikmu-backend/internal/settings/domain"
@@ -334,6 +338,15 @@ func run() error {
 	// Compliance reports (#53): NIK readiness, the SATUSEHAT FHIR bundle, the monthly visit report and the standards evidence. Read-only.
 	reportingSvc := reportingservice.New(reportingstore.New(pool), auditor)
 	mounts = append(mounts, reportinghttp.New(reportingSvc, authSvc.VerifyAccessToken).Mount)
+	// SATUSEHAT connector: per-facility OAuth2 credentials (sealed) and an outbox that sends finished visits to the national platform.
+	satusehatKey, err := satusehatEncKey(cfg)
+	if err != nil {
+		return err
+	}
+	satusehatSvc := satusehatservice.New(satusehatstore.New(pool), satusehatgateway.New(satusehatgateway.Config{AuthURL: cfg.SatuSehatAuthURL, FHIRURL: cfg.SatuSehatFHIRURL}), auditor,
+		satusehatservice.WithKey(satusehatKey))
+	mounts = append(mounts, satusehathttp.New(satusehatSvc, authSvc.VerifyAccessToken).Mount)
+	go satusehatSvc.Run(ctx)
 	// Dashboard (#44): per-role numbers, read-only, cached for 30 seconds; revenue comes from billing.
 	dashboardSvc := dashboardservice.New(dashboardstore.New(pool), auditor, dashboardservice.WithRevenue(billingStore), dashboardservice.WithInpatient(dashboardInpatient{inpatientSvc}))
 	mounts = append(mounts, dashboardhttp.New(dashboardSvc, authSvc.VerifyAccessToken).Mount)
@@ -613,6 +626,18 @@ func totpEncKey(cfg config.Config) ([]byte, error) {
 	k, err := hex.DecodeString(cfg.TOTPEncKey)
 	if err != nil {
 		return nil, fmt.Errorf("TOTP_ENC_KEY: %w", err)
+	}
+	return k, nil
+}
+
+// satusehatEncKey returns the key that seals SATUSEHAT client secrets, nil when SATUSEHAT_ENC_KEY is not set.
+func satusehatEncKey(cfg config.Config) ([]byte, error) {
+	if cfg.SatuSehatEncKey == "" {
+		return nil, nil
+	}
+	k, err := hex.DecodeString(cfg.SatuSehatEncKey)
+	if err != nil {
+		return nil, fmt.Errorf("SATUSEHAT_ENC_KEY: %w", err)
 	}
 	return k, nil
 }

@@ -22,7 +22,7 @@ Mirror the `features/` of the web and mobile apps.
 | 2 Core care | `patients`, `doctors`, `appointments` (+ booking), `visits`, `records`, `prescriptions`, `labs` |
 | 3 Patient app | `family`, `kia` (growth, immunization, antenatal), `messages` (chat), `medicines` |
 | 4 Business | `billing`, `documents`, `dashboard` |
-| 5 Advanced | `pharmacy`, `inpatient`, `emergency`, `accounting`, `compliance` (SatuSehat) |
+| 5 Advanced | `pharmacy`, `inpatient`, `emergency`, `accounting`, `compliance`, `satusehat` (connector to the national platform) |
 
 Each module: `domain/` → `service/` → `store/` → `http/`. Modules talk through `service` interfaces, never through each other's tables.
 

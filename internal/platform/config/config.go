@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -71,6 +72,10 @@ type Config struct {
 	// TaxEncKey is the 64-hex-character key that encrypts doctors' tax IDs (NPWP/NIK). Optional: without it tax IDs cannot be
 	// stored or read (the endpoints answer 503 encryption_not_configured).
 	TaxEncKey string
+	// SatuSehatEncKey is the 64-hex-character key that seals facilities' SATUSEHAT client secrets. Optional: without it the
+	// connection endpoints answer 503 encryption_not_configured. SatuSehatAuthURL and SatuSehatFHIRURL point at the platform:
+	// the defaults are the development sandbox, production URLs are set when the organisation is approved.
+	SatuSehatEncKey, SatuSehatAuthURL, SatuSehatFHIRURL string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -152,6 +157,9 @@ func Load() (Config, error) {
 	cfg.FCMCredentials = get("FCM_CREDENTIALS_JSON", "")
 	cfg.TOTPEncKey = get("TOTP_ENC_KEY", "")
 	cfg.TaxEncKey = get("TAX_ENC_KEY", "")
+	cfg.SatuSehatEncKey = get("SATUSEHAT_ENC_KEY", "")
+	cfg.SatuSehatAuthURL = get("SATUSEHAT_AUTH_URL", "https://api-satusehat-dev.dto.kemkes.go.id/oauth2/v1")
+	cfg.SatuSehatFHIRURL = get("SATUSEHAT_FHIR_URL", "https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1")
 	switch cfg.MailDriver {
 	case "log":
 	case "smtp":
@@ -181,6 +189,16 @@ func Load() (Config, error) {
 	if cfg.TaxEncKey != "" {
 		if b, err := hex.DecodeString(cfg.TaxEncKey); err != nil || len(b) != 32 {
 			return Config{}, fmt.Errorf("TAX_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
+		}
+	}
+	if cfg.SatuSehatEncKey != "" {
+		if b, err := hex.DecodeString(cfg.SatuSehatEncKey); err != nil || len(b) != 32 {
+			return Config{}, fmt.Errorf("SATUSEHAT_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
+		}
+	}
+	for _, u := range []struct{ name, v string }{{"SATUSEHAT_AUTH_URL", cfg.SatuSehatAuthURL}, {"SATUSEHAT_FHIR_URL", cfg.SatuSehatFHIRURL}} {
+		if p, err := url.Parse(u.v); err != nil || p.Host == "" || (p.Scheme != "https" && (p.Scheme != "http" || cfg.Env == "production")) {
+			return Config{}, fmt.Errorf("%s must be an https URL", u.name)
 		}
 	}
 	if cfg.Env == "production" && cfg.TOTPEncKey == "" {

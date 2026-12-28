@@ -1,0 +1,248 @@
+// Package gateway is the HTTP client of the SATUSEHAT platform: OAuth2 client credentials, patient lookup by NIK and FHIR
+// transaction bundles. It keeps tokens in memory per client id and never logs a body, a NIK or a secret.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sangmul/medikmu-backend/internal/satusehat/domain"
+)
+
+// NIKSystem identifies a NIK in FHIR.
+const NIKSystem = "https://fhir.kemkes.go.id/id/nik"
+
+const maxBody = 4 << 20
+
+// Config holds the two base URLs. Sandbox values are the defaults of the API configuration; production is the same shape.
+type Config struct{ AuthURL, FHIRURL string }
+
+// Client implements domain.Gateway.
+type Client struct {
+	cfg  Config
+	http *http.Client
+	now  func() time.Time
+
+	mu     sync.Mutex
+	tokens map[string]token
+}
+
+type token struct {
+	value   string
+	expires time.Time
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithHTTPClient overrides the HTTP client (tests).
+func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
+
+// WithClock overrides the clock (tests).
+func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = now } }
+
+// New returns a Client.
+func New(cfg Config, opts ...Option) *Client {
+	cfg.AuthURL, cfg.FHIRURL = strings.TrimRight(cfg.AuthURL, "/"), strings.TrimRight(cfg.FHIRURL, "/")
+	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, now: time.Now, tokens: map[string]token{}}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
+}
+
+var _ domain.Gateway = (*Client)(nil)
+
+func fail(code string, retry bool) error { return &domain.GatewayError{Code: code, Retryable: retry} }
+
+func (c *Client) do(req *http.Request) (int, []byte, error) {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return 0, nil, err
+		}
+		return 0, nil, fail(domain.CodeUnavailable, true)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return 0, nil, fail(domain.CodeUnavailable, true)
+	}
+	return resp.StatusCode, b, nil
+}
+
+// bearer returns a valid access token, asking for a new one a minute before the old one ends.
+func (c *Client) bearer(ctx context.Context, cr domain.Credentials) (string, error) {
+	key := cr.OrganizationID + "|" + cr.ClientID
+	c.mu.Lock()
+	t, ok := c.tokens[key]
+	c.mu.Unlock()
+	if ok && c.now().Before(t.expires.Add(-time.Minute)) {
+		return t.value, nil
+	}
+	form := url.Values{"client_id": {cr.ClientID}, "client_secret": {cr.ClientSecret}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.AuthURL+"/accesstoken?grant_type=client_credentials", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", fmt.Errorf("satusehat token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	status, body, err := c.do(req)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case status == http.StatusBadRequest || status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return "", fail(domain.CodeAuthFailed, false)
+	case status != http.StatusOK:
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	var out struct {
+		Access    string `json:"access_token"`
+		ExpiresIn any    `json:"expires_in"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.Access == "" {
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	ttl := 3600 * time.Second
+	switch v := out.ExpiresIn.(type) { // the platform sends the lifetime as a string
+	case float64:
+		ttl = time.Duration(v) * time.Second
+	case string:
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {
+			ttl = time.Duration(n) * time.Second
+		}
+	}
+	c.mu.Lock()
+	c.tokens[key] = token{value: out.Access, expires: c.now().Add(ttl)}
+	c.mu.Unlock()
+	return out.Access, nil
+}
+
+// forget drops a token the platform refused, so the next call asks for a new one.
+func (c *Client) forget(cr domain.Credentials) {
+	c.mu.Lock()
+	delete(c.tokens, cr.OrganizationID+"|"+cr.ClientID)
+	c.mu.Unlock()
+}
+
+// Token implements domain.Gateway.
+func (c *Client) Token(ctx context.Context, cr domain.Credentials) error {
+	c.forget(cr)
+	_, err := c.bearer(ctx, cr)
+	return err
+}
+
+func (c *Client) call(ctx context.Context, cr domain.Credentials, method, path string, body any) (int, []byte, error) {
+	for attempt := 0; ; attempt++ {
+		tok, err := c.bearer(ctx, cr)
+		if err != nil {
+			return 0, nil, err
+		}
+		var rd io.Reader
+		if body != nil {
+			raw, err := json.Marshal(body)
+			if err != nil {
+				return 0, nil, fmt.Errorf("satusehat marshal: %w", err)
+			}
+			rd = bytes.NewReader(raw)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.cfg.FHIRURL+path, rd)
+		if err != nil {
+			return 0, nil, fmt.Errorf("satusehat request: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Accept", "application/fhir+json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/fhir+json")
+		}
+		status, b, err := c.do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if status == http.StatusUnauthorized && attempt == 0 { // the token ended early: ask once more
+			c.forget(cr)
+			continue
+		}
+		return status, b, nil
+	}
+}
+
+// FindPatient implements domain.Gateway.
+func (c *Client) FindPatient(ctx context.Context, cr domain.Credentials, nik string) (string, error) {
+	q := url.Values{"identifier": {NIKSystem + "|" + nik}}
+	status, body, err := c.call(ctx, cr, http.MethodGet, "/Patient?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	if err := classify(status); err != nil {
+		return "", err
+	}
+	var b struct {
+		Entry []struct {
+			Resource struct {
+				ID string `json:"id"`
+			} `json:"resource"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal(body, &b); err != nil {
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	if len(b.Entry) == 0 || b.Entry[0].Resource.ID == "" {
+		return "", fail(domain.CodePatientNotFound, false)
+	}
+	return b.Entry[0].Resource.ID, nil
+}
+
+// Submit implements domain.Gateway.
+func (c *Client) Submit(ctx context.Context, cr domain.Credentials, bundle map[string]any) (string, error) {
+	status, body, err := c.call(ctx, cr, http.MethodPost, "", bundle)
+	if err != nil {
+		return "", err
+	}
+	if err := classify(status); err != nil {
+		return "", err
+	}
+	var b struct {
+		Entry []struct {
+			Response struct {
+				Location   string `json:"location"`
+				ResourceID string `json:"resourceID"`
+			} `json:"response"`
+		} `json:"entry"`
+	}
+	if err := json.Unmarshal(body, &b); err != nil || len(b.Entry) == 0 {
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	r := b.Entry[0].Response
+	if r.ResourceID != "" {
+		return r.ResourceID, nil
+	}
+	// Encounter/<id>/_history/<n>
+	if parts := strings.Split(r.Location, "/"); len(parts) >= 2 && parts[1] != "" {
+		return parts[1], nil
+	}
+	return "", fail(domain.CodeUnavailable, true)
+}
+
+func classify(status int) error {
+	switch {
+	case status >= 200 && status < 300:
+		return nil
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return fail(domain.CodeAuthFailed, false)
+	case status == http.StatusTooManyRequests || status >= 500:
+		return fail(domain.CodeUnavailable, true)
+	default:
+		return fail(domain.CodeRejected, false)
+	}
+}
