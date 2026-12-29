@@ -343,7 +343,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	satusehatSvc := satusehatservice.New(satusehatstore.New(pool), satusehatgateway.New(satusehatgateway.Config{AuthURL: cfg.SatuSehatAuthURL, FHIRURL: cfg.SatuSehatFHIRURL}), auditor,
+	satusehatSvc := satusehatservice.New(satusehatstore.New(pool), satusehatgateway.New(satusehatgateway.Config{AuthURL: cfg.SatuSehatAuthURL, FHIRURL: cfg.SatuSehatFHIRURL, KYCURL: cfg.SatuSehatKYCURL}), auditor,
 		satusehatservice.WithKey(satusehatKey))
 	mounts = append(mounts, satusehathttp.New(satusehatSvc, authSvc.VerifyAccessToken).Mount)
 	go satusehatSvc.Run(ctx)

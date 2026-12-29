@@ -14,6 +14,7 @@ var (
 	ErrNotConnected    = errors.New("not connected")
 	ErrNoEncryptionKey = errors.New("encryption key not configured")
 	ErrNotFound        = errors.New("not found")
+	ErrOperatorNoNIK   = errors.New("operator has no NIK saved")
 )
 
 // ValidationError lists invalid fields (field name -> reason).
@@ -127,6 +128,10 @@ type Store interface {
 	// Location returns the facility's name and the Location id SATUSEHAT gave it ("" before the first send).
 	Location(ctx context.Context, facilityID string) (Location, error)
 	SaveLocationID(ctx context.Context, facilityID, id string) error
+	// PatientIdentity returns the name and NIK ("" when none) of a patient of the facility; ErrNotFound for any other.
+	PatientIdentity(ctx context.Context, facilityID, patientID string) (name, nik string, err error)
+	// UserName returns the name of a member of the facility; ErrNotFound for anyone else.
+	UserName(ctx context.Context, facilityID, userID string) (string, error)
 	FacilitiesWithWork(ctx context.Context) ([]string, error)
 }
 
@@ -140,6 +145,8 @@ type Gateway interface {
 	FindPractitioner(ctx context.Context, c Credentials, nik string) (string, error)
 	// CreateLocation registers the facility's Location (identified by key) and returns its id.
 	CreateLocation(ctx context.Context, c Credentials, key, name string) (string, error)
+	// KYCValidationURL returns the page of the platform's verification web, to be embedded for the operator named by agentName and agentNIK.
+	KYCValidationURL(ctx context.Context, c Credentials, agentName, agentNIK string) (string, error)
 	// Submit posts a FHIR transaction bundle and returns the id of the Encounter it created.
 	Submit(ctx context.Context, c Credentials, bundle map[string]any) (string, error)
 }

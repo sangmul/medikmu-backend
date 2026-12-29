@@ -308,3 +308,29 @@ func TestPractitionersAndLocation(t *testing.T) {
 		t.Fatalf("the location of the old organisation was kept: %+v", l)
 	}
 }
+
+func TestKYCStore(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.exec(t, `INSERT INTO memberships (user_id, facility_id, role) VALUES ($1, $2, 'doctor')`, e.doctor, e.facA)
+	withNIK, without := e.patient(t, e.facA, "3174011003220001"), e.patient(t, e.facA, "")
+	if name, nik, err := e.st.PatientIdentity(ctx, e.facA, withNIK); err != nil || name != "Pasien Uji" || nik != "3174011003220001" {
+		t.Fatalf("%q %q %v", name, nik, err)
+	}
+	if _, nik, err := e.st.PatientIdentity(ctx, e.facA, without); err != nil || nik != "" {
+		t.Fatalf("%q %v", nik, err)
+	}
+	if _, _, err := e.st.PatientIdentity(ctx, e.facB, withNIK); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another facility's patient: %v", err)
+	}
+	e.exec(t, `UPDATE patients SET archived_at = now() WHERE id = $1`, without)
+	if _, _, err := e.st.PatientIdentity(ctx, e.facA, without); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("archived patient: %v", err)
+	}
+	if n, err := e.st.UserName(ctx, e.facA, e.doctor); err != nil || n != "dr. Anindya" {
+		t.Fatalf("%q %v", n, err)
+	}
+	if _, err := e.st.UserName(ctx, e.facB, e.doctor); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a member of another facility: %v", err)
+	}
+}

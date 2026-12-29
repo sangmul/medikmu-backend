@@ -38,6 +38,10 @@ func (f *fakeSvc) SavePractitionerNIK(_ context.Context, _ authctx.Principal, us
 	f.in = service.Input{OrganizationID: userID, ClientSecret: nik}
 	return f.err
 }
+func (f *fakeSvc) StartKYC(_ context.Context, _ authctx.Principal, patientID string) (service.KYC, error) {
+	f.in = service.Input{OrganizationID: patientID}
+	return service.KYC{PatientName: "Budi Uji", URL: "https://example.test/v/t"}, f.err
+}
 func (f *fakeSvc) SyncNow(context.Context, authctx.Principal) (service.Result, error) {
 	return service.Result{Sent: 1}, f.err
 }
@@ -124,5 +128,32 @@ func TestPractitionerRoutes(t *testing.T) {
 		if rec := do(t, &fakeSvc{err: err}, "PUT", "/api/v1/compliance/satusehat/practitioners/d1", `{"nik":"7209061211900001"}`, "t"); rec.Code != want {
 			t.Errorf("%v: %d, want %d", err, rec.Code, want)
 		}
+	}
+}
+
+func TestKYCRoute(t *testing.T) {
+	f := &fakeSvc{}
+	rec := do(t, f, "POST", "/api/v1/compliance/satusehat/kyc", `{"patient_id":"p1"}`, "t")
+	if rec.Code != 200 || f.in.OrganizationID != "p1" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	for _, want := range []string{`"patient_name":"Budi Uji"`, `"validation_url":"https://example.test/v/t"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("missing %s in %s", want, rec.Body)
+		}
+	}
+	if rec := do(t, f, "POST", "/api/v1/compliance/satusehat/kyc", `{"patient_id":"p1"}`, ""); rec.Code != 401 {
+		t.Errorf("no token: %d", rec.Code)
+	}
+	for err, want := range map[error]int{
+		domain.ErrOperatorNoNIK: 409, domain.ErrNotFound: 404, domain.ErrForbidden: 403, domain.ErrNotConnected: 409,
+		&domain.GatewayError{Code: domain.CodeUnavailable}: 502,
+	} {
+		if rec := do(t, &fakeSvc{err: err}, "POST", "/api/v1/compliance/satusehat/kyc", `{"patient_id":"p1"}`, "t"); rec.Code != want {
+			t.Errorf("%v: %d, want %d", err, rec.Code, want)
+		}
+	}
+	if rec := do(t, &fakeSvc{err: domain.ErrOperatorNoNIK}, "POST", "/api/v1/compliance/satusehat/kyc", `{"patient_id":"p1"}`, "t"); !strings.Contains(rec.Body.String(), `"operator_nik_missing"`) {
+		t.Errorf("code: %s", rec.Body)
 	}
 }

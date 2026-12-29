@@ -11148,6 +11148,50 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/kyc:
+    post:
+      tags: [reporting]
+      operationId: startSatusehatKyc
+      summary: Start a SATUSEHAT identity verification (KYC) of a patient
+      description: |
+        Admin or doctor of the active facility, for a patient of the facility. The caller is the operator: their NIK must be saved under Doctors (it is what SATUSEHAT receives as `agent_nik`). Asks SATUSEHAT for its verification page (`POST /kyc/v1/generate-url`, an RSA+AES encrypted message as its reference library defines) and returns the page's URL to embed. The patient reads an access code in their SATUSEHAT Mobile app; the operator types it into that page and compares name, NIK and face with the real person. The platform's API reports no outcome back. Audited as `satusehat.kyc.start` (the patient's id only). `Cache-Control: no-store`: the URL carries a one-time token, never log or cache it.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patient_id]
+              properties:
+                patient_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [patient_name, validation_url]
+                properties:
+                  patient_name: { type: string }
+                  validation_url: { type: string, description: The verification page to embed (https) }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`satusehat_not_connected` or `operator_nik_missing`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "502":
+          description: SATUSEHAT could not take the request; `code` is `auth_failed`, `rejected` or `unavailable`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503": { $ref: "#/components/responses/Error" }
   /compliance/satusehat/practitioners:
     get:
       tags: [reporting]

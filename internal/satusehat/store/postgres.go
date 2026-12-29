@@ -328,3 +328,29 @@ func (s *Postgres) SaveLocationID(ctx context.Context, facilityID, id string) er
 	}
 	return nil
 }
+
+// PatientIdentity implements domain.Store.
+func (s *Postgres) PatientIdentity(ctx context.Context, facilityID, patientID string) (string, string, error) {
+	var name, nik string
+	err := s.pool.QueryRow(ctx, `SELECT full_name, COALESCE(nik, '') FROM patients WHERE facility_id = $1 AND id = $2 AND archived_at IS NULL`, facilityID, patientID).Scan(&name, &nik)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("satusehat patient identity: %w", err)
+	}
+	return name, nik, nil
+}
+
+// UserName implements domain.Store.
+func (s *Postgres) UserName(ctx context.Context, facilityID, userID string) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT u.full_name FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.facility_id = $1 AND u.id = $2 LIMIT 1`, facilityID, userID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("satusehat user name: %w", err)
+	}
+	return name, nil
+}

@@ -353,6 +353,54 @@ func (s *Service) location(ctx context.Context, cr domain.Credentials, facilityI
 	return l, s.store.SaveLocationID(ctx, facilityID, l.ID)
 }
 
+// KYC is what staff need to verify a patient's identity at SATUSEHAT: the platform's verification page to embed. The patient reads an
+// access code in their SATUSEHAT Mobile app; the operator types it into that page and compares name, NIK and face with the real person.
+type KYC struct {
+	PatientName, URL string
+}
+
+// StartKYC begins an identity verification at SATUSEHAT for a patient of the facility. Admin or doctor. The operator is the caller, who
+// needs a NIK saved under Doctors. Starting one is audited (patient id only) before the platform is called.
+func (s *Service) StartKYC(ctx context.Context, who authctx.Principal, patientID string) (KYC, error) {
+	if !who.HasFacility() || (who.Role != "admin" && who.Role != "doctor") {
+		return KYC{}, domain.ErrForbidden
+	}
+	if !uuidRe.MatchString(patientID) {
+		return KYC{}, domain.ErrNotFound
+	}
+	cr, _, err := s.credentials(ctx, who.FacilityID)
+	if err != nil {
+		return KYC{}, err
+	}
+	name, _, err := s.store.PatientIdentity(ctx, who.FacilityID, patientID)
+	if err != nil {
+		return KYC{}, err
+	}
+	enc, _, err := s.store.PractitionerNIK(ctx, who.FacilityID, who.UserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return KYC{}, domain.ErrOperatorNoNIK
+	}
+	if err != nil {
+		return KYC{}, err
+	}
+	agentNIK, err := s.openWith(nikAAD(who.FacilityID, who.UserID), enc)
+	if err != nil {
+		return KYC{}, err
+	}
+	agentName, err := s.store.UserName(ctx, who.FacilityID, who.UserID)
+	if err != nil {
+		return KYC{}, err
+	}
+	if err := s.record(ctx, who.FacilityID, who.UserID, "satusehat.kyc.start", map[string]any{"patient_id": patientID}); err != nil {
+		return KYC{}, fmt.Errorf("satusehat kyc audit: %w", err)
+	}
+	url, err := s.gw.KYCValidationURL(ctx, cr, agentName, agentNIK)
+	if err != nil {
+		return KYC{}, err
+	}
+	return KYC{PatientName: name, URL: url}, nil
+}
+
 // ---- worker ----
 
 // Result counts what one sync did.
