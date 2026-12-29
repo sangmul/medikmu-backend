@@ -23,6 +23,7 @@ type SatuSehat interface {
 	Retry(ctx context.Context, who authctx.Principal) (int, error)
 	SyncNow(ctx context.Context, who authctx.Principal) (service.Result, error)
 	Practitioners(ctx context.Context, who authctx.Principal) ([]domain.Practitioner, error)
+	StartKYC(ctx context.Context, who authctx.Principal, patientID string) (service.KYC, error)
 	SavePractitionerNIK(ctx context.Context, who authctx.Principal, userID, nik string) error
 }
 
@@ -45,6 +46,7 @@ func (h *Handler) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/compliance/satusehat/connection/test", auth(http.HandlerFunc(h.test)))
 	mux.Handle("POST /api/v1/compliance/satusehat/queue/retry", auth(http.HandlerFunc(h.retry)))
 	mux.Handle("POST /api/v1/compliance/satusehat/queue/sync", auth(http.HandlerFunc(h.sync)))
+	mux.Handle("POST /api/v1/compliance/satusehat/kyc", auth(http.HandlerFunc(h.kyc)))
 	mux.Handle("GET /api/v1/compliance/satusehat/practitioners", auth(http.HandlerFunc(h.practitioners)))
 	mux.Handle("PUT /api/v1/compliance/satusehat/practitioners/{userId}", auth(http.HandlerFunc(h.savePractitioner)))
 }
@@ -56,13 +58,20 @@ func principal(r *http.Request) authctx.Principal {
 
 func fail(w http.ResponseWriter, err error) {
 	var ve *domain.ValidationError
+	var ge *domain.GatewayError
 	switch {
 	case errors.As(err, &ve):
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", ve.Fields)
 	case errors.Is(err, domain.ErrForbidden):
-		httpx.Error(w, http.StatusForbidden, "forbidden", "Hanya admin fasilitas yang dapat mengelola koneksi SATUSEHAT.")
+		httpx.Error(w, http.StatusForbidden, "forbidden", "Anda tidak memiliki akses ke fitur SATUSEHAT ini.")
+	case errors.Is(err, domain.ErrPatientNoNIK):
+		httpx.Error(w, http.StatusConflict, "patient_nik_missing", "Pasien belum punya NIK. Isi NIK pasien lebih dulu.")
+	case errors.Is(err, domain.ErrOperatorNoNIK):
+		httpx.Error(w, http.StatusConflict, "operator_nik_missing", "NIK Anda belum disimpan. Admin dapat mengisinya di pengaturan SATUSEHAT, bagian Doctors.")
+	case errors.As(err, &ge):
+		httpx.Error(w, http.StatusBadGateway, ge.Code, "SATUSEHAT tidak dapat memproses verifikasi saat ini. Periksa koneksi SATUSEHAT atau coba lagi.")
 	case errors.Is(err, domain.ErrNotFound):
-		httpx.Error(w, http.StatusNotFound, "doctor_not_found", "Dokter tidak ditemukan di fasilitas ini.")
+		httpx.Error(w, http.StatusNotFound, "not_found", "Data tidak ditemukan di fasilitas ini.")
 	case errors.Is(err, domain.ErrNotConnected):
 		httpx.Error(w, http.StatusConflict, "satusehat_not_connected", "Koneksi SATUSEHAT belum disimpan.")
 	case errors.Is(err, domain.ErrNoEncryptionKey):
@@ -185,4 +194,26 @@ func (h *Handler) savePractitioner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) kyc(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PatientID string `json:"patient_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body); err != nil {
+		httpx.Error(w, http.StatusBadRequest, "invalid_json", "Isi permintaan bukan JSON yang valid.")
+		return
+	}
+	k, err := h.svc.StartKYC(r.Context(), principal(r), body.PatientID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var exp *string
+	if !k.Expires.IsZero() {
+		e := k.Expires.UTC().Format(time.RFC3339)
+		exp = &e
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.JSON(w, http.StatusOK, map[string]any{"patient_name": k.PatientName, "ihs_number": k.IHS, "challenge_code": k.Code, "challenge_expires_at": exp, "validation_url": k.URL})
 }

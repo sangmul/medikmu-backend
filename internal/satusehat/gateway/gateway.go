@@ -5,7 +5,11 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +28,11 @@ const NIKSystem = "https://fhir.kemkes.go.id/id/nik"
 const maxBody = 4 << 20
 
 // Config holds the two base URLs. Sandbox values are the defaults of the API configuration; production is the same shape.
-type Config struct{ AuthURL, FHIRURL string }
+type Config struct {
+	AuthURL, FHIRURL string
+	// KYCURL is the base of the identity verification API. Empty: the FHIR base with its /fhir-r4/v1 swapped for /kyc/v1.
+	KYCURL string
+}
 
 // Client implements domain.Gateway.
 type Client struct {
@@ -52,7 +60,10 @@ func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = n
 
 // New returns a Client.
 func New(cfg Config, opts ...Option) *Client {
-	cfg.AuthURL, cfg.FHIRURL = strings.TrimRight(cfg.AuthURL, "/"), strings.TrimRight(cfg.FHIRURL, "/")
+	cfg.AuthURL, cfg.FHIRURL, cfg.KYCURL = strings.TrimRight(cfg.AuthURL, "/"), strings.TrimRight(cfg.FHIRURL, "/"), strings.TrimRight(cfg.KYCURL, "/")
+	if cfg.KYCURL == "" {
+		cfg.KYCURL = strings.TrimSuffix(cfg.FHIRURL, "/fhir-r4/v1") + "/kyc/v1"
+	}
 	c := &Client{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, now: time.Now, tokens: map[string]token{}}
 	for _, o := range opts {
 		o(c)
@@ -293,4 +304,111 @@ func classify(status int) error {
 	default:
 		return fail(domain.CodeRejected, false)
 	}
+}
+
+// kyc posts JSON to the identity verification API with the facility's token.
+func (c *Client) kyc(ctx context.Context, cr domain.Credentials, path string, body any) (int, []byte, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, fmt.Errorf("satusehat marshal: %w", err)
+	}
+	for attempt := 0; ; attempt++ {
+		tok, err := c.bearer(ctx, cr)
+		if err != nil {
+			return 0, nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.KYCURL+path, bytes.NewReader(raw))
+		if err != nil {
+			return 0, nil, fmt.Errorf("satusehat request: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		status, b, err := c.do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if status == http.StatusUnauthorized && attempt == 0 {
+			c.forget(cr)
+			continue
+		}
+		return status, b, nil
+	}
+}
+
+// kycRejected reports whether a KYC reply that arrived as HTTP 200 carries an error in its metadata (the platform answers
+// {"metadata":{"code":"400",...}} for a message it cannot decrypt).
+func kycRejected(body []byte) bool {
+	var m struct {
+		Metadata struct {
+			Code json.Number `json:"code"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(body, &m) != nil || m.Metadata.Code == "" {
+		return false
+	}
+	n, err := m.Metadata.Code.Int64()
+	return err == nil && n >= 300
+}
+
+// KYCChallenge implements domain.Gateway.
+func (c *Client) KYCChallenge(ctx context.Context, cr domain.Credentials, nik, name string) (domain.KYCChallenge, error) {
+	status, body, err := c.kyc(ctx, cr, "/challenge-code", map[string]any{
+		"metadata": map[string]any{"method": "request_per_nik"},
+		"data":     map[string]any{"nik": nik, "name": name},
+	})
+	if err != nil {
+		return domain.KYCChallenge{}, err
+	}
+	if err := classify(status); err != nil {
+		return domain.KYCChallenge{}, err
+	}
+	if kycRejected(body) {
+		return domain.KYCChallenge{}, fail(domain.CodeRejected, false)
+	}
+	var out struct {
+		Data struct {
+			IHS     string      `json:"ihs_number"`
+			Code    json.Number `json:"challenge_code"`
+			Expired string      `json:"expired_timestamp"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.Data.Code == "" {
+		return domain.KYCChallenge{}, fail(domain.CodeUnavailable, true)
+	}
+	exp, _ := time.Parse(time.RFC3339, out.Data.Expired)
+	return domain.KYCChallenge{IHS: out.Data.IHS, Code: out.Data.Code.String(), Expires: exp}, nil
+}
+
+// KYCValidationURL implements domain.Gateway. The request is sent unencrypted, which the platform's documentation allows; its
+// public_key field is a throw-away RSA key, because no encrypted reply is asked for.
+func (c *Client) KYCValidationURL(ctx context.Context, cr domain.Credentials, agentName, agentNIK string) (string, error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return "", fmt.Errorf("satusehat kyc key: %w", err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return "", fmt.Errorf("satusehat kyc key: %w", err)
+	}
+	pub := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	status, body, err := c.kyc(ctx, cr, "/generate-url", map[string]any{"agent_name": agentName, "agent_nik": agentNIK, "public_key": pub})
+	if err != nil {
+		return "", err
+	}
+	if err := classify(status); err != nil {
+		return "", err
+	}
+	if kycRejected(body) {
+		return "", fail(domain.CodeRejected, false)
+	}
+	var out struct {
+		Data struct {
+			URL string `json:"url"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || !strings.HasPrefix(out.Data.URL, "https://") {
+		return "", fail(domain.CodeUnavailable, true)
+	}
+	return out.Data.URL, nil
 }

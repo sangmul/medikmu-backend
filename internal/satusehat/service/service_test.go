@@ -18,6 +18,7 @@ import (
 const (
 	fac      = "fac-1"
 	doctorID = "11111111-1111-4111-8111-111111111111"
+	patID    = "33333333-3333-4333-8333-333333333333"
 )
 
 var (
@@ -40,6 +41,8 @@ type fakeStore struct {
 	docNIK  map[string][]byte
 	docIHS  map[string]string
 	locID   string
+	kycs    int
+	patNIK  string
 	jobs    []*job
 	visits  map[string]domain.Visit
 	ihs     map[string]string
@@ -72,6 +75,17 @@ func (f *fakeStore) SavePractitionerIHS(_ context.Context, _, userID, ihs string
 }
 func (f *fakeStore) Location(context.Context, string) (domain.Location, error) {
 	return domain.Location{ID: f.locID, Name: "Praktik Uji"}, nil
+}
+func (f *fakeStore) PatientIdentity(_ context.Context, _, patientID string) (string, string, error) {
+	if patientID != patID {
+		return "", "", domain.ErrNotFound
+	}
+	return "Budi Uji", f.patNIK, nil
+}
+func (f *fakeStore) UserName(context.Context, string, string) (string, error) { return "dr. Rina", nil }
+func (f *fakeStore) SaveKYCSession(context.Context, string, string, string, string, []byte, time.Time) error {
+	f.kycs++
+	return nil
 }
 func (f *fakeStore) SaveLocationID(_ context.Context, _, id string) error { f.locID = id; return nil }
 
@@ -171,6 +185,8 @@ func (f *fakeStore) RetryFailed(context.Context, string) (int, error) {
 func (f *fakeStore) FacilitiesWithWork(context.Context) ([]string, error) { return []string{fac}, nil }
 
 type fakeGW struct {
+	kycErr                                       error
+	kycNIK, kycName, agentNIK, agentName         string
 	tokenErr, findErr, submitErr, docErr, locErr error
 	finds, submits, docFinds, locCreates         int
 	docNIK                                       string
@@ -192,6 +208,14 @@ func (g *fakeGW) FindPractitioner(_ context.Context, _ domain.Credentials, nik s
 func (g *fakeGW) CreateLocation(context.Context, domain.Credentials, string, string) (string, error) {
 	g.locCreates++
 	return "LOC-1", g.locErr
+}
+func (g *fakeGW) KYCChallenge(_ context.Context, _ domain.Credentials, nik, name string) (domain.KYCChallenge, error) {
+	g.kycNIK, g.kycName = nik, name
+	return domain.KYCChallenge{IHS: "P-IHS-9", Code: "804821", Expires: t0.Add(5 * time.Minute)}, g.kycErr
+}
+func (g *fakeGW) KYCValidationURL(_ context.Context, _ domain.Credentials, name, nik string) (string, error) {
+	g.agentName, g.agentNIK = name, nik
+	return "https://example.test/validation-web/tok", nil
 }
 func (g *fakeGW) Submit(_ context.Context, _ domain.Credentials, b map[string]any) (string, error) {
 	g.submits++
@@ -485,5 +509,68 @@ func TestBundlePeriodNeverEndsBeforeItStarts(t *testing.T) {
 	want := `"period":{"end":"` + v.Start.UTC().Format(time.RFC3339) + `","start":"` + v.Start.UTC().Format(time.RFC3339) + `"}`
 	if !strings.Contains(string(b), want) {
 		t.Fatalf("period not clamped, want %s in %s", want, b)
+	}
+}
+
+func TestStartKYC(t *testing.T) {
+	ctx := context.Background()
+	s, st, gw, rec := setup(t)
+	if _, err := s.StartKYC(ctx, adminP, patID); !errors.Is(err, domain.ErrNotConnected) {
+		t.Fatalf("not connected: %v", err)
+	}
+	save(t, s, false)
+	if _, err := s.StartKYC(ctx, authctx.Principal{UserID: "u", FacilityID: fac, Role: "nurse"}, patID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("a nurse: %v", err)
+	}
+	if _, err := s.StartKYC(ctx, adminP, "nope"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("bad id: %v", err)
+	}
+	if _, err := s.StartKYC(ctx, adminP, "44444444-4444-4444-8444-444444444444"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another facility's patient: %v", err)
+	}
+	if _, err := s.StartKYC(ctx, adminP, patID); !errors.Is(err, domain.ErrPatientNoNIK) {
+		t.Fatalf("patient without NIK: %v", err)
+	}
+	st.patNIK = "3174011003220001"
+	if _, err := s.StartKYC(ctx, adminP, patID); !errors.Is(err, domain.ErrOperatorNoNIK) {
+		t.Fatalf("operator without NIK: %v", err)
+	}
+	op := authctx.Principal{UserID: doctorID, FacilityID: fac, Role: "doctor"}
+	if err := s.SavePractitionerNIK(ctx, adminP, doctorID, "7209061211900001"); err != nil {
+		t.Fatal(err)
+	}
+	if gw.kycNIK != "" {
+		t.Fatal("the platform must not be called before the checks pass")
+	}
+	k, err := s.StartKYC(ctx, op, patID)
+	if err != nil || k.Code != "804821" || k.IHS != "P-IHS-9" || k.URL == "" || k.PatientName != "Budi Uji" || !k.Expires.Equal(t0.Add(5*time.Minute)) {
+		t.Fatalf("%+v %v", k, err)
+	}
+	if gw.kycNIK != "3174011003220001" || gw.agentNIK != "7209061211900001" || gw.agentName != "dr. Rina" || st.kycs != 1 {
+		t.Errorf("sent %q %q %q, saved %d", gw.kycNIK, gw.agentNIK, gw.agentName, st.kycs)
+	}
+	var audited bool
+	for _, e := range rec.Entries {
+		raw, _ := json.Marshal(e)
+		if strings.Contains(string(raw), "3174011003220001") || strings.Contains(string(raw), "804821") || strings.Contains(string(raw), "7209061211900001") {
+			t.Fatalf("the audit log carries a NIK or the code: %s", raw)
+		}
+		audited = audited || e.Action == "satusehat.kyc.start"
+	}
+	if !audited {
+		t.Error("no audit entry")
+	}
+	// A platform failure is passed on as a gateway error, and nothing is saved.
+	gw.kycErr = &domain.GatewayError{Code: domain.CodeUnavailable, Retryable: true}
+	var ge *domain.GatewayError
+	if _, err := s.StartKYC(ctx, op, patID); !errors.As(err, &ge) || st.kycs != 1 {
+		t.Fatalf("%v saved=%d", err, st.kycs)
+	}
+	// Fail closed when the audit cannot be written.
+	gw.kycErr = nil
+	gw.kycNIK = ""
+	rec.Err = errors.New("audit down")
+	if _, err := s.StartKYC(ctx, op, patID); err == nil || gw.kycNIK != "" {
+		t.Fatalf("sent without an audit entry: %v", err)
 	}
 }

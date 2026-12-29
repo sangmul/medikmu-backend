@@ -75,7 +75,7 @@ type Config struct {
 	// SatuSehatEncKey is the 64-hex-character key that seals facilities' SATUSEHAT client secrets. Optional: without it the
 	// connection endpoints answer 503 encryption_not_configured. SatuSehatAuthURL and SatuSehatFHIRURL point at the platform:
 	// the defaults are the development sandbox, production URLs are set when the organisation is approved.
-	SatuSehatEncKey, SatuSehatAuthURL, SatuSehatFHIRURL string
+	SatuSehatEncKey, SatuSehatAuthURL, SatuSehatFHIRURL, SatuSehatKYCURL string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -160,6 +160,7 @@ func Load() (Config, error) {
 	cfg.SatuSehatEncKey = get("SATUSEHAT_ENC_KEY", "")
 	cfg.SatuSehatAuthURL = get("SATUSEHAT_AUTH_URL", "https://api-satusehat-dev.dto.kemkes.go.id/oauth2/v1")
 	cfg.SatuSehatFHIRURL = get("SATUSEHAT_FHIR_URL", "https://api-satusehat-dev.dto.kemkes.go.id/fhir-r4/v1")
+	cfg.SatuSehatKYCURL = get("SATUSEHAT_KYC_URL", "")
 	switch cfg.MailDriver {
 	case "log":
 	case "smtp":
@@ -196,7 +197,10 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("SATUSEHAT_ENC_KEY must be 64 hex characters (generate: openssl rand -hex 32)")
 		}
 	}
-	for _, u := range []struct{ name, v string }{{"SATUSEHAT_AUTH_URL", cfg.SatuSehatAuthURL}, {"SATUSEHAT_FHIR_URL", cfg.SatuSehatFHIRURL}} {
+	for _, u := range []struct{ name, v string }{{"SATUSEHAT_AUTH_URL", cfg.SatuSehatAuthURL}, {"SATUSEHAT_FHIR_URL", cfg.SatuSehatFHIRURL}, {"SATUSEHAT_KYC_URL", cfg.SatuSehatKYCURL}} {
+		if u.v == "" && u.name == "SATUSEHAT_KYC_URL" {
+			continue
+		}
 		if p, err := url.Parse(u.v); err != nil || p.Host == "" || (p.Scheme != "https" && (p.Scheme != "http" || cfg.Env == "production")) {
 			return Config{}, fmt.Errorf("%s must be an https URL", u.name)
 		}

@@ -353,6 +353,74 @@ func (s *Service) location(ctx context.Context, cr domain.Credentials, facilityI
 	return l, s.store.SaveLocationID(ctx, facilityID, l.ID)
 }
 
+// KYC is what staff need to verify a patient's identity at SATUSEHAT: the code the patient finds in SATUSEHAT Mobile, and the
+// platform's verification page to embed.
+type KYC struct {
+	PatientName, IHS, Code, URL string
+	Expires                     time.Time
+}
+
+// kycAAD binds a sealed code to its facility and patient.
+func kycAAD(facilityID, patientID string) []byte {
+	return []byte("satusehat-kyc|" + facilityID + "|" + patientID)
+}
+
+// StartKYC begins an identity verification of a patient at SATUSEHAT. Admin or doctor. The operator is the caller, who needs a NIK
+// saved under Doctors; the patient needs a NIK. The disclosure is audited (ids only) before anything leaves; the code is kept sealed.
+func (s *Service) StartKYC(ctx context.Context, who authctx.Principal, patientID string) (KYC, error) {
+	if !who.HasFacility() || (who.Role != "admin" && who.Role != "doctor") {
+		return KYC{}, domain.ErrForbidden
+	}
+	if !uuidRe.MatchString(patientID) {
+		return KYC{}, domain.ErrNotFound
+	}
+	cr, _, err := s.credentials(ctx, who.FacilityID)
+	if err != nil {
+		return KYC{}, err
+	}
+	name, nik, err := s.store.PatientIdentity(ctx, who.FacilityID, patientID)
+	if err != nil {
+		return KYC{}, err
+	}
+	if nik == "" {
+		return KYC{}, domain.ErrPatientNoNIK
+	}
+	enc, _, err := s.store.PractitionerNIK(ctx, who.FacilityID, who.UserID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return KYC{}, domain.ErrOperatorNoNIK
+	}
+	if err != nil {
+		return KYC{}, err
+	}
+	agentNIK, err := s.openWith(nikAAD(who.FacilityID, who.UserID), enc)
+	if err != nil {
+		return KYC{}, err
+	}
+	agentName, err := s.store.UserName(ctx, who.FacilityID, who.UserID)
+	if err != nil {
+		return KYC{}, err
+	}
+	if err := s.record(ctx, who.FacilityID, who.UserID, "satusehat.kyc.start", map[string]any{"patient_id": patientID}); err != nil {
+		return KYC{}, fmt.Errorf("satusehat kyc audit: %w", err)
+	}
+	ch, err := s.gw.KYCChallenge(ctx, cr, nik, name)
+	if err != nil {
+		return KYC{}, err
+	}
+	url, err := s.gw.KYCValidationURL(ctx, cr, agentName, agentNIK)
+	if err != nil {
+		return KYC{}, err
+	}
+	sealed, err := s.sealWith(kycAAD(who.FacilityID, patientID), ch.Code)
+	if err != nil {
+		return KYC{}, err
+	}
+	if err := s.store.SaveKYCSession(ctx, who.FacilityID, patientID, who.UserID, ch.IHS, sealed, ch.Expires); err != nil {
+		return KYC{}, err
+	}
+	return KYC{PatientName: name, IHS: ch.IHS, Code: ch.Code, URL: url, Expires: ch.Expires}, nil
+}
+
 // ---- worker ----
 
 // Result counts what one sync did.

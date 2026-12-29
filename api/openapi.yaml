@@ -11148,6 +11148,53 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /compliance/satusehat/kyc:
+    post:
+      tags: [reporting]
+      operationId: startSatusehatKyc
+      summary: Start a SATUSEHAT identity verification (KYC) of a patient
+      description: |
+        Admin or doctor of the active facility. The patient must have a NIK, and the caller needs a NIK saved under Doctors (it identifies the operator to SATUSEHAT as `agent_nik`). Asks SATUSEHAT for a verification code for the patient (`/kyc/v1/challenge-code`) and for the platform's verification page (`/kyc/v1/generate-url`). NOT USABLE YET: requests go unencrypted, and the Staging platform answers them with `Failed to decrypt message` (the documented encrypted envelope, with the SATUSEHAT public key, is not specified publicly), so this answers 502 `rejected` until the encryption is implemented. The patient finds the code in SATUSEHAT Mobile and shows it to the operator, who enters it in the embedded page; the platform's API does not report the outcome back. Audited as `satusehat.kyc.start` (the patient's id only); the code is kept sealed. `Cache-Control: no-store`: the response carries a one-time code and a token URL, never log or cache it.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [patient_id]
+              properties:
+                patient_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [patient_name, ihs_number, challenge_code, challenge_expires_at, validation_url]
+                properties:
+                  patient_name: { type: string }
+                  ihs_number: { type: string, description: The patient's SATUSEHAT id }
+                  challenge_code: { type: string }
+                  challenge_expires_at: { type: string, format: date-time, nullable: true }
+                  validation_url: { type: string, description: The verification page to embed (https) }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`satusehat_not_connected`, `patient_nik_missing` or `operator_nik_missing`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "502":
+          description: SATUSEHAT could not take the request; `code` is `auth_failed`, `rejected` or `unavailable`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503": { $ref: "#/components/responses/Error" }
   /compliance/satusehat/practitioners:
     get:
       tags: [reporting]
