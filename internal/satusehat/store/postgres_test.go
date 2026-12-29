@@ -333,10 +333,4 @@ func TestKYCStore(t *testing.T) {
 	if _, err := e.st.UserName(ctx, e.facB, e.doctor); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("a member of another facility: %v", err)
 	}
-	if err := e.st.SaveKYCSession(ctx, e.facA, withNIK, e.doctor, "P1", []byte("sealed"), time.Now().Add(5*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if n := e.one(t, `SELECT count(*)::text FROM satusehat_kyc_sessions WHERE facility_id = $1 AND patient_id = $2`, e.facA, withNIK); n != "1" {
-		t.Fatalf("rows: %s", n)
-	}
 }

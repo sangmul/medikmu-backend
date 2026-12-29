@@ -14,7 +14,6 @@ var (
 	ErrNotConnected    = errors.New("not connected")
 	ErrNoEncryptionKey = errors.New("encryption key not configured")
 	ErrNotFound        = errors.New("not found")
-	ErrPatientNoNIK    = errors.New("patient has no NIK")
 	ErrOperatorNoNIK   = errors.New("operator has no NIK saved")
 )
 
@@ -93,12 +92,6 @@ type Practitioner struct {
 	IHS          string
 }
 
-// KYCChallenge is the code SATUSEHAT issued for a patient's identity verification; it shows in the patient's SATUSEHAT Mobile app.
-type KYCChallenge struct {
-	IHS, Code string
-	Expires   time.Time
-}
-
 // Location is the facility's place at SATUSEHAT.
 type Location struct{ ID, Name string }
 
@@ -139,7 +132,6 @@ type Store interface {
 	PatientIdentity(ctx context.Context, facilityID, patientID string) (name, nik string, err error)
 	// UserName returns the name of a member of the facility; ErrNotFound for anyone else.
 	UserName(ctx context.Context, facilityID, userID string) (string, error)
-	SaveKYCSession(ctx context.Context, facilityID, patientID, requestedBy, ihs string, challengeEnc []byte, expires time.Time) error
 	FacilitiesWithWork(ctx context.Context) ([]string, error)
 }
 
@@ -153,8 +145,6 @@ type Gateway interface {
 	FindPractitioner(ctx context.Context, c Credentials, nik string) (string, error)
 	// CreateLocation registers the facility's Location (identified by key) and returns its id.
 	CreateLocation(ctx context.Context, c Credentials, key, name string) (string, error)
-	// KYCChallenge asks SATUSEHAT for a verification code for the person with this NIK and name.
-	KYCChallenge(ctx context.Context, c Credentials, nik, name string) (KYCChallenge, error)
 	// KYCValidationURL returns the page of the platform's verification web, to be embedded for the operator named by agentName and agentNIK.
 	KYCValidationURL(ctx context.Context, c Credentials, agentName, agentNIK string) (string, error)
 	// Submit posts a FHIR transaction bundle and returns the id of the Encounter it created.

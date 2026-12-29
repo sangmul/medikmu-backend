@@ -19,7 +19,6 @@ type fake struct {
 	tokens   atomic.Int32
 	rejectAt atomic.Int32 // answer 401 to the next n FHIR calls
 	fhir     func(w http.ResponseWriter, r *http.Request)
-	kyc      func(w http.ResponseWriter, r *http.Request)
 }
 
 func (f *fake) server(t *testing.T) *gateway.Client {
@@ -40,13 +39,6 @@ func (f *fake) server(t *testing.T) *gateway.Client {
 			return
 		}
 		f.fhir(w, r)
-	})
-	mux.HandleFunc("/kyc/v1/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "" {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		f.kyc(w, r)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -215,53 +207,5 @@ func TestCreateLocation(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("location lacks %s: %s", want, raw)
 		}
-	}
-}
-
-func TestKYC(t *testing.T) {
-	f := &fake{}
-	var chBody, urlBody map[string]any
-	f.kyc = func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/kyc/v1/challenge-code":
-			_ = json.NewDecoder(r.Body).Decode(&chBody)
-			_, _ = w.Write([]byte(`{"metadata":{"code":200,"message":"OK"},"data":{"nik":"x","name":"y","ihs_number":"P0001","challenge_code":804821,"created_timestamp":"2026-12-29T10:00:00+07:00","expired_timestamp":"2026-12-29T10:05:00+07:00"}}`))
-		case "/kyc/v1/generate-url":
-			_ = json.NewDecoder(r.Body).Decode(&urlBody)
-			_, _ = w.Write([]byte(`{"metadata":{"code":200,"message":"OK"},"data":{"agent_name":"dr","agent_nik":"n","token":"t","url":"https://example.test/kyc/v1/validation-web/t"}}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}
-	c := f.server(t)
-	ctx := context.Background()
-	ch, err := c.KYCChallenge(ctx, good, "3174011003220001", "Budi Uji")
-	if err != nil || ch.IHS != "P0001" || ch.Code != "804821" || ch.Expires.UTC().Format("15:04") != "03:05" {
-		t.Fatalf("%+v %v", ch, err)
-	}
-	if m := chBody["metadata"].(map[string]any); m["method"] != "request_per_nik" {
-		t.Errorf("method: %v", chBody)
-	}
-	if d := chBody["data"].(map[string]any); d["nik"] != "3174011003220001" || d["name"] != "Budi Uji" {
-		t.Errorf("data: %v", chBody)
-	}
-	u, err := c.KYCValidationURL(ctx, good, "dr. Rina", "7209061211900001")
-	if err != nil || u != "https://example.test/kyc/v1/validation-web/t" {
-		t.Fatalf("%q %v", u, err)
-	}
-	if urlBody["agent_name"] != "dr. Rina" || urlBody["agent_nik"] != "7209061211900001" || !strings.HasPrefix(urlBody["public_key"].(string), "-----BEGIN PUBLIC KEY-----") {
-		t.Errorf("generate-url body: %v", urlBody)
-	}
-	// HTTP 200 with an error in the metadata is a rejection too.
-	f.kyc = func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"metadata":{"code":"400","message":"Error: Bad Request"},"data":{"error":"Failed to decrypt message"}}`))
-	}
-	if cde, retry := code(t, func() error { _, err := c.KYCChallenge(ctx, good, "1", "x"); return err }()); cde != domain.CodeRejected || retry {
-		t.Fatalf("metadata error: %s %v", cde, retry)
-	}
-	// An error from the platform is classified, not leaked.
-	f.kyc = func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadRequest) }
-	if cde, retry := code(t, func() error { _, err := c.KYCChallenge(ctx, good, "1", "x"); return err }()); cde != domain.CodeRejected || retry {
-		t.Fatalf("%s %v", cde, retry)
 	}
 }

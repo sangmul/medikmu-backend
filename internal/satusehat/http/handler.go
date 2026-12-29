@@ -64,8 +64,6 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.ErrorDetails(w, http.StatusUnprocessableEntity, "invalid_request", "Permintaan tidak valid.", ve.Fields)
 	case errors.Is(err, domain.ErrForbidden):
 		httpx.Error(w, http.StatusForbidden, "forbidden", "Anda tidak memiliki akses ke fitur SATUSEHAT ini.")
-	case errors.Is(err, domain.ErrPatientNoNIK):
-		httpx.Error(w, http.StatusConflict, "patient_nik_missing", "Pasien belum punya NIK. Isi NIK pasien lebih dulu.")
 	case errors.Is(err, domain.ErrOperatorNoNIK):
 		httpx.Error(w, http.StatusConflict, "operator_nik_missing", "NIK Anda belum disimpan. Admin dapat mengisinya di pengaturan SATUSEHAT, bagian Doctors.")
 	case errors.As(err, &ge):
@@ -209,11 +207,6 @@ func (h *Handler) kyc(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	var exp *string
-	if !k.Expires.IsZero() {
-		e := k.Expires.UTC().Format(time.RFC3339)
-		exp = &e
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.JSON(w, http.StatusOK, map[string]any{"patient_name": k.PatientName, "ihs_number": k.IHS, "challenge_code": k.Code, "challenge_expires_at": exp, "validation_url": k.URL})
+	httpx.JSON(w, http.StatusOK, map[string]any{"patient_name": k.PatientName, "validation_url": k.URL})
 }

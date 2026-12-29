@@ -354,12 +354,3 @@ func (s *Postgres) UserName(ctx context.Context, facilityID, userID string) (str
 	}
 	return name, nil
 }
-
-// SaveKYCSession implements domain.Store.
-func (s *Postgres) SaveKYCSession(ctx context.Context, facilityID, patientID, requestedBy, ihs string, challengeEnc []byte, expires time.Time) error {
-	if _, err := s.pool.Exec(ctx, `INSERT INTO satusehat_kyc_sessions (facility_id, patient_id, requested_by, ihs_number, challenge_enc, expires_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		facilityID, patientID, requestedBy, ihs, challengeEnc, expires); err != nil {
-		return fmt.Errorf("satusehat save kyc: %w", err)
-	}
-	return nil
-}
