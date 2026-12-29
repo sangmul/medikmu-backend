@@ -1,5 +1,8 @@
 # Deployment and cost
 
+> **Scope:** this document is about **production** hosting, which is not decided yet. During development the API is
+> exposed through ngrok: see [dev-ngrok.md](dev-ngrok.md) and [ADR 0004](adr/0004-dev-via-ngrok.md).
+
 Goal: the cheapest setup that is safe for health data, and easy to move later. Prices below are rough monthly
 estimates from memory; **check the providers' current pricing before buying.**
 
@@ -37,9 +40,9 @@ DigitalOcean / Vultr / Hetzner Singapore-region offerings where available. Get l
 1. Create a VPS (Ubuntu LTS), add your SSH key, disable password login, enable the firewall (allow 22, 80, 443 only), enable unattended upgrades.
 2. Install Docker. Point `api.<your-domain>` DNS at the server.
 3. Copy `deploy/docker-compose.prod.yml`, `deploy/Caddyfile`, `deploy/backup.sh` to `/opt/medikmu/`.
-4. Create `/opt/medikmu/.env.prod` with `API_DOMAIN`, `API_IMAGE`, `POSTGRES_PASSWORD`, `JWT_SECRET` (`openssl rand -hex 32`). Never commit it.
+4. Create `/opt/medikmu/.env.prod` with `API_DOMAIN`, `API_IMAGE`, `POSTGRES_PASSWORD`, `JWT_SECRET` (`openssl rand -hex 32`), `TOTP_ENC_KEY` (`openssl rand -hex 32`; encrypts two-step secrets, back it up: losing it locks every 2FA user out). Optionally `TAX_ENC_KEY` (`openssl rand -hex 32`; encrypts doctors' tax IDs, back it up; without it the tax-ID endpoints answer 503). Never commit it.
 5. `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d`
-6. Run migrations, set up the backup cron, and **do a test restore** before real data arrives.
+6. Run migrations (e.g. `docker run --rm --network <compose_network> -v /opt/medikmu/migrations:/migrations migrate/migrate -path /migrations -database "$DATABASE_URL" up`), set up the backup cron, and **do a test restore** before real data arrives.
 
 ## CI/CD (next step)
 GitHub Actions builds the image on `main`, pushes it to GHCR, then SSHes to the VPS to `docker compose pull && up -d`.

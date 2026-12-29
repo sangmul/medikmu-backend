@@ -26,6 +26,7 @@ services:
       DATABASE_URL: postgres://medikmu:${POSTGRES_PASSWORD}@db:5432/medikmu?sslmode=disable
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET}
+      TOTP_ENC_KEY: ${TOTP_ENC_KEY}
     depends_on:
       db:
         condition: service_healthy

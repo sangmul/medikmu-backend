@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS er_notes;
+DROP TABLE IF EXISTS er_readings;
+DROP TABLE IF EXISTS er_cases;
+DROP TABLE IF EXISTS er_beds;
+DROP TABLE IF EXISTS er_case_counters;

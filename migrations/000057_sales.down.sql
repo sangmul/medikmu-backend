@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS sale_allocations;
+DROP TABLE IF EXISTS sale_fees;
+DROP TABLE IF EXISTS sale_items;
+DROP TABLE IF EXISTS sales;
+DROP TABLE IF EXISTS sale_counters;

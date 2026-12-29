@@ -1,4 +1,4 @@
-# Local development: `make up`  (API + Postgres + Redis + MinIO)
+# Local development: `make up`  (API + Postgres + Redis)
 services:
   api:
     build:
@@ -13,8 +13,35 @@ services:
     volumes:
       - .:/app
     depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Applies pending migrations on every `make up`, then exits.
+  migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - "-path=/migrations"
+      - "-database=postgres://medikmu:medikmu@db:5432/medikmu?sslmode=disable"
+      - "up"
+    volumes:
+      - ./migrations:/migrations:ro
+    depends_on:
       db:
         condition: service_healthy
+
+  # Public HTTPS URL for the mobile and web apps during development.
+  # Opt in with `make tunnel` (needs NGROK_AUTHTOKEN and NGROK_DOMAIN in .env). See docs/dev-ngrok.md.
+  ngrok:
+    profiles: ["tunnel"]
+    image: ngrok/ngrok:3
+    # Compose resolves ${...} even when this profile is off, so no `:?` here: `make tunnel` checks the values.
+    command: ["http", "api:8080", "--url=https://${NGROK_DOMAIN:-}"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+    ports:
+      - "127.0.0.1:4040:4040" # ngrok inspector: replay and inspect requests
+    depends_on:
+      - api
 
   db:
     image: postgres:16-alpine
@@ -23,7 +50,7 @@ services:
       POSTGRES_PASSWORD: medikmu
       POSTGRES_DB: medikmu
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432" # localhost only: the password is a known dev value
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -35,21 +62,11 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379" # localhost only: Redis has no password in dev
 
-  # S3-compatible object storage (lab files, PDFs). Console: http://localhost:9001
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - miniodata:/data
+  # Object storage: development uses STORAGE_DRIVER=local (files in ./data/files, served by the API itself, see
+  # ADR 0006). MinIO was removed because its images are no longer pullable. Production uses any S3-compatible
+  # service through STORAGE_DRIVER=s3.
 
 volumes:
   pgdata:
-  miniodata:

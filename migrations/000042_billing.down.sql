@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS bill_payments; DROP TABLE IF EXISTS bill_lines; DROP TABLE IF EXISTS bills; DROP TABLE IF EXISTS bill_counters;

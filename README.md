@@ -4,7 +4,7 @@ Go API for the Medikmu platform: the mobile app (patients) and the web app (doct
 
 ## Quick start
 
-Requires Docker and Go 1.24+.
+Requires Docker and Go 1.26+.
 
 ```bash
 make up          # API on http://localhost:8080 with hot reload
@@ -17,9 +17,10 @@ make test
 | API | http://localhost:8080 |
 | Postgres | localhost:5432 (`medikmu` / `medikmu`) |
 | Redis | localhost:6379 |
-| MinIO console | http://localhost:9001 (`minioadmin` / `minioadmin`) |
+| API docs (Swagger UI) | http://localhost:8080/docs |
 
-Apply migrations with `make migrate-up` (install [golang-migrate](https://github.com/golang-migrate/migrate): `brew install golang-migrate`).
+Migrations run automatically on `make up`. To run them by hand against the compose database, use `make migrate-up`
+(install [golang-migrate](https://github.com/golang-migrate/migrate): `brew install golang-migrate`).
 
 ## Layout
 
@@ -36,9 +37,12 @@ docs/                 architecture, deployment, conventions, ADRs
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Client guide (mobile and web)](docs/client-guide.md)
 - [API conventions](docs/api-conventions.md)
 - [Endpoint roadmap](docs/endpoints-roadmap.md)
-- [Deployment and cost](docs/deployment.md)
+- [Design: appointments and booking](docs/design/appointments.md) (proposal, needs decisions)
+- [Development with ngrok](docs/dev-ngrok.md)
+- [Deployment and cost](docs/deployment.md) (production, later)
 - [Security and compliance](docs/security-compliance.md)
 - [Decisions (ADR)](docs/adr/)
 - Working with Claude Code: [CLAUDE.md](CLAUDE.md)
